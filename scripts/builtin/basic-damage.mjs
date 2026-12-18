@@ -11,6 +11,7 @@ import { alreadyApplied } from "./shield-block.mjs";
 import { damageMultiplier } from "../saves.mjs";
 import { isCounterGate } from "../hold.mjs";
 import { ruleDamageSteps, normFormula, dealModes } from "../damage-button.mjs";
+import { allChallengeSteps } from "../rules.mjs";
 
 const WINDOW = 200;   // сообщений назад: между карточкой и уроном бывают Удары и чужие броски
 const MULT_TEXT = { 0: "×0", 0.5: "×½", 1: "×1", 2: "×2" };
@@ -39,7 +40,7 @@ export function isBasicDamage(message) {
 /** Правило само наносит урон шагами damage (в onUse.apply или по степеням) — механизм молчит, иначе урон удвоится. */
 export function ruleDealsDamage(rule) {
   const u = rule?.onUse ?? {}, ch = u.challenge;
-  return [...(u.apply ?? []), ...Object.values(ch?.byDegree ?? {}).flat()].some((s) => s?.damage);
+  return [...(u.apply ?? []), ...allChallengeSteps(ch)].some((s) => s?.damage);
 }
 
 /** basic: явный признак правила, иначе (basic не указан) признак заклинания defense.save.basic. check (бросок автора) — не испытание цели. */

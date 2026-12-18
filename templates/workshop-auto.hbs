@@ -113,6 +113,11 @@
 {{/if}}
 {{/inline}}
 {{#*inline "plate"}}
+{{#if locked}}
+<div class="ws-plate is-locked" data-tooltip="{{tip}}">
+  <span class="ws-plate-t ws-static"><i class="fa-solid fa-lock ws-lock" inert></i><span class="ws-plate-nw"><span class="ws-plate-n" data-plate="{{path}}">{{text}}</span>{{#if note}}<small class="ws-plate-sub">{{note}}</small>{{/if}}</span></span>
+</div>
+{{else}}
 <div class="ws-plate {{#if open}}is-open{{/if}} {{#if stepper}}has-stp{{/if}}">
   <button type="button" class="ws-plate-t" data-action="toggleStep" data-path="{{path}}" aria-expanded="{{open}}" name="plate-{{path}}">
     {{#if self}}<i class="fa-solid fa-user" inert data-tooltip="PF2E_AUTOMATO.sheet.to.self"></i>{{/if}}<span class="ws-plate-nw"><span class="ws-plate-n" data-plate="{{path}}">{{text}}</span>{{#if note}}<small class="ws-plate-sub">{{note}}</small>{{/if}}</span>
@@ -124,6 +129,7 @@
   </span>{{/if}}
   <button type="button" class="ws-x" data-action="removeStep" data-path="{{path}}" name="rm-{{path}}" aria-label="{{localize "PF2E_AUTOMATO.workshop.au.removeStep"}}"><i class="fa-solid fa-xmark" inert></i></button>
 </div>
+{{/if}}
 {{/inline}}
 {{#*inline "lst"}}
 <div class="ws-lst" data-list="{{list}}">

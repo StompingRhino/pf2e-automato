@@ -7,7 +7,7 @@ import { inRange } from "./range.mjs";
 import { toolbeltTargetHelper, toolbeltMessageTargets } from "./compat.mjs";
 import { applyOps, opposed } from "./apply.mjs";
 import { moveOrder, areaPoint } from "./move.mjs";
-import { challengeWho } from "./rules.mjs";
+import { challengeWho, challengeSteps } from "./rules.mjs";
 import { testPredicate } from "./predicate.mjs";
 import { runMacros } from "./macros.mjs";
 import { isHeld, isCounterGate } from "./hold.mjs";
@@ -364,7 +364,7 @@ async function settleChallenge(messageId, tokenKey) {
   try {
     const message = game.messages.get(messageId), ch = challengeOf(useOf(message));
     const by = ch.byDegree ?? {};
-    const hasSteps = DEGREES.some((d) => by[d]?.length) || !!ch.immunity;
+    const hasSteps = DEGREES.some((d) => challengeSteps(ch, d).length) || !!ch.immunity;
     const hasMacros = useOf(message).rule.macros?.some((m) => m.phase === "onDegree");
     const apply = effectiveMode("apply", useOf(message));
     // шаг move: в auto ждём результаты всех целей и применяем разом (дальние первыми); applyByDegree("all") сам зовёт afterChallenge
@@ -418,7 +418,7 @@ export function applyByDegree(messageId, tokenKey, { auto = false } = {}) {
       // контрзаклинание: цель карточки — владелец записи (бросает и проверяется он), а получатель to:"target" и иммунитета — заклинатель (токен в state.counter.caster); нет токена — только шаги self
       const subject = caster === undefined ? token : caster;
       if (ch.immunity && subject && !useOf(message).state?.challenge?.applied?.[key] && await isImmune(useOf(message), subject, ch)) continue;
-      const planned = ch.byDegree?.[DEGREES[r.degree]] ?? [], steps = caster === null ? planned.filter((s) => s.to === "self") : planned;
+      const planned = challengeSteps(ch, DEGREES[r.degree]), steps = caster === null ? planned.filter((s) => s.to === "self") : planned;
       ops.push(...await applyOps(message, key, steps, { scope: "challenge", msgQueued: true, degree: r.degree, total: r.total, ...(subject && { target: subject }) }));
       if (ch.immunity && subject) ops.push(...await applyImmunity(message, key, subject, ch.immunity, r.degree));
       if (r.changedAfterApply) await message.update({ [flagPath("use", "state", "challenge", "results", key, "changedAfterApply")]: false });

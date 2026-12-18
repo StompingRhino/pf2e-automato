@@ -6,6 +6,7 @@
 // Откат урона/удаление карточки после удаления региона его не возвращают; удалённый кем-то раньше (Toolbelt, ГМ) — тихо пропускается.
 import { MOD, DEGREES, isActiveGM, queue, debug, flagPath } from "./util.mjs";
 import { modeOf } from "./settings.mjs";
+import { challengeSteps } from "./rules.mjs";
 
 export const AREA_TTL_MS = 10 * 60000;
 
@@ -43,7 +44,7 @@ export function areaSettled(use, { targets = [], resolved = true, damage = "none
   const needSteps = !!ch && !afterApply;
   for (const k of targets) {
     if (ch && !res[k]) continue;   // иммунная цель (resolved уже проверил) результата не имеет
-    if (needSteps && res[k] && (ch.byDegree?.[DEGREES[res[k].degree]]?.length ?? 0) && !st.challenge?.applied?.[k]) return false;
+    if (needSteps && res[k] && challengeSteps(ch, DEGREES[res[k].degree]).length && !st.challenge?.applied?.[k]) return false;
     if (!afterTarget && targetSteps(use).length && !st.apply?.[k]) return false;
     if (damage === "tracked" && res[k]) { const e = link?.done?.[k]; if (!e || e.reverted) return false; }
   }

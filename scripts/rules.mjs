@@ -459,6 +459,26 @@ function vZone(z, path, err) {
   return out;
 }
 
+/** Виртуальный шаг базового урона испытания (challenge.damage при basic:true): null, если не задан. */
+export const challengeDamageStep = (ch) =>
+  ch?.basic && ch?.damage?.formula
+    ? { to: "target", damage: { formula: ch.damage.formula, damageType: ch.damage.damageType, basic: true } }
+    : null;
+
+/** Все шаги степени испытания (включая общий базовый урон challenge.damage на success/failure/criticalFailure). */
+export function challengeSteps(ch, degree) {
+  const own = ch?.byDegree?.[degree] ?? [];
+  const base = degree && degree !== "criticalSuccess" ? challengeDamageStep(ch) : null;
+  return base ? [base, ...own] : own;
+}
+
+/** Все шаги испытания (общий базовый урон + все степени byDegree). */
+export function allChallengeSteps(ch) {
+  const base = challengeDamageStep(ch);
+  const rest = Object.values(ch?.byDegree ?? {}).flat();
+  return base ? [base, ...rest] : rest;
+}
+
 function vChallenge(c, path, err) {
   if (!isObj(c)) { err.push(E("notObj", path)); return null; }
   const out = {};
@@ -479,6 +499,12 @@ function vChallenge(c, path, err) {
   }
   if (c.basic != null && typeof c.basic !== "boolean") err.push(E("ch.basic", `${path}.basic`));
   out.basic = !!c.basic;
+  // damage: общий базовый урон обычного испытания (×0 / ×½ / ×1 / ×2 без дублирования в каждой степени byDegree); не лечению
+  if (c.damage != null) {
+    const g = c.damage;
+    if (!out.basic || !isObj(g) || !isPersFormula(g.formula) || !STEP_DAMAGE_TYPES.includes(g.damageType) || g.damageType === "healing") err.push(E("dmg.bad", `${path}.damage`));
+    else out.damage = { formula: g.formula.trim().replace(/\s+/g, ""), damageType: g.damageType };
+  }
   // damageByDegree: множители урона кнопки pf2e по степеням у не-basic испытания («Success half damage», «Critical Failure double damage»); basic их уже задаёт
   if (c.damageByDegree != null) {
     const m = c.damageByDegree;
@@ -1994,8 +2020,8 @@ function markupHead(c, d, html) {
   return { ...rest, byDegree, ...(imm && { immunity: imm }), statistic: d.statistic, dc: d.dc, basic: d.basic, ...(d.options && { options: d.options }), ...(d.traits && { traits: d.traits }) };
 }
 
-/** Есть ли у правила шаги, которые что-то применяют (apply, степени испытания/проверки, зона). */
-const hasSteps = (r) => !!(activateOf(r)?.length || r.onUse?.apply?.length || r.onUse?.zone || [r.onUse?.challenge, r.onUse?.check].some((c) => Object.values(c?.byDegree ?? {}).some((l) => l.length)));
+/** Есть ли у правила шаги, которые что-то применяют (apply, степени испытания/проверки, базовый урон испытания, зона). */
+const hasSteps = (r) => !!(activateOf(r)?.length || r.onUse?.apply?.length || r.onUse?.zone || (r.onUse?.challenge?.basic && r.onUse?.challenge?.damage?.formula) || [r.onUse?.challenge, r.onUse?.check].some((c) => Object.values(c?.byDegree ?? {}).some((l) => l.length)));
 
 /* ---------- Ограждение копий NPC (plan-copy-guard.md) ---------- */
 

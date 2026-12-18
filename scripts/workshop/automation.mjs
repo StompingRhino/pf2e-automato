@@ -332,6 +332,18 @@ export function plate(row, env) {
 }
 
 export const plateText = (p) => `${p.name}${p.valued && p.value !== "" ? ` ${p.value}` : ""}${p.dur ? ` (${p.dur})` : ""}`;
+const BASIC_DEG_MULT = { success: "×½", failure: "", criticalFailure: "×2" };
+
+/** Строка базового урона обычного испытания для конкретной степени (null на criticalSuccess или при пустой формуле). */
+export function basicDegDamage(ch, deg, env) {
+  if (!ch?.basic || !(deg in BASIC_DEG_MULT)) return null;
+  const formula = String(ch.dmgFormula ?? "").trim();
+  if (!formula) return null;
+  const type = env.damageLabel?.(ch.dmgType ?? "fire") ?? (ch.dmgType ?? "fire");
+  const m = BASIC_DEG_MULT[deg];
+  return `${formula} · ${type}${m ? ` (${m})` : ""}`;
+}
+
 const plates = (rows, env) => (rows ?? []).map((r) => plateText(plate(r, env))).join(", ");
 
 const stats = (s, env) => String(s ?? "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => env.statLabel(x)).join(" / ");
@@ -433,11 +445,17 @@ export function summaries(f, env) {
     ? t("workshop.au.targets.area", { shape: t(`workshop.au.shape.${env.area.shape}`), size: env.area.size, author: t(`workshop.au.author.${f.excludeSelf}`) })
     : t(`workshop.au.targets.${f.targets}`);
 
-  const roll = mode === "save" ? t("workshop.au.roll.save", { basic: f.ch.basic ? t("workshop.au.basic") : "", stat: env.statLabel(f.ch.statistic), dc: dcLabel(f.ch, env) })
+  const chDmgText = mode === "save" && f.ch.basic && String(f.ch.dmgFormula ?? "").trim()
+    ? `${String(f.ch.dmgFormula).trim()} · ${env.damageLabel?.(f.ch.dmgType ?? "fire") ?? (f.ch.dmgType ?? "fire")}` : "";
+  const roll = mode === "save" ? t("workshop.au.roll.save", { basic: f.ch.basic ? t("workshop.au.basic") : "", stat: env.statLabel(f.ch.statistic), dc: dcLabel(f.ch, env) }) + (chDmgText ? ` · ${chDmgText}` : "")
     : mode === "check" ? t(f.ck.vsType === "none" ? "workshop.au.roll.checkSelf" : "workshop.au.roll.check", { stat: stats(f.ck.statistic, env) || "?", vs: vsLabel(f.ck, env) }) + (num(f.ck.map) ? ` · ${t("workshop.au.map", { n: num(f.ck.map) })}` : "")
     : t("workshop.au.roll.none");
 
-  const degLists = mode === "none" ? [] : COLS.map((d) => ({ deg: d, text: plates((mode === "save" ? f.ch : f.ck).deg[d], env) }));
+  const degLists = mode === "none" ? [] : COLS.map((d) => {
+    const base = mode === "save" ? basicDegDamage(f.ch, d, env) : null;
+    const own = plates((mode === "save" ? f.ch : f.ck).deg[d], env);
+    return { deg: d, text: [base, own].filter(Boolean).join(", ") };
+  });
   const outcome = mode === "none" ? plates(f.apply, env) || t("workshop.au.nothing")
     : degLists.filter((x) => x.text).map((x) => `${t(`sheet.degree.${x.deg}`)}: ${x.text}`).join(" · ") || t("workshop.au.nothing");
 

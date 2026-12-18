@@ -1,5 +1,6 @@
 // Мастерская, режим «Автоматизация»: описатели полей для шаблона (чистое ядро без Foundry, node-тесты).
 import { DEGREES } from "../util.mjs";
+import { DAMAGE_TYPES } from "../rules.mjs";
 
 export const withCur = (opts, cur) => {
   const list = Array.isArray(opts) ? opts : Object.entries(opts);
@@ -15,9 +16,14 @@ export const F = {
   sw: (path, label, on, extra = {}) => ({ path, label, sw: true, value: on, ...extra })   // переключатель «работает ⇄ выключено»; value — включено
 };
 
-/** Поля, зависящие от подписей: t — функция перевода (в окне L, в тестах любая). */
-export function fieldKit(t) {
+/** Поля, зависящие от подписей: t — функция перевода (в окне L, в тестах любая), damageLabel — перевод типа урона. */
+export function fieldKit(t, { damageLabel = (v) => v } = {}) {
   const sheetChoices = (prefix, list) => Object.fromEntries(list.map((k) => [k, t(`sheet.${prefix}.${k}`)]));
+  /** Базовый урон обычного испытания (×0 / ×½ / ×1 / ×2): задаётся один раз, вместо копирования в 3 колонки степеней. */
+  const chDmgFields = (p, c) => (c.basic ? [
+    F.text(`${p}.dmgFormula`, t("workshop.au.chDmgFormula"), c.dmgFormula ?? "", { placeholder: "2d6", tip: t("workshop.au.chDmgFormulaTip") }),
+    F.sel(`${p}.dmgType`, t("workshop.au.persType"), c.dmgType ?? "fire", DAMAGE_TYPES.map((v) => [v, damageLabel(v)]))
+  ] : []);
 
   /** Условие испытания (предикат pf2e по целям): испытание проводится только для подходящих. */
   const chWhen = (p, c) => F.text(`${p}.when`, t("workshop.au.chWhen"), c.when, { cls: "ws-full", placeholder: "target:trait:undead", hint: t("workshop.au.chWhenHint") });
@@ -44,7 +50,7 @@ export function fieldKit(t) {
         F.sel(`${P}.ch.dcType`, t("sheet.dcLabel"), c.dcType, sheetChoices("dc", activation ? ["value"] : ["value", "expr", "markup", "source", "against"]))
       ];
       if (["value", "expr", "against"].includes(c.dcType)) out.push(F.text(`${P}.ch.dcText`, t("workshop.au.dcValue"), c.dcText, { inpCls: "ws-num", ...(activation && { placeholder: t("workshop.au.cast.dcPh"), tip: t("workshop.au.cast.dcTip") }) }));
-      out.push(F.chk(`${P}.ch.basic`, t("sheet.basic"), c.basic), F.text(`${P}.ch.traits`, t("sheet.traits"), c.traits), F.text(`${P}.ch.options`, t("sheet.options"), c.options), chWhen(`${P}.ch`, c), ...immFields(`${P}.ch.imm`, c.imm));
+      out.push(F.chk(`${P}.ch.basic`, t("sheet.basic"), c.basic), ...chDmgFields(`${P}.ch`, c), F.text(`${P}.ch.traits`, t("sheet.traits"), c.traits), F.text(`${P}.ch.options`, t("sheet.options"), c.options), chWhen(`${P}.ch`, c), ...immFields(`${P}.ch.imm`, c.imm));
       return out;
     }
     if (mode === "check") {
@@ -64,5 +70,5 @@ export function fieldKit(t) {
     return [];
   }
 
-  return { sheetChoices, chWhen, immFields, rollFieldsOf };
+  return { sheetChoices, chWhen, immFields, chDmgFields, rollFieldsOf };
 }

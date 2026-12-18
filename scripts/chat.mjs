@@ -10,7 +10,7 @@ import { visionActive, zoneCells } from "./vision.mjs";
 import { hintsView, hintList } from "./hints.mjs";
 import { whenHuman } from "./predicate.mjs";
 import { isCounterGate } from "./hold.mjs";
-import { isActiveStep, activateOf } from "./rules.mjs";
+import { isActiveStep, activateOf, challengeSteps } from "./rules.mjs";
 import { textOfMods } from "./inline-effect.mjs";
 
 const TEMPLATE = "modules/pf2e-automato/templates/chat-block.hbs";
@@ -150,7 +150,7 @@ function describeStep(rule, stepKey, env) {
   let m = /^(?:apply\.|u)?(\d+)$/.exec(stepKey);
   if (m && on.apply?.[m[1]]) return stepText(on.apply[m[1]], env, "self");
   m = /^c(\d)\.(\d+)$/.exec(stepKey);
-  const a = m && (on.challenge ?? on.check)?.byDegree?.[DEGREES[m[1]]]?.[m[2]];
+  const a = m && challengeSteps(on.challenge ?? on.check, DEGREES[m[1]])[m[2]];
   return a ? stepText(a, env, "target") : stepKey;
 }
 
@@ -237,7 +237,7 @@ export function buildViewModel(message, user, env = null) {
     const rows = keys.filter((key) => !env.skipped?.(key, use, ch)).map((key) => {
       const r = state.challenge?.results?.[key];
       const ap = state.challenge?.applied?.[key];
-      const steps = r ? (ch.byDegree?.[DEGREES[r.degree]] ?? []) : [];
+      const steps = r ? challengeSteps(ch, DEGREES[r.degree]) : [];
       const m = r ? mult(r.degree, basicCh) : null;
       const immune = !ap && !!ch.immunity && env.immune(key, use);
       const imm = r && checks.immunityAt(ch.immunity, r.degree) ? ch.immunity : null;   // ставится при этой степени

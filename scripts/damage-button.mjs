@@ -50,7 +50,7 @@ export function ruleDamageSteps(rule, { effect = "auto", challenge = "auto", app
     for (const k of ["damage", "persistent"]) if (v[k]?.formula) out.push({ formula: v[k].formula, type: v[k].damageType, persistent: k === "persistent" });
     for (const [k, x] of Object.entries(v)) {
       if (k === "apply" && Array.isArray(x) && (auto ? effect !== "auto" : effect === "off")) continue;
-      if (k === "byDegree" && (challenge === "off" || apply === "off")) continue;
+      if ((k === "byDegree" || k === "challenge") && (challenge === "off" || apply === "off")) continue;
       if (k === "triggers" && zone === "off") continue;   // зона не ставится — урон при входе никто не наносит
       walk(x, auto || k === "triggers" || k === "onEvent");
     }
@@ -88,6 +88,7 @@ export function hidesSpellDamage(use, item, { effect = "auto", challenge = "auto
   const steps = [
     ...(effect !== "off" ? (u.apply ?? []) : []),
     ...(challenge !== "off" && apply !== "off" ? [
+      ...(u.challenge?.basic && u.challenge?.damage?.formula ? [{ damage: u.challenge.damage }] : []),
       ...Object.values(u.challenge?.byDegree ?? {}).flat(),
       ...Object.values(u.check?.byDegree ?? {}).flat()
     ] : [])

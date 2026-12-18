@@ -56,7 +56,7 @@ const workshopFolder = async (kind) => findFolder(kind) ?? await Folder.create({
 
 /* ---------- поля режима «Автоматизация»: описатели для шаблона (одна разметка на все виды) ---------- */
 
-const { sheetChoices, chWhen, immFields, rollFieldsOf } = fieldKit(t);
+const { sheetChoices, chWhen, immFields, chDmgFields, rollFieldsOf } = fieldKit(t, { damageLabel });
 const TRI = ["auto", "yes", "no"];
 const triSeg = (path, label, cur) => F.seg(path, label, cur, TRI.map((k) => [k, t(`workshop.au.tri.${k}`)]));
 
@@ -236,7 +236,7 @@ function coatFields(row, p, { lst }) {
     F.sel(`${q}.durExpiry`, t("workshop.expires"), c.durExpiry, { "": t("sheet.expiry.none"), "turn-start": t("sheet.expiry.start"), "turn-end": t("sheet.expiry.end") }),
     F.text(`${q}.ch.statistic`, t("sheet.statistic"), ch.statistic, { list: "ws-skills" }), F.sel(`${q}.ch.dcType`, t("sheet.dcLabel"), ch.dcType, sheetChoices("dc", ["value", "expr", "markup", "source", "against"])),
     ...(["value", "expr", "against"].includes(ch.dcType) ? [F.text(`${q}.ch.dcText`, t("workshop.au.dcValue"), ch.dcText, { inpCls: "ws-num" })] : []),
-    F.chk(`${q}.ch.basic`, t("sheet.basic"), ch.basic), F.text(`${q}.ch.traits`, t("sheet.traits"), ch.traits), F.text(`${q}.ch.options`, t("sheet.options"), ch.options), chWhen(`${q}.ch`, ch),
+    F.chk(`${q}.ch.basic`, t("sheet.basic"), ch.basic), ...chDmgFields(`${q}.ch`, ch), F.text(`${q}.ch.traits`, t("sheet.traits"), ch.traits), F.text(`${q}.ch.options`, t("sheet.options"), ch.options), chWhen(`${q}.ch`, ch),
     ...immFields(`${q}.ch.imm`, ch.imm),
     { degs: { label: t("workshop.au.coat.degrees"), cols: au.COLS.map((d) => lst(`${q}.ch.deg.${d}`, t(`sheet.degree.${d}`), d, false)) }, label: "" }
   ];
@@ -775,6 +775,16 @@ export class Workshop extends HandlebarsApplicationMixin(ApplicationV2) {
     const okGhost = new Set(grantable().map((c) => c.slug));
     const lst = (path, label, deg = "", hints = true) => {   // hints: false — без призрачных подсказок основного испытания (колонки яда)
       const steps = stepsOf(path), have = new Set((foundry.utils.getProperty(a, path) ?? []).filter((r) => r.kind === "condition").map((r) => r.text));
+      const chMatch = /^(.+\.ch)\.deg\.([a-zA-Z]+)$/.exec(path);
+      if (chMatch) {
+        const ch = foundry.utils.getProperty(a, chMatch[1]);
+        const dmgText = au.basicDegDamage(ch, chMatch[2], env);
+        if (dmgText) {
+          const platePath = `${chMatch[1]}.__dmg.${chMatch[2]}`;
+          plates[platePath] = { text: dmgText, value: "" };
+          steps.unshift({ locked: true, path: platePath, text: dmgText, note: t("workshop.au.chDmgLockedNote"), tip: t("workshop.au.chDmgLockedTip") });
+        }
+      }
       const ghosts = hints && deg && a.hints && !into ? a.hints.possible.filter((h) => h.deg === deg && okGhost.has(h.slug) && !have.has(h.slug)).map((h) => ({ slug: h.slug, timed: h.timed, text: t("workshop.au.hintPossible", { name: h.label }), tip: t(h.timed ? "workshop.au.hintTimedTip" : "workshop.au.hintPossibleTip", { name: h.label }) })) : [];
       return { list: path, label, deg, steps, ghosts, picker: a.picker === path, coat: path === "f.apply" && !a.f.apply.some((r) => r.kind === "coat") };   // coat — только в onUse.apply
     };
@@ -1052,6 +1062,7 @@ export class Workshop extends HandlebarsApplicationMixin(ApplicationV2) {
       const f = ev.target.closest("[data-f],[data-a],[data-i]");
       if (f?.dataset.a === "probeDc") { this.#set(f, f.value); this.render({ parts: ["aside"] }); return; }
       if (f?.dataset.a?.startsWith("mech.") && f.type === "text") { this.#set(f, f.value); return; }   // срок перезарядки: строку и подвал уже обновил input (#paint); перерисовка по change съела бы клик «Сохранить» сразу после ввода
+      if (f?.dataset.a?.endsWith(".ch.dmgFormula") && f.type === "text") { this.#set(f, f.value); this.render({ parts: ["main"] }); return; }   // добавить/убрать заблокированные плашки базового урона в колонках «Исход»
       if (f?.dataset.f === "when" && f.dataset.block) { const b = this.#block(f.dataset.block); b.when = f.value; delete b.whenPick; this.render({ parts: ["main"] }); return; }   // ручная запись: пресет и параметр перечитываются; footer не трогаем — клик «Сохранить» не должен теряться
       if (!f || !(f.tagName === "SELECT" || f.type === "checkbox")) return;
       const v = f.type === "checkbox" ? f.checked : f.value;

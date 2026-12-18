@@ -9,7 +9,7 @@ import { itemUseKind, wantsSnapshot } from "./use.mjs";
 /* ---------- Чистая часть: текст подсказки (node-тесты) ---------- */
 
 const hasSteps = (list) => (list ?? []).some(isActiveStep);
-const byDegSteps = (c) => Object.values(c?.byDegree ?? {}).some(hasSteps);
+const byDegSteps = (c) => !!(c?.basic && c?.damage?.formula) || Object.values(c?.byDegree ?? {}).some(hasSteps);
 
 /** Короткие части описания правила: «испытание Воли», «состояния», «зона»... t(key, data) = L. */
 export function ruleParts(rule, t, statLabel = (s) => s) {

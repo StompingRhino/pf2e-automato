@@ -302,7 +302,7 @@ export function ruleToForm(rule) {
       on: !!c, statistic: c?.statistic ?? "reflex",
       dcType: dc.expr === "markup" ? "markup" : dc.source ? "source" : dc.against != null ? "against" : dc.expr != null ? "expr" : "value",
       dcText: dc.value ?? (dc.expr === "markup" ? "" : dc.expr ?? dc.against ?? ""),
-      basic: !!c?.basic, traits: (c?.traits ?? []).join(", "), options: (c?.options ?? []).join(", "), when: whenText(c?.when),
+      basic: !!c?.basic, dmgFormula: c?.damage?.formula ?? "", dmgType: c?.damage?.damageType ?? "fire", traits: (c?.traits ?? []).join(", "), options: (c?.options ?? []).join(", "), when: whenText(c?.when),
       dmgDeg: c?.damageByDegree ?? null,   // множители урона по степеням (не-basic): в форме не редактируются, но правка правила их не теряет
       imm: immForm(c?.immunity),
       deg: degRows(c?.byDegree)
@@ -349,8 +349,9 @@ export function formToRule(f) {
     if (c?.on) {
       const t = String(c.dcText ?? "").trim();
       const dc = { value: () => ({ value: num(t) }), expr: () => ({ expr: t }), against: () => ({ against: t }), markup: () => ({ expr: "markup" }), source: () => ({ source: "spell" }) }[c.dcType]?.() ?? {};
+      const chDmg = c.basic && trim(c.dmgFormula) ? { formula: trim(c.dmgFormula), damageType: c.dmgType || "fire" } : null;
       u.challenge = {
-        statistic: c.statistic, dc, basic: !!c.basic, rollerRole: "target", byDegree: degSteps(c.deg), ...(c.dmgDeg && !c.basic && { damageByDegree: c.dmgDeg }),
+        statistic: c.statistic, dc, basic: !!c.basic, ...(chDmg && { damage: chDmg }), rollerRole: "target", byDegree: degSteps(c.deg), ...(c.dmgDeg && !c.basic && { damageByDegree: c.dmgDeg }),
         ...(csv(c.traits).length && { traits: csv(c.traits) }), ...(csv(c.options).length && { options: csv(c.options) }),
         ...(parseWhen(c.when) !== undefined && { when: parseWhen(c.when) }),
         ...(c.imm?.on && { immunity: immRule(c.imm) })
@@ -448,6 +449,7 @@ export function buildReport(rule, tokens, env) {
       if (!st) tp.push(t("saves.noStatistic", { name, stat: ch.statistic }));
       else lines.push(t("sheet.test.challenge", { stat: env.statLabel(ch.statistic), mod: signed(modOf(st)), dc: env.dc ?? "?" }));
       if (hasImmunity(actor, ch.immunity, env.author?.uuid)) lines.push(t("sheet.test.immune"));
+      if (ch.basic && ch.damage?.formula) lines.push(step({ to: "target", damage: { ...ch.damage, basic: true } }));
       lines.push(...byDeg(ch.byDegree));
     }
     if (ck) {
