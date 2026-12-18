@@ -46,10 +46,16 @@ test("escape: удаляются документ шага и выданное �
   assert.deepEqual(escapeIds([], items), []);
 });
 
-test("каталог: лиана (крит. успех и успех) и захват несут escape", () => {
+test("каталог: лиана (крит. успех и успех по кругам) и захват несут escape", () => {
   const cat = JSON.parse(readFileSync(new URL("../rules/catalog.json", import.meta.url), "utf8"));
   const steps = (r) => Object.values(r.onUse.check.byDegree).flat().filter((s) => s.escape);
-  assert.deepEqual(steps(cat.bySlug["tangle-vine"]).map((s) => s.escape), [{ dcStat: "spell" }, { dcStat: "spell" }]);
+  const vine = steps(cat.bySlug["tangle-vine"]);
+  assert.equal(vine.length, 6);
+  for (const s of vine) assert.deepEqual(s.escape, { stats: ["athletics", "acrobatics", "unarmed"], dcStat: "spell" });
+  assert.deepEqual(cat.bySlug["tangle-vine"].onUse.check.byDegree.criticalSuccess.filter((s) => s.effect).map((s) => [s.rank, s.duration ?? null]), [
+    [{ max: 1 }, null], [{ min: 2, max: 3 }, { value: 2, unit: "rounds" }], [{ min: 4 }, { value: 1, unit: "minutes" }]
+  ]);
+  assert.deepEqual(cat.bySlug["tangle-vine"], cat.bySource["Compendium.pf2e.spells-srd.Item.uZK2BYzPnxUBnDjr"]);
   assert.deepEqual(steps(cat.bySlug.grapple).map((s) => s.condition.slug), ["restrained", "grabbed"]);
   for (const r of [cat.bySlug["tangle-vine"], cat.bySlug.grapple]) assert.equal(validateRule(r).errors.length, 0);
 });

@@ -35,7 +35,8 @@ const PA_OVERRIDDEN = new Set(["Compendium.pf2e.spells-srd.Item.b515AZlB0sridKSq
   "Compendium.pf2e.spells-srd.Item.DH9Y3RQGWO0GzXGU", "Compendium.pf2e.spells-srd.Item.tlSE7Ly8vi1Dgddv", "Compendium.pf2e.spells-srd.Item.xEjGEBvTfDJECSki", "Compendium.pf2e.spells-srd.Item.zhqnMOVPzVvWSUbC",
   "hideous-laughter", "laughing-fit",
   "Compendium.pf2e.spells-srd.Item.f45JpY7Ph2cAJGW2",   // Evil Eye: pa + минимум-эффект и sustain (docs/plan-hexes.md)
-  "Compendium.pf2e.familiar-abilities.Item.ZCze1FY3Rmnvd6Dx"]);   // Restored Spirit: onUse перенесён в catalog.json вместе с onEvent фамильяра (docs/plan-familiar.md)   // Tumble Behind: метка цели в снятии (campaign)
+  "Compendium.pf2e.familiar-abilities.Item.ZCze1FY3Rmnvd6Dx",   // Restored Spirit: onUse перенесён в catalog.json вместе с onEvent фамильяра (docs/plan-familiar.md)
+  "Compendium.pf2e.classfeatures.Item.LzYi0OuOoypNb6jd", "panache"]);   // Panache: encounter, self:effect:panache, replace:true, item:trait:agile/finesse (перекрытие багованной записи PA)
 test("catalog.pa: исключения PA_OVERRIDDEN не устарели (ключ есть в pa)", () => {
   for (const k of PA_OVERRIDDEN) assert.ok(k in pa.bySource || k in pa.bySlug, `${k} нет в pa — уберите из PA_OVERRIDDEN`);
 });

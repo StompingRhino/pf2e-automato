@@ -23,11 +23,19 @@ test("catalog.json: все записи проходят validateRule, ключ�
   for (const k of bySource.keys()) assert.match(k, /^Compendium\.pf2e(?:-automato)?.[\w-]+\.Item\.\w{16}$/);
 });
 
-test("Heal: бросает только нежить; Grim Tendrils: область и только живые", () => {
+test("Heal: бросает только нежить; Harm и Grim Tendrils: только живые; Benediction: на себя с badge increment", () => {
   const actor = (opts) => ({ uuid: "A", getSelfRollOptions: () => opts });
   const heal = S("rfZpqmj0AIIdkVIs").onUse.challenge;
   assert.equal(saves.challengeApplies(heal, actor(["target:trait:undead"]), "C"), true);
   assert.equal(saves.challengeApplies(heal, actor(["target:trait:humanoid"]), "C"), false);
+  const harm = S("wdA52JJnsuQWeyqz").onUse;
+  assert.equal(harm.targets, "area");
+  assert.deepEqual(harm.challenge.when, ["target:mode:living"]);
+  assert.equal(saves.challengeApplies(harm.challenge, actor(["target:mode:living"]), "C"), true);
+  assert.equal(saves.challengeApplies(harm.challenge, actor(["target:mode:undead"]), "C"), false);
+  const ben = S("HGSCofGACf1TVH55").onUse;
+  assert.equal(ben.targets, "self");
+  assert.deepEqual(ben.apply[0], { to: "self", effect: { uuid: "Compendium.pf2e.spell-effects.Item.GogALNdgQ7Fn5oMG", badge: "increment" } });
   const gt = S("k34hDOfIIMAxNL4a").onUse;
   assert.equal(gt.targets, "area");
   assert.deepEqual(gt.challenge.when, ["target:mode:living"]);
@@ -56,8 +64,14 @@ test("Invisibility: срок по кругу, одна запись (bySlug)", (
   assert.equal(S("XXqE1eY3w3z6xJCB"), undefined);
 });
 
-test("Command / Charm / Shroud of Night / Darkness — одни заметки; Angelic Halo, Maestro's Instrument", () => {
-  for (const id of ["aIHY2DArKFweIrpf", "vLA0q0WOK2YPuJs6", "cE7PRAX8Up7fmYef", "4GE2ZdODgIQtg51c"]) assert.ok(notesOnly(validateRule(S(id)).rule), id);
+test("Charm / Shroud of Night / Darkness — одни заметки; Command — запрет реакций; Angelic Halo, Maestro's Instrument", () => {
+  for (const id of ["vLA0q0WOK2YPuJs6", "cE7PRAX8Up7fmYef", "4GE2ZdODgIQtg51c"]) assert.ok(notesOnly(validateRule(S(id)).rule), id);
+  const cmd = validateRule(S("aIHY2DArKFweIrpf")).rule;
+  assert.equal(notesOnly(cmd), false);
+  for (const d of ["failure", "criticalFailure"]) {
+    const fx = cmd.onUse.challenge.byDegree[d].find((s) => s.effect?.mods);
+    assert.deepEqual(fx, { to: "target", effect: { mods: [{ forbid: "reactions" }] }, duration: { value: 1, unit: "rounds", expiry: "turn-end", of: "target" } });
+  }
   const d = S("4GE2ZdODgIQtg51c").onUse;
   assert.deepEqual([d.zone ?? null, d.apply.length], [null, 1]);
   assert.match(deg(S("vLA0q0WOK2YPuJs6"), "failure")[0].note, /пересчитать степень с \+4/);
@@ -71,8 +85,9 @@ test("триаж: правило из одних заметок — manual notes
   const ctx = makeContext({ refs: { conditions: {}, effects: {} }, catalogJsons: [cat], labels: {} });
   const it = (id, name) => ({ uuid: `Compendium.pf2e.spells-srd.Item.${id}`, pack: "spells-srd", type: "spell", slug: name, name, nameRu: null, level: 1, rank: 1, traits: [], category: null, actionType: null, cost: "2", frequency: null });
   const html = "<p>@Check[will|dc:20] text</p>";
-  const r = triageItem(it("aIHY2DArKFweIrpf", "command"), html, ctx);
+  const r = triageItem(it("vLA0q0WOK2YPuJs6", "charm"), html, ctx);
   assert.deepEqual([r.status, r.reason], ["manual", "notes-only"]);
+  assert.equal(triageItem(it("aIHY2DArKFweIrpf", "command"), html, ctx).status, "catalog");
   assert.equal(triageItem(it("UKsIOWmMx4hSpafl", "dizzying-colors"), html, ctx).status, "catalog");
 });
 

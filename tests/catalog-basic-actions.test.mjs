@@ -34,7 +34,7 @@ test("Disarm: Хитрое разоружение — шаги с when по че
   }
 });
 
-test("Деморализация: заметка Unrelenting Terror без придуманного названия; Финт: заметка «застигнута врасплох» — текст плана (без when, иначе шёпот при каждом Финте)", () => {
+test("Деморализация: заметка Unrelenting Terror без придуманного названия; Финт: заметка «застигнута врасплох» разведена по Пройдохе; Грязный приём: заметка на успех", () => {
   const txt = (r, d) => r.onUse.check.byDegree[d].filter((s) => s.note);
   for (const r of [cat.bySource[ACTIONS + "2u915NdUyQan6uKF"], cat.bySlug.demoralize]) {
     for (const d of ["criticalSuccess", "success"]) { const n = txt(r, d); assert.equal(n.length, 1); assert.ok(!/Неумолим/.test(n[0].note)); }
@@ -43,6 +43,10 @@ test("Деморализация: заметка Unrelenting Terror без пр�
     for (const d of ["criticalSuccess", "success"]) {
       const n = txt(r, d).find((s) => s.note.startsWith("Цель застигнута врасплох"));
       assert.equal(n.when, undefined, d);
+      assert.ok(/Пройдоха/.test(n.note), `${d}: упоминает Пройдоху`);
     }
+  }
+  for (const r of [cat.bySource["Compendium.pf2e.feats-srd.Item.5eNKs6738aykAhK2"], cat.bySlug["dirty-trick"]]) {
+    assert.ok(txt(r, "success").some((s) => /Взаимодействия/.test(s.note)));
   }
 });
