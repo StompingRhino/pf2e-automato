@@ -26,14 +26,22 @@ export const retchDelta = (degree) => (degree === 3 ? 2 : degree === 2 ? 1 : 0);
 /** Новое значение тошноты (0 = снять). */
 export const retchValue = (value, degree) => Math.max(0, value - retchDelta(degree));
 
-/** Экземпляры тошноты [{id, value, locked, floor?}] -> [{id, to}]: все незапертые со значением выше нового (видимое значение реально падает); не ниже floor (удержание недугом). */
+/** Минимальный порог тошноты от запертых копий (GrantItem restrict, например эффект-пол Сглаза EvilEyeFloorEf01). */
+const lockedFloorOf = (instances) => Math.max(0, ...instances.filter((i) => i.locked).map((i) => i.value ?? 1));
+
+/** Экземпляры тошноты [{id, value, locked, floor?}] -> [{id, to}]: все незапертые со значением выше нового (видимое значение реально падает); не ниже floor (удержание недугом и порог запертых копий). */
 export function retchPlan(instances, degree) {
+  const lockedFloor = lockedFloorOf(instances);
   const top = Math.max(0, ...instances.filter((i) => !i.locked).map((i) => i.value ?? 0)), to = retchValue(top, degree);
-  return instances.filter((i) => !i.locked && i.value > Math.max(to, i.floor ?? 0)).map((i) => ({ id: i.id, to: Math.max(to, i.floor ?? 0) }));
+  return instances.filter((i) => !i.locked && i.value > Math.max(to, i.floor ?? 0, lockedFloor))
+    .map((i) => ({ id: i.id, to: Math.max(to, i.floor ?? 0, lockedFloor) }));
 }
 
-/** Есть ли смысл предлагать «Избавиться»: хоть один экземпляр выше своего floor. При keep floor = текущее значение — шёпот не выкладывается. */
-export const retchPossible = (instances) => instances.some((i) => (i.value ?? 1) > (i.floor ?? 0));
+/** Есть ли смысл предлагать «Избавиться»: хоть один незапертый экземпляр выше своего floor и порога запертых копий. При keep (floor = значение) или при sickened <= lockedFloor шёпот не выкладывается. */
+export function retchPossible(instances) {
+  const lockedFloor = lockedFloorOf(instances);
+  return instances.some((i) => !i.locked && (i.value ?? 1) > Math.max(i.floor ?? 0, lockedFloor));
+}
 
 /** СЛ источника тошноты: items — состояние и его обёртка (flags[MOD].meta.message -> снимок use.dc). getMsg(id) -> сообщение | null. */
 export function sourceDC(items, getMsg) {
@@ -70,7 +78,7 @@ async function onStartTurn(combatant) {
   if (!isActiveGM() || !actor || modeOf("sickened") === "off") return;
   const c = actor.getCondition?.("sickened");
   if (!c) return;
-  if (!retchPossible(actor.itemTypes.condition.filter((x) => x.slug === "sickened").map((x) => ({ value: x.value ?? 1, floor: floorOf(actor, "sickened", x.id) ?? 0 })))) return;   // удержана недугом: «Избавиться» не поможет
+  if (!retchPossible(actor.itemTypes.condition.filter((x) => x.slug === "sickened").map((x) => ({ value: x.value ?? 1, locked: !!x.isLocked, floor: floorOf(actor, "sickened", x.id) ?? 0 })))) return;   // удержана недугом или эффектом-полом: «Избавиться» не поможет
   const dc = sourceDC([c, actor.items.get(c.flags?.pf2e?.grantedBy?.id)], (id) => game.messages.get(id));
   const field = dc == null ? `<input type="number" class="paf-dc-input" data-af-retch-dc placeholder="${L("turn.dc")}">` : "";
   await whisperDC(actor, "turn.sickened", { name: esc(actor.name), value: c.value }, dc,

@@ -16,11 +16,25 @@ const derive = (html, { duration, pre = "<p>The creature must attempt a save.</p
   deriveFromMarkup({ type: "spell", name: "T", system: { description: { value: pre + html }, defense: { save: { statistic: "fortitude", basic: false } }, ...(duration && { duration }) } }, labels, condSlug, NAMES);
 const by = (d) => Object.fromEntries(Object.entries(d.rule.onUse.challenge.byDegree).map(([k, v]) => [k, v.map((a) => [a.condition.slug, a.condition.value, a.duration && `${a.duration.value}${a.duration.unit}`])]));
 
-test("itemDuration: конечный срок, sustained — верхняя граница; остальное — null", () => {
+test("itemDuration: конечный срок (en/ru), sustained — верхняя граница; остальное — null", () => {
   assert.deepEqual(itemDuration({ value: "1 minute", sustained: false }), { value: 1, unit: "minutes" });
   assert.deepEqual(itemDuration({ value: "10 minutes", sustained: true }), { value: 10, unit: "minutes" });
   assert.deepEqual(itemDuration({ value: "sustained up to 1 minute" }), { value: 1, unit: "minutes" });
-  for (const v of ["varies", "unlimited", "until the end of your next turn", "", null]) assert.equal(itemDuration({ value: v }), null, String(v));
+  assert.deepEqual(itemDuration({ value: "1 минута" }), { value: 1, unit: "minutes" });
+  assert.deepEqual(itemDuration({ value: "1 минуты", sustained: true }), { value: 1, unit: "minutes" });
+  assert.deepEqual(itemDuration({ value: "10 минут" }), { value: 10, unit: "minutes" });
+  assert.deepEqual(itemDuration({ value: "4 раунда" }), { value: 4, unit: "rounds" });
+  assert.deepEqual(itemDuration({ value: "1 раунд" }), { value: 1, unit: "rounds" });
+  assert.deepEqual(itemDuration({ value: "до 1 минуты" }), { value: 1, unit: "minutes" });
+  assert.deepEqual(itemDuration({ value: "поддерживаемое до 1 минуты" }), { value: 1, unit: "minutes" });
+  assert.deepEqual(itemDuration({ value: "поддерживаемая, до 10 минут" }), { value: 10, unit: "minutes" });
+  assert.deepEqual(itemDuration({ value: "2 часа" }), { value: 2, unit: "hours" });
+  assert.deepEqual(itemDuration({ value: "1 день" }), { value: 1, unit: "days" });
+  assert.deepEqual(itemDuration({ value: "3 дня" }), { value: 3, unit: "days" });
+  assert.deepEqual(itemDuration({ value: "5 дней" }), { value: 5, unit: "days" });
+  assert.deepEqual(itemDuration({ value: "1 сутки" }), { value: 1, unit: "days" });
+  assert.deepEqual(itemDuration({ value: "2 суток" }), { value: 2, unit: "days" });
+  for (const v of ["varies", "unlimited", "until the end of your next turn", "меняется", "неограниченная", "поддерживаемое", "1 минута или 8 часов", "0 раундов", "", null]) assert.equal(itemDuration({ value: v }), null, String(v));
   assert.equal(itemDuration(undefined), null);
 });
 

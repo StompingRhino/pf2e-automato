@@ -287,7 +287,7 @@ export async function attachZone(region, rule, originInfo = {}) {
     }]);
     // Поддержание зоны: якорь (кнопки «Поддержать»/«Развеять»); засчитанное Поддержание продлевает срок (sustained-слушатель в init)
     if (d.sustainMax && it && ac && originInfo.messageId) {
-      await attachSustain(ac, null, { key: anchorKey(originInfo.messageId), msg: originInfo.messageId, item: it }).catch((e) => debug("zone sustain anchor", e));
+      await attachSustain(ac, null, { key: anchorKey(originInfo.messageId), msg: originInfo.messageId, item: it, maxRounds: d.sustainMax }).catch((e) => debug("zone sustain anchor", e));
     }
   }
   // эманация едет за токеном средствами ядра (сдвиг фигуры, членство автора, удаление вместе с токеном, hidden); follow:false — стоит на месте

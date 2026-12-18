@@ -27,8 +27,10 @@ export const sameTurn = (last, pos) => !!pos?.combat && last?.combat === pos.com
 export const missedAt = (last, pos) => !sameTurn(last, pos);
 /** Смена раунда до pos.round: ход автора в предыдущем раунде уже прошёл, поддержание было не раньше него. */
 export const missedBefore = (last, pos) => !(!!pos?.combat && last?.combat === pos.combat && last.round >= pos.round - 1);
-// ponytail: срок якоря — по тексту заклинания (itemDuration); у «sustained» без срока и «1 minute, or 8 hours» это null — берём 10 минут (потолок Поддержания по правилам)
-export const anchorDuration = (item) => itemDuration(item?.system?.duration) ?? { value: 10, unit: "minutes" };
+// ponytail: срок якоря — по тексту заклинания (itemDuration), иначе по sustainMax зоны (maxRounds: кратно 10 -> минуты, иначе раунды); у «sustained» без срока и «1 minute, or 8 hours» это null — берём 10 минут (потолок Поддержания по правилам)
+export const anchorDuration = (item, maxRounds = null) => itemDuration(item?.system?.duration)
+  ?? (maxRounds > 0 ? (maxRounds % 10 === 0 ? { value: maxRounds / 10, unit: "minutes" } : { value: maxRounds, unit: "rounds" }) : null)
+  ?? { value: 10, unit: "minutes" };
 
 /** Бой, где актёр участвует и который идёт (round > 0): позиция {combat, round}; иначе пустая. game.combat — не обязательно тот бой. */
 export const posOfActor = (actor) => posOf(actor && globalThis.game?.combats ? combatOf([...game.combats].filter((c) => c.round > 0), actor) : null);
@@ -52,11 +54,11 @@ export function isSustainMessage(message) {
 // ponytail: автоякорь фамильяра (events.runFamiliar) и якорь шага sustain:true делят ключ anchorKey(message.id): кто пришёл первым, создаёт якорь и шлёт offer,
 // второй только добавляет привязку. Будущему hex со sustain:true: offer уже ушёл «тихим» текстом; prune по откату шага автоякорь без привязок не снимает.
 /** Якорь по ключу на авторе (идемпотентно по meta.key) + актёр-получатель в список привязок (target null — автоякорь наговора: привязок нет). -> {item, created} */
-export function attach(author, target, { key, msg, item, token, at, pulse, create = true, quiet, castRank }) {
+export function attach(author, target, { key, msg, item, token, at, pulse, create = true, quiet, castRank, maxRounds }) {
   return queue(`actor:${author.uuid}`, async () => {
     let anchor = findAnchor(author, key), created = false;
     if (!anchor && create) {
-      const d = anchorDuration(item), tok = token ?? author.getActiveTokens?.(true, true)?.[0];
+      const d = anchorDuration(item, maxRounds), tok = token ?? author.getActiveTokens?.(true, true)?.[0];
       const data = effectSource({
         name: L("sustain.name", { name: item?.name ?? "?" }), img: item?.img,
         description: `<p>${esc(L("sustain.desc"))}</p>${item?.uuid ? `<p>@UUID[${item.uuid}]</p>` : ""}`,

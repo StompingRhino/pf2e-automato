@@ -309,7 +309,7 @@ function world({ mode = "auto" } = {}) {
     messages: { contents: msgs, get: (id) => msgs.find((m) => m.id === id), has: (id) => msgs.some((m) => m.id === id) },
     combats: [], user: { id: "gm", isGM: true, isActiveGM: true, targets: gmTargets }, users: { activeGM: { id: "gm" }, contents: [] },
     actors: { get: () => null },
-    settings: { get: (_m, key) => (key === "mode.apply" ? mode : key === "debug" ? false : "auto") },
+    settings: { get: (_m, key) => (key === "mode.effect" ? mode : key === "mode.apply" ? "button" : key === "debug" ? false : "auto") },
     i18n: { localize: (k) => k, format: (k) => k }, modules: { get: () => null }
   };
   globalThis.ui = { notifications: { info() {}, warn() {} } };

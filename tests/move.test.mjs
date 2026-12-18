@@ -244,11 +244,23 @@ test("форма: from:\"point\" переживает ruleToForm -> formToRule",
   assert.match(stepText(pt("push", 10)[0], { t: (k, d) => d?.what ?? `${k}:${d?.distance ?? ""}`, uuidName: () => null, conditionLabel: (s) => s }, "target"), /stepMove\.pushPoint:10/);
 });
 
-test("areaPoint: круг — центр, эманация — центр рамки, конус и пустота — null", () => {
+test("areaPoint: круг — центр, конус/линия — вершина, эманация — центр рамки, полигон без вершины и пустота — null", () => {
   assert.deepEqual(areaPoint({}, circle(250, 50)), { x: 250, y: 50 });
+  assert.deepEqual(areaPoint({}, { shapes: [{ type: "cone", x: 100, y: 200, radius: 300, angle: 90 }], flags: { pf2e: { areaShape: "cone" } } }), { x: 100, y: 200 });
+  assert.deepEqual(areaPoint({}, { shapes: [{ type: "line", x: 150, y: 250, length: 600, width: 100 }], flags: { pf2e: { areaShape: "line" } } }), { x: 150, y: 250 });
   assert.deepEqual(areaPoint({}, { shapes: [{ type: "polygon" }], flags: { pf2e: { areaShape: "emanation" } }, bounds: { x: 0, y: 100, width: 300, height: 300 } }), { x: 150, y: 250 });
   assert.equal(areaPoint({}, { shapes: [{ type: "polygon" }], flags: { pf2e: { areaShape: "cone" } }, bounds: { x: 0, y: 0, width: 1, height: 1 } }), null);
   assert.equal(areaPoint({ state: {} }), null);
+});
+
+test("from:\"point\" на конусе: толчок от вершины конуса без предупреждения noPoint", async () => {
+  foe.x = 200; foe.y = 0;
+  const cone = { uuid: "Scene.s.Region.Cone", parent: scene, shapes: [{ type: "cone", x: 100, y: 50, radius: 300, angle: 90 }], flags: { pf2e: { areaShape: "cone" } } };
+  uuids.set(cone.uuid, cone);
+  const u = { ...use(), state: { area: { regionUuid: cone.uuid, keys: [] } } };
+  await applyOps(mkMsg(u, "Mcone"), "t", pt("push", 10), { scope: "apply", target: foe });
+  assert.equal(foe.x, 400);
+  assert.equal(warns.length, 0);
 });
 
 test("from:\"point\": толчок от центра области, а не от автора; нет области — от автора с заметкой", async () => {

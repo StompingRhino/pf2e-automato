@@ -354,7 +354,7 @@ async function ensureEffects(owner, token, item, hintId, steps, deps) {
   if (!steps.length) return;
   const target = steps[0].to === "self" ? owner : token.actor, { hasEffect, applyEffect } = deps ?? await import("../apply.mjs");
   const missing = () => steps.filter((s) => !hasEffect(target, s.effect.uuid, null));
-  if (modeOf("apply") === "auto") for (let t = 0; missing().length && t < EFFECT_WAIT_MS; t += 100) await pause(100);
+  if (modeOf("effect") === "auto") for (let t = 0; missing().length && t < EFFECT_WAIT_MS; t += 100) await pause(100);
   for (const s of missing()) {
     await applyEffect(target, s.effect, { key: `damaged:${hintId}:${s.effect.uuid}`, source: "builtin" }, { originActor: owner, originToken: owner.getActiveTokens?.(true, true)?.[0], originItem: item, target: token });
   }

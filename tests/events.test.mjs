@@ -604,6 +604,26 @@ test("side:origin на ходе цели: опции origin-effect:<slug> тол
   handlers.deleteItem[0](bites("b2"), {});
   await new Promise((r) => setTimeout(r, 5));
   assert.equal(imm1.deleted, true);
+
+  // А9: effect-deleted с origin === actor (Сад исцеления: снятие метки с самого заклинателя вешает пост-эффект на него)
+  const gardenRule = validate({ v: 1, onEvent: [{ on: "effect-deleted", side: "origin", when: ["effect:origin", "effect:slug:spell-effect-garden-of-healing-healed", "target:test"], apply: [{ to: "target", removeEffect: { slug: "garden-tag" } }] }] }).rule;
+  const gTag = mkEffect({ id: "gt", slug: "garden-tag", actor: "kepi", origin: "Actor.kepi" });
+  const kepi = mkActor("Actor.kepi", [gTag, mkFeat("garden-of-healing", gardenRule, "goh")]);
+  const gMark = mkEffect({ id: "gm", slug: "spell-effect-garden-of-healing-healed", actor: "kepi", origin: "Actor.kepi" });
+  gMark.actor = gMark.parent = kepi;
+  handlers.deleteItem[0](gMark, {});
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(gTag.deleted, true, "effect-deleted с origin === actor срабатывает для side:origin (с target:* опциями)");
+
+  // контроль: turn-end с side:origin по-прежнему не считает самого актёра своим origin
+  const selfOriginTurn = validate({ v: 1, onEvent: [{ on: "turn-end", side: "origin", when: ["origin-effect:self-buff"], apply: [{ to: "target", removeEffect: { slug: "keep" } }] }] }).rule;
+  const keep = mkEffect({ id: "kp", slug: "keep", actor: "caster2", origin: "Actor.caster2" });
+  const selfBuff = mkEffect({ id: "sb", slug: "self-buff", actor: "caster2", origin: "Actor.caster2" });
+  const caster2 = mkActor("Actor.caster2", [keep, selfBuff, mkFeat("petrify-like", selfOriginTurn, "pl")]);
+  await handlers["pf2e.endTurn"][0]({ id: "c2", actor: caster2 }, { id: "E1", round: 3, turn: 0 });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(keep.deleted, false, "turn-end side:origin не стреляет по собственным эффектам актёра");
+  delete globalThis.Hooks;
 });
 
 test("Окаменение / Плоть в камень: на успехе метка снимается до снижения Замедления; есть метка и нет Замедления — метка снимается", async () => {

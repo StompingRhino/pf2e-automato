@@ -76,13 +76,37 @@ export function strikeLinkState(item, resolve = rules.resolveRule) {
   return { rule, strikes: strikes.filter((s) => carries(s, slug)), off: mechOf(item).strike === false ? "flag" : rest, needRule, noOutcome, ids: { slug: rules.slugOf(null, item), sourceUuid: rules.sourceOf(null, item) } };
 }
 
-/** Способности Удара, спасбросок которых ведёт модуль -> [{ name, statistic }]: pf2e кладёт их текст в GM-заметку атаки с inline-@Check — второй путь к тому же спасброску
- *  (прячется только проверка этой статистики: у Xill Eggs рядом @Check медицины, у Blackfinger Blight — flat). linked — strikeLinked (подмена в тестах). */
-export function linkedNoteChecks(strike, linked = strikeLinked) {
+const STRIKE_EVENT_ON = new Set(["attack-roll", "damage-roll"]);
+
+/** Явное правило onEvent (attack-roll / damage-roll с challenge) на способности или на Ударе, заявляющем этот attackEffect. */
+export function strikeEventRule(item, slug, strike = null, resolve = rules.resolveRule) {
+  if (!item?.actor || modeOf("challenge") === "off") return null;
+  const resolved = (doc) => { try { return doc ? resolve(doc) : null; } catch { return null; } };
+  const active = (doc, r) => !!r?.rule?.onEvent?.length && !compat.shouldYield(r.rule, { slug: rules.slugOf(null, doc), sourceUuid: rules.sourceOf(null, doc) });
+  const match = (e, needSlug) => {
+    if (e.afterUse || (e.side ?? "self") !== "self" || !e.challenge?.statistic || ![].concat(e.on ?? []).some((o) => STRIKE_EVENT_ON.has(o))) return false;
+    const when = JSON.stringify(e.when ?? []);
+    return needSlug ? when.includes(`"item:attack-effect:${needSlug}"`) : (!when.includes(`"item:attack-effect:`) || when.includes(`"item:attack-effect:${slug}"`));
+  };
+  for (const [doc, needSlug] of [[item, null], ...(strike && strike !== item ? [[strike, slug]] : [])]) {
+    const res = resolved(doc);
+    if (!active(doc, res)) continue;
+    const entries = res.rule.onEvent.filter((e) => match(e, needSlug));
+    if (entries.length) return { rule: { onEvent: entries } };
+  }
+  return null;
+}
+
+/** Способности Удара, спасбросок которых ведёт модуль (выведенный из onUse или явный onEvent по атаке/урону) -> [{ name, statistic }]:
+ *  pf2e кладёт их текст в GM-заметку атаки с inline-@Check — второй путь к тому же спасброску
+ *  (прячется только проверка этой статистики: у Xill Eggs рядом @Check медицины, у Blackfinger Blight — flat). linked — подмена в тестах. */
+export function linkedNoteChecks(strike, linked = null) {
   const slugs = strike?.system?.attackEffects?.value ?? [];
+  const get = linked ?? ((i, slug) => strikeLinked(i) ?? strikeEventRule(i, slug, strike));
   return [...(strike?.actor?.items ?? [])].filter((i) => slugs.includes(carrierSlug(i))).flatMap((i) => {
-    const statistic = linked(i)?.rule?.onEvent?.[0]?.challenge?.statistic;
-    return statistic ? [{ name: i.name, statistic }] : [];
+    const slug = carrierSlug(i);
+    const stats = [...new Set((get(i, slug)?.rule?.onEvent ?? []).map((e) => e.challenge?.statistic).filter(Boolean))];
+    return stats.map((statistic) => ({ name: i.name, statistic }));
   });
 }
 

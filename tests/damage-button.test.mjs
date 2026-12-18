@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 globalThis.game ??= {};
-const { damageButtons, ruleFormulas, normFormula, coreFormula, rolledCore, spellDamageDone, isDamageLink } = await import("../scripts/damage-button.mjs");
+const { damageButtons, ruleFormulas, normFormula, coveredByRule, hidesSpellDamage, isVariableTime, coreFormula, rolledCore, spellDamageDone, isDamageLink } = await import("../scripts/damage-button.mjs");
 const link = (formula, text, damageRoll = formula) => ({ dataset: { formula, damageRoll }, textContent: text });
 
 test("damageButtons: одинаковая формула в разных абзацах — одна кнопка со всеми ссылками", () => {
@@ -92,4 +92,62 @@ test("isDamageLink: @Damage и [[/r]] с типом — урон; голый [[/
   assert.equal(isDamageLink(r("1d4", "hours")), false);            // Летаргический яд: «1d4 часа»
   assert.equal(isDamageLink(r("1d4", "Recharge Spirit Breath")), false);
   assert.deepEqual(damageButtons([r("1d4", "Lethargy Poison Duration")], "Урон"), []);
+});
+
+test("normFormula (А3): снимает внешние парные скобки; не ломает непарные (1d6)+(1d4) и (floor(...))d6", () => {
+  assert.equal(normFormula("(1d8+2)[bludgeoning]"), "1d8+2");
+  assert.equal(normFormula("((1d8 + 2))[bludgeoning]"), "1d8+2");
+  assert.equal(normFormula("(1d6)+(1d4)[fire]"), "(1d6)+(1d4)");
+  assert.equal(normFormula("(floor((@actor.level-1)/3)+1)d6[fire]"), "(floor((@actor.level-1)/3)+1)d6");
+  // Обрушить нары: @Damage[(1d8+2)[bludgeoning]] совпадает с formula: "1d8+2" в правиле
+  const rule = { onUse: { challenge: { byDegree: { failure: [{ to: "target", damage: { formula: "1d8+2", damageType: "bludgeoning", basic: true } }] } } } };
+  const skip = ruleFormulas(rule);
+  assert.equal(coveredByRule("(1d8+2)[bludgeoning]", skip), true);
+  assert.deepEqual(damageButtons([link("{(1d8+2)[bludgeoning]}", "1d8+2", "(1d8+2)[bludgeoning]")], "Урон", skip), []);
+});
+
+test("hidesSpellDamage (А4): скрывает кнопку pf2e только когда модуль сам наносит этот урон/лечение", () => {
+  const mkSpell = (slug, kinds) => ({ type: "spell", slug, damageKinds: new Set(kinds) });
+  // Сад исцеления: onUse.apply с healing
+  const gardenRule = { onUse: { targets: "area", apply: [{ to: "target", damage: { formula: "(@item.rank)d4", damageType: "healing" } }] } };
+  const gardenSpell = mkSpell("garden-of-healing", ["healing"]);
+  assert.equal(hidesSpellDamage({ rule: gardenRule }, gardenSpell), true);
+  assert.equal(hidesSpellDamage({ rule: gardenRule }, gardenSpell, { effect: "manual" }), true);
+  assert.equal(hidesSpellDamage({ rule: gardenRule }, gardenSpell, { effect: "off" }), false);
+  assert.equal(hidesSpellDamage({ rule: gardenRule, state: { yielded: true } }, gardenSpell), false);
+
+  // Возложение рук: вариант Vs. Undead (damage) скрывает, вариант лечения (healing) НЕ скрывает
+  const lohRule = { onUse: { targets: "selected", challenge: { byDegree: { failure: [{ to: "target", damage: { formula: "(@item.rank)d6", damageType: "vitality", basic: true } }] } }, apply: [{ to: "target", effect: { uuid: "x" } }] } };
+  assert.equal(hidesSpellDamage({ rule: lohRule }, mkSpell("lay-on-hands", ["damage"])), true);
+  assert.equal(hidesSpellDamage({ rule: lohRule }, mkSpell("lay-on-hands", ["damage"]), { challenge: "off" }), false);
+  assert.equal(hidesSpellDamage({ rule: lohRule }, mkSpell("lay-on-hands", ["damage"]), { apply: "off" }), false);
+  assert.equal(hidesSpellDamage({ rule: lohRule }, mkSpell("lay-on-hands", ["healing"])), false);
+
+  // Духовные узы (spirit-link): переносит ПЗ сам в builtin/spirit-link.mjs
+  const sl = mkSpell("spirit-link", ["healing"]);
+  assert.equal(hidesSpellDamage(null, sl), true);
+  assert.equal(hidesSpellDamage(null, sl, { macro: "off" }), false);
+  assert.equal(hidesSpellDamage(null, sl, {}, { spiritYielded: true }), false);
+  assert.equal(hidesSpellDamage(null, sl, {}, { cast: false }), false);
+
+  // Зона с уроном только на enter (Пылающая колонна / стена огня): начальный урон НЕ скрываем
+  const zoneRule = { onUse: { targets: "area", zone: { triggers: [{ on: "enter", apply: [{ to: "target", damage: { formula: "2d6", damageType: "fire" } }] }] } } };
+  assert.equal(hidesSpellDamage({ rule: zoneRule }, mkSpell("wall-of-fire", ["damage"])), false);
+
+  // Только продолжительный урон (Grim Tendrils / Slashing Gust): основной урон НЕ скрываем
+  const persRule = { onUse: { targets: "area", challenge: { byDegree: { failure: [{ to: "target", persistent: { formula: "1", damageType: "bleed" } }] } } } };
+  assert.equal(hidesSpellDamage({ rule: persRule }, mkSpell("grim-tendrils", ["damage"])), false);
+
+  // Обычные заклинания (Огненный шар / Излечение): кнопка pf2e остаётся
+  assert.equal(hidesSpellDamage({ rule: { onUse: { targets: "area", challenge: { byDegree: {} } } } }, mkSpell("fireball", ["damage"])), false);
+  assert.equal(hidesSpellDamage(null, mkSpell("heal", ["healing"])), false);
+});
+
+test("isVariableTime (А8): пробелы и дефисы в переменном времени сотворения", () => {
+  for (const v of ["1 to 3", "1-to-3", "1–to–3", "1—to—3", "1 or 2", "1-or-2", "2 to 3", "1 - 3", "1–3", "1 до 3", "1 или 2"]) {
+    assert.equal(isVariableTime(v), true, v);
+  }
+  for (const v of ["1", "2", "3", "10 minutes", "1 hour", "free", "reaction", "", null, undefined]) {
+    assert.equal(isVariableTime(v), false, String(v));
+  }
 });

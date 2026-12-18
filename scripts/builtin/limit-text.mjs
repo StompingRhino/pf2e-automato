@@ -200,11 +200,13 @@ export const raging = (actor) => !!actor?.itemTypes?.effect.some(isRage);
  * Чистая: использование нарушает ярость — «концентрация» без черты «ярость». Концентрация — черта concentrate или импульс с чертой стихии
  * (PF2E.TraitDescriptionImpulse: у импульса она есть, «unless another ability changes this»); импульс без черты стихии (Elemental Blast и др.) — стихия неизвестна, не блокируем.
  * Не нарушают: черта rage, Seek/Rage/Quick Tempered/Soul Blessing, rageSlugs (Raging Intimidation: Demoralize, Scare to Death), clarity (Moment of Clarity),
- * repertoire (Bloodrager Dedication: заклинания репертуара в ярости получают rage), импульс стихии инстинкта (instinctEls, Elemental Instinct — даже с concentrate).
+ * repertoire (Bloodrager Dedication: заклинания репертуара в ярости получают rage), импульс стихии инстинкта (instinctEls, Elemental Instinct — даже с concentrate),
+ * sustainTraits (Sustain активного якоря/эффекта с чертой rage или импульса стихии инстинкта).
  * Тип сообщения не проверяем: вызывающий уже отобрал использования (isUseCard или rage.mjs USE_TYPES).
  */
-export function breaksRage({ traits, slug, instinctEls = [], clarity = false, rageSlugs = [], repertoire = false }) {
+export function breaksRage({ traits, slug, instinctEls = [], clarity = false, rageSlugs = [], repertoire = false, sustainTraits = [] }) {
   if (traits.includes("rage") || RAGE_OK.has(slug) || rageSlugs.includes(slug) || clarity || repertoire) return false;
+  if (slug === "sustain" && sustainTraits.some((tr) => tr.includes("rage") || (tr.includes("impulse") && tr.some((e) => instinctEls.includes(e))))) return false;
   const impulse = traits.includes("impulse"), els = traits.filter((t) => ELEMENTS.includes(t));
   if (impulse && els.some((e) => instinctEls.includes(e))) return false;
   return traits.includes("concentrate") || (impulse && els.length > 0);

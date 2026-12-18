@@ -138,10 +138,22 @@ test("перенос урона до применения: бросок и чи�
   assert.equal(link.intercept({ uuid: "T", itemTypes: { effect: [] } }, { damage: 10 }), null);
 });
 
-test("перенос урона: срок заклинания; связи цели — по slug эффекта и заклинателю, Связь жизни первой, своя связь не считается", () => {
+test("перенос урона: срок заклинания (EN/RU); связи цели — по slug эффекта и заклинателю, Связь жизни первой, своя связь не считается", () => {
   assert.deepEqual(link.spellDuration("10 minutes"), { value: 10, unit: "minutes" });
   assert.deepEqual(link.spellDuration("1 minute"), { value: 1, unit: "minutes" });
+  assert.deepEqual(link.spellDuration("10 минут"), { value: 10, unit: "minutes" });
+  assert.deepEqual(link.spellDuration("1 минута"), { value: 1, unit: "minutes" });
+  assert.deepEqual(link.spellDuration("2 минуты"), { value: 2, unit: "minutes" });
+  assert.deepEqual(link.spellDuration("3 раунда"), { value: 3, unit: "rounds" });
+  assert.deepEqual(link.spellDuration("5 раундов"), { value: 5, unit: "rounds" });
+  assert.deepEqual(link.spellDuration("1 час"), { value: 1, unit: "hours" });
+  assert.deepEqual(link.spellDuration("8 часов"), { value: 8, unit: "hours" });
+  assert.deepEqual(link.spellDuration("1 день"), { value: 1, unit: "days" });
+  assert.deepEqual(link.spellDuration("2 дня"), { value: 2, unit: "days" });
+  assert.deepEqual(link.spellDuration("1 сутки"), { value: 1, unit: "days" });
+  assert.deepEqual(link.spellDuration("2 суток"), { value: 2, unit: "days" });
   assert.equal(link.spellDuration("until the next time you make your daily preparations"), null);
+  assert.equal(link.spellDuration("до следующих ежедневных приготовлений"), null);
   const fx = (slug, caster, level = 1) => ({ slug, system: { level: { value: level }, context: { origin: { actor: caster } } } });
   const got = link.linksOf([fx("effect-share-life", "A"), fx("effect-rage", "A"), fx("effect-life-link", "A", 6), fx("effect-life-link", "SELF")], "SELF");
   assert.deepEqual(got.map((l) => [l.def.slug, l.rank, l.caster]), [["life-link", 6, "A"], ["share-life", 1, "A"]]);

@@ -35,11 +35,12 @@ test("use(): цель — Actor или токен-объект (не TokenDocume
   assert.equal(man.useParams(actor, tokenDoc, 2).multipleAttackPenalty, 2);
 });
 
-test("Spirit Link: 2 ПЗ на 2-м ранге, +2 за ранг выше, до максимума цели; заклинатель на 0 — связь кончилась ДО переноса; мёртвая цель и полные ПЗ — пропуск", () => {
-  const base = { rank: 2, casterHp: 20, targetHp: 5, targetMax: 30, targetDead: false };
+test("Spirit Link: 2 ПЗ на 1-м ранге, +2 за ранг выше, до максимума цели; заклинатель на 0 — связь кончилась ДО переноса; мёртвая цель и полные ПЗ — пропуск", () => {
+  const base = { rank: 1, casterHp: 20, targetHp: 5, targetMax: 30, targetDead: false };
   assert.deepEqual(spirit.plan(base), { n: 2, zero: false });
-  assert.equal(spirit.plan({ ...base, rank: 3 }).n, 4);
-  assert.equal(spirit.plan({ ...base, rank: 5 }).n, 8);
+  assert.equal(spirit.plan({ ...base, rank: 2 }).n, 4);
+  assert.equal(spirit.plan({ ...base, rank: 3 }).n, 6);
+  assert.equal(spirit.plan({ ...base, rank: 5 }).n, 10);
   assert.equal(spirit.plan({ ...base, targetHp: 29 }).n, 1);   // не выше максимума
   assert.deepEqual(spirit.plan({ ...base, targetHp: 30 }), { skip: true });
   assert.deepEqual(spirit.plan({ ...base, casterHp: 0 }), { end: true });

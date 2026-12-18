@@ -3,10 +3,19 @@ import assert from "node:assert/strict";
 globalThis.game = { user: { isActiveGM: true }, settings: { get: () => "auto" }, i18n: { localize: (k) => k, format: (k) => k } };
 const v = await import("../scripts/builtin/variable-cast.mjs");
 
-test("переменное время -> допустимые числа действий", () => {
+test("переменное время -> допустимые числа действий (пробелы и дефисы)", () => {
   assert.deepEqual(v.actionChoices("1 to 3"), [1, 2, 3]);
+  assert.deepEqual(v.actionChoices("1-to-3"), [1, 2, 3]);
+  assert.deepEqual(v.actionChoices("1–to–3"), [1, 2, 3]);
+  assert.deepEqual(v.actionChoices("1—to—3"), [1, 2, 3]);
+  assert.deepEqual(v.actionChoices("1–3"), [1, 2, 3]);
+  assert.deepEqual(v.actionChoices("1 до 3"), [1, 2, 3]);
+  assert.deepEqual(v.actionChoices("1 или 2"), [1, 2]);
+  assert.deepEqual(v.actionChoices("2 или 3"), [2, 3]);
   assert.deepEqual(v.actionChoices("1 or 2"), [1, 2]);
+  assert.deepEqual(v.actionChoices("1-or-2"), [1, 2]);
   assert.deepEqual(v.actionChoices(" 2 or 3 "), [2, 3]);
+  assert.deepEqual(v.actionChoices("2-or-3"), [2, 3]);
   for (const t of ["2", "reaction", "", null, "10 minutes"]) assert.equal(v.actionChoices(t), null);
 });
 
@@ -59,6 +68,7 @@ test("подпись цели: context.target = uuid актёра и токен�
 test("asksActions: только сотворение переменного заклинания", () => {
   const CAST = "origin:action:slug:cast-a-spell";
   assert.equal(v.asksActions({ type: "spell", rollOptions: [CAST] }, "1 to 3"), true);
+  assert.equal(v.asksActions({ type: "spell", rollOptions: [CAST] }, "1-to-3"), true);
   assert.equal(v.asksActions({ type: "spell", rollOptions: [CAST] }, "2"), false);
   assert.equal(v.asksActions({ type: "spell", rollOptions: [] }, "1 to 3"), false);
   assert.equal(v.asksActions({ type: "feat", rollOptions: [CAST] }, "1 to 3"), false);

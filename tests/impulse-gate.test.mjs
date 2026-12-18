@@ -44,7 +44,7 @@ test("isUseCard: карточка использования — с CAST у за
   assert.equal(isUseCard({ ...card(act), actor: null }), false);
 });
 
-const { LIMITS, marksFor, clearFor, fqStale } = await import("../scripts/builtin/impulse-gate.mjs");
+const { LIMITS, marksFor, clearFor, fqStale, handsFreeOf, sustainTraitsOf } = await import("../scripts/builtin/impulse-gate.mjs");
 const now = { time: 1000, combat: "c", round: 2 }, row = (r) => LIMITS.find((l) => l.reason === r);
 
 test("flourish: второе действие с чертой в том же раунде — блок; другой раунд, вне боя, без черты — нет; отметка раунда", () => {
@@ -111,12 +111,75 @@ test("inSpace: false — блок; null/true — нет; другой slug и н
   assert.equal(reasonOf({ ...c, actorType: "character" }), null);
 });
 
-test("twoHands: две цели при одной свободной руке — блок; одна цель, две руки, нет данных (NPC) — нет", () => {
+test("slashing-gust: 0 свободных рук — блок oneHand при любом числе целей; 1 рука и 2 цели — twoHands; 1 рука и 1 цель / 2 руки / NPC — нет", () => {
   const c = { traits: [], slug: "slashing-gust", targetCount: 2, handsFree: 1 };
   assert.equal(reasonOf(c), "twoHands");
   assert.equal(reasonOf({ ...c, targetCount: 1 }), null);
   assert.equal(reasonOf({ ...c, handsFree: 2 }), null);
   assert.equal(reasonOf({ ...c, handsFree: undefined }), null);
+  assert.equal(reasonOf({ ...c, handsFree: 0, targetCount: 1 }), "oneHand");
+  assert.equal(reasonOf({ ...c, handsFree: 0, targetCount: 0 }), "oneHand");
+  assert.equal(reasonOf({ ...c, handsFree: 0, targetCount: 2 }), "oneHand");
+});
+
+test("vessel: конкретное заклинание сосуда анимиста — 1 раз за раунд; другое сосуда, другой раунд, вне боя, не фокальное — нет", () => {
+  const c = { traits: ["animist", "focus", "healing"], itemType: "spell", slug: "garden-of-healing", round: "c:1", vesselRound: "c:1" };
+  assert.equal(reasonOf(c), "vessel");
+  assert.equal(reasonOf({ ...c, vesselRound: "c:2" }), null);
+  assert.equal(reasonOf({ ...c, round: null }), null);
+  assert.equal(reasonOf({ ...c, traits: ["animist", "healing"] }), null);
+  assert.equal(reasonOf({ ...c, traits: ["cleric", "focus"] }), null);
+  assert.equal(reasonOf({ ...c, itemType: "action" }), null);
+  assert.equal(reasonOf({ ...c, traits: ["apparition", "focus"] }), "vessel");
+  assert.deepEqual(marksFor({ ...c, vesselRound: undefined }), { "vs_garden-of-healing": "c:1" });
+  assert.deepEqual(marksFor({ ...c, round: null, vesselRound: undefined }), {});
+});
+
+test("frequency turn/round: учёт использований в текущем раунде/ходе (fr_<id>), даже если frequency.value не списан", () => {
+  const c = { traits: [], itemId: "tw1", inCombat: true, round: "c:1", turn: "c:1:0", frequency: { value: 1, max: 1, per: "round" } };
+  assert.equal(reasonOf(c), null);
+  assert.deepEqual(marksFor(c), { fr_tw1: { at: "c:1", n: 1 } });
+  assert.equal(reasonOf({ ...c, freqRound: { at: "c:1", n: 1 } }), "frequency");
+  assert.equal(reasonOf({ ...c, freqRound: { at: "c:1", n: 1 }, round: "c:2" }), null);
+  assert.equal(reasonOf({ ...c, freqRound: { at: "c:1", n: 1 }, inCombat: false, round: null }), null);
+  // 3/round: 2 использовано — можно, 3 — блок; clearFor сохраняет прежний счётчик
+  const c3 = { ...c, frequency: { value: 3, max: 3, per: "round" }, freqRound: { at: "c:1", n: 2 } };
+  assert.equal(reasonOf(c3), null);
+  const m3 = marksFor(c3);
+  assert.deepEqual(m3, { fr_tw1: { at: "c:1", n: 3 } });
+  assert.deepEqual(clearFor({ rcLocks: { fr_tw1: { at: "c:1", n: 2 } } }, m3), { fr_tw1: { at: "c:1", n: 2 } });
+  assert.equal(reasonOf({ ...c3, freqRound: { at: "c:1", n: 3 } }), "frequency");
+  // 1/turn: привязано к turn, не к round
+  const ct = { ...c, frequency: { value: 1, max: 1, per: "turn" }, freqRound: { at: "c:1:0", n: 1 } };
+  assert.equal(reasonOf(ct), "frequency");
+  assert.equal(reasonOf({ ...ct, turn: "c:1:1" }), null);
+});
+
+test("handsFreeOf: учитывает удерживаемый щит (кроме баклера) и free-hand; без зажимания на 0; NPC -> undefined", () => {
+  const actor = (inv, max = 2) => ({ system: { hands: { max: { value: max }, free: { value: 1, really: 0 } } }, inventory: inv });
+  const shield = (handsHeld, extra = {}) => ({ type: "shield", handsHeld, system: { traits: { value: [] }, baseItem: "steel-shield" }, ...extra });
+  const sword = (handsHeld = 1, traits = []) => ({ type: "weapon", handsHeld, system: { traits: { value: traits } } });
+  assert.equal(handsFreeOf(actor([shield(2), sword(1)])), 0, "Леонард: стальной щит (2) + короткий меч (1)");
+  assert.equal(handsFreeOf(actor([shield(1), sword(1)])), 0, "стальной щит (1) + меч (1)");
+  assert.equal(handsFreeOf(actor([shield(1)])), 1, "только стальной щит (1)");
+  assert.equal(handsFreeOf(actor([shield(1, { isBuckler: true }), sword(1)])), 1, "баклер не занимает руку");
+  assert.equal(handsFreeOf(actor([shield(1, { system: { traits: { value: [] }, baseItem: "buckler" } })])), 2, "баклер по baseItem");
+  assert.equal(handsFreeOf(actor([sword(1, ["free-hand"]), shield(2), sword(1)])), 0, "free-hand не раздувает руки при перегрузе щитом");
+  assert.equal(handsFreeOf(actor([sword(1, ["free-hand"]), sword(1)])), 1, "free-hand не занимает руку");
+  assert.equal(handsFreeOf({ system: { hands: { free: { value: 1 } } }, handsReallyFree: 0 }), 0, "фолбэк на handsReallyFree без inventory");
+  assert.equal(handsFreeOf({ system: {} }), undefined, "NPC без system.hands");
+});
+
+test("sustainTraitsOf + ярость: Sustain активного импульса стихии инстинкта не блокируется, чужой — блокируется", () => {
+  const imp = { uuid: "A.1.Item.ss", slug: "stepping-stones", system: { traits: { value: ["earth", "impulse", "manipulate"] } } };
+  const fire = { uuid: "A.1.Item.sc", slug: "scorching-column", system: { traits: { value: ["fire", "impulse"] } } };
+  const anchor = (src, expired = false) => ({ type: "effect", slug: `sustain-${src.slug}`, isExpired: expired, flags: { "pf2e-automato": { meta: { source: "sustain", origin: src.uuid }, sustain: { src: src.uuid } } } });
+  const a = { items: [imp, fire], itemTypes: { effect: [anchor(imp), anchor(fire, true)] } };
+  assert.deepEqual(sustainTraitsOf(a), [["earth", "impulse", "manipulate"]]);
+  const c = { raging: true, traits: ["concentrate"], slug: "sustain", instinctEls: ["earth"], sustainTraits: sustainTraitsOf(a) };
+  assert.equal(reasonOf(c), null);
+  assert.equal(reasonOf({ ...c, sustainTraits: [["fire", "impulse"]] }), "rage");
+  assert.equal(reasonOf({ ...c, sustainTraits: [] }), "rage");
 });
 
 test("freqText: второй раз в день — блок; окно rounds вне боя и NPC «в день» — нет; отметка копит журнал, clearFor возвращает прежний счётчик", () => {

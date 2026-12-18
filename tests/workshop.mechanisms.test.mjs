@@ -172,7 +172,7 @@ test("M7: Духовная связь — режим «Макросы» и ус�
   const spirit = { id: "sp", type: "spell", slug: "spirit-link", name: "Духовная связь", rank: 2, system: { description: { value: "" }, traits: { value: [] }, rules: [] }, flags: {} };
   const r = mechanismsOf(spirit, env())[0];
   assert.equal(r.id, "spirit");
-  assert.match(r.sum, /"n":2/);
+  assert.match(r.sum, /"n":4/);
   assert.equal(r.state, null);
   assert.match(mechanismsOf(spirit, env({ yields: () => true }))[0].state.text, /state\.yield/);
   modes.macro = "off";

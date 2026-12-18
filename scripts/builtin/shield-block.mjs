@@ -6,8 +6,8 @@
 // и нести варианты «Блок + трата слота» (channeling-block.mjs: кнопки с data-af-cb).
 import { L, MOD, queue, callGM } from "../util.mjs";
 import { modeOf } from "../settings.mjs";
-import { esc, whisper, cardButton, combatOf, settleButtons } from "./lib.mjs";
-import { guardHints, wardShield, watchShieldDamage, damageHolderShield } from "./shield-ward.mjs";
+import { esc, whisper, cardButton, combatOf, settleButtons, itemSlug } from "./lib.mjs";
+import { guardHints, wardShield, watchShieldDamage, damageHolderShield, coverSlug } from "./shield-ward.mjs";
 import * as channeling from "./channeling-block.mjs";
 import * as damageLink from "./damage-link.mjs";
 import * as guard from "./guard.mjs";
@@ -40,6 +40,24 @@ export function alreadyApplied(message, tokenId) {
 // Эффекты, текст которых прямо говорит «после Блока щитом заклинание заканчивается» (Щит). Glass Shield и Fire Shield такого не говорят.
 const SPELL_ENDS = new Set(["spell-effect-shield"]);
 const AMPED = "spell-effect-shield-amped";   // слои-бейдж: Блок ломает столько слоёв, сколько выбрано в roll option shield-block-layers
+// Заклинательные эффекты щита, которые сами дают реакцию Блок щитом (без отдельной черты/действия shield-block)
+const SPELL_GRANT_BLOCK = new Set(["spell-effect-shield", "spell-effect-shield-amped", "spell-effect-glass-shield", "spell-effect-fire-shield", "spell-effect-shielded-arm", "spell-effect-bone-shield"]);
+// Заклинательные щиты, способные блокировать урон любого заклинания или магического эффекта (даже не-атаки)
+const SPELL_BLOCKS_MAGIC = new Set(["spell-effect-shield", "spell-effect-shield-amped", "spell-effect-glass-shield"]);
+const SHIELD_BLOCK_SOURCES = new Set([
+  "Compendium.pf2e.feats-srd.Item.jM72TjJ965jocBV8",                    // общая черта Shield Block (PC)
+  "Compendium.pf2e.classfeatures.Item.eZNCckLzbH3GyncH",                // классовая способность Shield Block (PC)
+  "Compendium.pf2e.bestiary-ability-glossary-srd.Item.m4HQ2o5aPxjXf2kY" // действие Shield Block (NPC)
+]);
+const MAGIC_TRAITS = new Set(["magical", "arcane", "divine", "occult", "primal"]);
+const TRADITION_TRAITS = new Set(["arcane", "divine", "occult", "primal"]);
+const MAGIC_OPTS = new Set(["item:type:spell", "origin:type:spell", "origin:item:type:spell", "item:magical", ...[...MAGIC_TRAITS].map((t) => `item:trait:${t}`)]);
+const WEAPON_MAGIC_OPTS = new Set(["item:type:spell", "origin:type:spell", "origin:item:type:spell", ...[...TRADITION_TRAITS].map((t) => `item:trait:${t}`)]);
+
+const shieldEffectSlug = (shield, items) => {
+  const item = shield?.itemId && items?.get?.(shield.itemId);
+  return item?.type === "effect" ? (item.slug ?? item.system?.slug ?? null) : null;
+};
 
 /** Чистая: что делать с эффектом щита после блока: {id, slug, layers} (layers только у Amped) или null. */
 export function spellShieldEffect(shield, items, rollOptions = {}) {
@@ -52,6 +70,22 @@ export function spellShieldEffect(shield, items, rollOptions = {}) {
   return { id: item.id, slug, layers };
 }
 
+/** Чистая: этот щит — заклинательный щит, способный блокировать урон любого заклинания или магического эффекта. */
+export const canBlockMagic = (shield, items) => SPELL_BLOCKS_MAGIC.has(shieldEffectSlug(shield, items));
+
+/** Чистая: есть ли у держателя право на Блок щитом — заклинательный щит (сам даёт реакцию) или черта/действие shield-block. */
+export function hasShieldBlock(actor, shield = actor?.attributes?.shield) {
+  const slug = shieldEffectSlug(shield, actor?.items);
+  if (slug && SPELL_GRANT_BLOCK.has(slug)) return true;
+  for (const i of actor?.items?.values?.() ?? actor?.items ?? []) {
+    if (!["feat", "action"].includes(i?.type)) continue;
+    const s = i.slug || i.system?.slug || itemSlug(i);
+    const src = i._stats?.compendiumSource ?? i.sourceId;
+    if (s === "shield-block" || (src && SHIELD_BLOCK_SOURCES.has(src))) return true;
+  }
+  return false;
+}
+
 /** Чистая: значение бейджа Amped после слома слоёв; <=0 -> эффект снимается. */
 export const ampedLeft = (value, layers) => (Number(value) || 0) - layers;
 
@@ -59,6 +93,33 @@ export const ampedLeft = (value, layers) => (Number(value) || 0) - layers;
 export function isAttackDamage(message) {
   const ctx = message?.flags?.pf2e?.context;
   return ctx?.type === "damage-roll" && ctx.sourceType === "attack" && !!message.rolls?.[0]?.kinds?.has?.("damage");
+}
+
+/** Чистая: урон исходит от заклинания или магического эффекта (для заклинательного Щита, блокирующего магию даже без атаки). Обычное +1 оружие (item.type === "weapon") не считается магическим эффектом по одному лишь item.isMagical / item:magical. */
+export function isMagicalDamage(message) {
+  const pf = message?.flags?.pf2e, ctx = pf?.context;
+  if (ctx?.type !== "damage-roll" || !message.rolls?.[0]?.kinds?.has?.("damage")) return false;
+  if (message.item?.type === "spell" || pf?.origin?.type === "spell") return true;
+  if (ctx.domains?.includes?.("spell-damage")) return true;
+  const isWeapon = message.item?.type === "weapon";
+  if (!isWeapon && message.item?.isMagical) return true;
+  const traits = isWeapon ? TRADITION_TRAITS : MAGIC_TRAITS;
+  const opts = isWeapon ? WEAPON_MAGIC_OPTS : MAGIC_OPTS;
+  if (ctx.traits?.some?.((t) => traits.has(t))) return true;
+  return !![...(ctx.options ?? []), ...(pf?.origin?.rollOptions ?? [])].some((o) => opts.has(o));
+}
+
+/** Чистая: множитель урона цели для не-атакующего магического броска: 1 — прямое заклинание без спасброска (Силовой залп); для урона со спасброском — по итогу basicDamage (0 — крит. успех, не слать шёпот; null — итог ещё неизвестен, не гадать ×1). */
+export function blockMultiplier(dmg, tokenId, cardOf = (id) => game.messages?.get?.(id)) {
+  const bd = dmg?.flags?.[MOD]?.basicDamage;
+  if (bd) {
+    const res = cardOf(bd.card)?.flags?.[MOD]?.use?.state?.challenge?.results?.[tokenId];
+    if (res?.degree == null) return null;
+    const t = bd.table ?? [2, 1, 0.5, 0];
+    return t[res.degree] ?? 0;
+  }
+  const hasSave = !!dmg?.item?.system?.defense?.save || (dmg?.flags?.pf2e?.context?.options ?? []).some((o) => o === "damaging-effect");
+  return hasSave ? null : 1;
 }
 
 /** Чистая: подсказка и карточка допустимы — иначе причина отказа. Подсказку создаёт только ГМ. */
@@ -79,8 +140,8 @@ export function blockHappened({ request, damage, shield }) {
 const hintOf = (m) => m?.flags?.[MOD]?.shieldBlock;
 
 export async function onMessage(message) {
-  const ctx = message?.flags?.pf2e?.context, attack = isAttackDamage(message);
-  // не от атаки подсказка нужна только держателям «от физического урона» (стойка кенотафа): любой урон-бросок, не лечение
+  const ctx = message?.flags?.pf2e?.context, attack = isAttackDamage(message), magical = isMagicalDamage(message);
+  // не от атаки подсказка нужна держателям «от физического урона» (стойка кенотафа) и заклинательному Щиту от магии: любой урон-бросок, не лечение
   if (modeOf("shieldBlock") === "off" || !(attack || (ctx?.type === "damage-roll" && message.rolls?.[0]?.kinds?.has?.("damage"))) || !(message.rolls?.[0]?.total > 0)) return;
   const { reactionAvailable } = await import("../reactions.mjs");   // ленивый импорт: reactions -> macros -> builtin/index
   const authorTargets = (game.users.get(message.author?.id ?? message.author)?.targets ?? []).map((t) => t.document.uuid);
@@ -89,10 +150,12 @@ export async function onMessage(message) {
     if (await guard.coversAll(message, token)) continue;   // Древо-защитник примет весь урон — Блок не нужен
     if (actor?.hitPoints?.value > 0 && !alreadyApplied(message, token.id)) await guardHints(message, token, { raisedShield, reactionAvailable, attack }).catch((e) => console.error(`${MOD} | shield-ward`, e));
     const shield = raisedShield(actor?.attributes?.shield);
-    if (!attack || !shield || !(actor.hitPoints?.value > 0) || !reactionAvailable(actor) || alreadyApplied(message, token.id)) continue;
+    if (!shield || !(attack || (magical && canBlockMagic(shield, actor.items))) || !hasShieldBlock(actor, shield) || !(actor.hitPoints?.value > 0) || !reactionAvailable(actor) || alreadyApplied(message, token.id)) continue;
+    const mult = attack ? 1 : blockMultiplier(message, token.id);
+    if (!(mult > 0)) continue;
     await whisper(actor,
       L("builtin.shieldBlock.hint", { name: esc(actor.name), hardness: shield.hardness }),
-      "shield-block", { shieldBlock: { message: message.id, token: token.uuid, actor: actor.uuid, used: false } },
+      "shield-block", { shieldBlock: { message: message.id, token: token.uuid, actor: actor.uuid, used: false, ...(mult !== 1 && { mult }) } },
       cardButton("data-af-shield-block", L("builtin.shieldBlock.button")) + channeling.buttons(actor));
   }
 }
@@ -109,7 +172,9 @@ export function useBlock(hintId, cb = null) {
     const bad = checkHint(hint, dmg, token);
     if (bad) return { ok: false, reason: bad, error: L("builtin.shieldBlock.gone") };
     const guard = h.guard ? await fromUuid(h.guard) : null, holder = guard ?? actor;   // guard — держатель щита, прикрывающий союзника (shield-ward.mjs)
-    if (!raisedShield(holder?.attributes?.shield)) return { ok: false, reason: "lowered", error: L("builtin.shieldBlock.lowered") };
+    const shield = raisedShield(holder?.attributes?.shield);
+    if (!shield) return { ok: false, reason: "lowered", error: L("builtin.shieldBlock.lowered") };
+    if (!(hasShieldBlock(holder, shield) || (guard && coverSlug(holder)))) return { ok: false, reason: "no-block", error: L("builtin.shieldBlock.gone") };
     const { reactionAvailable } = await import("../reactions.mjs");
     if (alreadyApplied(dmg, token.id)) return { ok: false, reason: "applied", error: L("builtin.shieldBlock.applied") };
     if (!reactionAvailable(holder)) return { ok: false, reason: "spent", error: L("reactions.spent") };
@@ -122,8 +187,9 @@ export function useBlock(hintId, cb = null) {
     if (held) clone.system.attributes.shield = held;   // pf2e считает твёрдость и урон по щиту цели — подменяем щитом держателя
     const watch = held ? watchShieldDamage(held.itemId) : null;
     // ponytail: без ephemeral-эффектов (extractEphemeralEffects не экспортируется pf2e); IWR/сопротивления считает applyDamage
+    const mult = h.mult ?? (isAttackDamage(dmg) ? 1 : blockMultiplier(dmg, token.id) ?? 1);
     await clone.applyDamage({
-      damage: dmg.rolls[0].alter(1, 0), token, item: dmg.item, skipIWR: false, shieldBlockRequest: true, outcome: dmg.flags.pf2e.context?.outcome,
+      damage: dmg.rolls[0].alter(mult, 0), token, item: dmg.item, skipIWR: false, shieldBlockRequest: true, outcome: dmg.flags.pf2e.context?.outcome,
       rollOptions: new Set([...opts.filter((o) => !/^(?:self|target)(?::|$)/.test(o)), ...self, ...clone.getSelfRollOptions()])
     });
     if (watch) await damageHolderShield(holder, held.itemId, await watch.result());

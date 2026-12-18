@@ -814,7 +814,8 @@ export async function onUpdateMessage(message, changes) {
 /* ---------- ходы и эффекты ---------- */
 
 /**
- * Событие без сообщения: актёр (ходит / у него эффект) и его «origin» — авторы эффектов (у эффекта-события — только его автор).
+ * Событие без сообщения: актёр (ходит / у него эффект) и его «origin» — авторы эффектов (у эффекта-события — только его автор,
+ * в т.ч. сам актёр: Сад исцеления вешает метку и на заклинателя, при её снятии он тоже получает пост-эффект).
  * Набор опций как у PA: опции актёра, эффекта и (для эффекта) опции автора с `target:*` носителя.
  */
 async function actorEvent(on, evId, actor, { extra = [], effect = null } = {}) {
@@ -822,7 +823,7 @@ async function actorEvent(on, evId, actor, { extra = [], effect = null } = {}) {
   const origins = [];
   for (const e of effect ? [effect] : actor.items?.filter?.((i) => i.type === "effect") ?? []) {
     const o = await safeDoc(e.system?.context?.origin?.actor);
-    if (o && o.uuid !== actor.uuid && !origins.some((x) => x.uuid === o.uuid)) origins.push(o);
+    if (o && (effect || o.uuid !== actor.uuid) && !origins.some((x) => x.uuid === o.uuid)) origins.push(o);
   }
   const set = new Set([...(actor.getRollOptions?.() ?? []), ...(actor.getSelfRollOptions?.("self") ?? []), ...extra]);
   if (effect) for (const o of origins) { for (const x of o.getRollOptions?.() ?? []) set.add(x); for (const x of actor.getSelfRollOptions?.("target") ?? []) set.add(x); }

@@ -14,7 +14,7 @@ export const SLUG = "spirit-link", EFFECT = "effect-spirit-link";
 /** Чистая: шаг связи. -> {end} (заклинатель на 0 ПЗ: связь кончилась, переноса нет) | {skip} (мёртвая цель, цель на максимуме) | {n, zero} (перенести n; zero — заклинатель дойдёт до 0). */
 export function plan({ rank, casterHp, targetHp, targetMax, targetDead }) {
   if (!(casterHp > 0)) return { end: true };
-  const n = Math.min(2 * Math.max(1, rank - 1), targetMax - targetHp);   // базовый 2-й ранг — 2 ПЗ, «Повышенное (+1): +2»
+  const n = Math.min(2 * Math.max(1, rank), targetMax - targetHp);   // базовый 1-й ранг — 2 ПЗ, «Повышенное (+1): +2»
   if (targetDead || !(n > 0)) return { skip: true };
   return { n, zero: casterHp - n <= 0 };
 }

@@ -24,11 +24,11 @@ export const tracksUses = (item, per) => !item?.system?.frequency && tracksFor(i
 
 /**
  * Источник заклинания с рангом и записью заклинателя (как createConsumableFromSpell, pf2e:39893): явный ранг — heightenedLevel не ниже базового;
- * кантрип — autoHeightenLevel (явный ранг или половина уровня предмета, вверх). `castRank` в toMessage не передаём: toMessage <-> loadVariant уходят в рекурсию.
+ * кантрип — autoHeightenLevel (явный ранг или половина уровня актёра вверх, как pf2e:53307; без actorLevel — уровень предмета). `castRank` в toMessage не передаём: toMessage <-> loadVariant уходят в рекурсию.
  */
-export function rankSource(src, itemLevel, rank, locationId) {
+export function rankSource(src, itemLevel, rank, locationId, actorLevel) {
   const out = structuredClone(src), loc = out.system.location = { ...out.system.location, value: locationId };
-  if ((out.system.traits?.value ?? []).includes("cantrip")) loc.autoHeightenLevel = rank ?? Math.ceil((Number(itemLevel) || 1) / 2);
+  if ((out.system.traits?.value ?? []).includes("cantrip")) loc.autoHeightenLevel = rank ?? Math.max(1, Math.ceil((Number(actorLevel ?? itemLevel) || 1) / 2));
   else if (rank != null) loc.heightenedLevel = Math.max(rank, out.system.level?.value ?? 1);
   return out;
 }
@@ -286,7 +286,7 @@ export async function castItem(item, id) {
       if (!choices.includes(actions)) return skipped;
       options.push(`origin:item:cast:actions:${actions}`);
     }
-    const src = rankSource(spell.toObject(), item.level, rank, entryId(item, locId(c)));
+    const src = rankSource(spell.toObject(), item.level, rank, entryId(item, locId(c)), actor.level);
     const eph = new CONFIG.PF2E.Item.documentClasses.spell(src, { parent: actor, parentItem: item });   // как ConsumablePF2e#embeddedSpell (pf2e:50994)
     const msg = await eph.toMessage(null, { actualCast: true, create: false });
     if (!msg) return { ok: false, reason: "no-message" };

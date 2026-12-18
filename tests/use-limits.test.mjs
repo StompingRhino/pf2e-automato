@@ -325,3 +325,56 @@ test("freqEntry: по uuid источника и по slug с подписью �
   initOverlays(null, null, null, null);
   assert.equal(freqEntry(item()), null);
 });
+
+test("preCreate: take-wing (1/round через toMessage без списания frequency.value) — второй раз в том же раунде блокируется, Alt пускает, откат снимает метку", async () => {
+  const { actor, updates } = world();
+  actor.uuid = "A.wing"; game.combats[0].combatants.push({ actor: { uuid: "A.wing" } });
+  const tw = { id: "tw1", uuid: "I.tw1", type: "feat", slug: "take-wing", name: "Встать на крыло", system: { traits: { value: ["dragonet"] }, actionType: { value: "action" }, frequency: { value: 1, max: 1, per: "round" } } };
+  const m1 = useMsg(actor, tw, { flags: { pf2e: {} } });
+  assert.equal(preCreate(m1, {}, {}, "u"), undefined);
+  assert.deepEqual(m1.upd[`flags.${MOD}.limitMarks`], { fr_tw1: { at: "c:1", n: 1 } });
+  assert.equal(preCreate(useMsg(actor, tw, { flags: { pf2e: {} } }), {}, {}, "u"), false, "повтор в тот же раунд до записи флага (pending)");
+  actor.flags[MOD] = { fr_tw1: { at: "c:1", n: 1 } };
+  assert.equal(preCreate(useMsg(actor, tw, { flags: { pf2e: {} } }), {}, {}, "u"), false, "повтор в тот же раунд по флагу");
+  game.combats[0].round = 2;
+  assert.equal(preCreate(useMsg(actor, tw, { flags: { pf2e: {} } }), {}, {}, "u"), undefined, "в следующем раунде снова доступно");
+  // откат карточки снимает fr_tw1
+  actor.flags[MOD] = { fr_tw1: { at: "c:1", n: 1 } };
+  await onDelete({ actor, flags: { [MOD]: { limitMarks: { fr_tw1: { at: "c:1", n: 1 } } } } });
+  assert.deepEqual(updates.pop(), { [`flags.${MOD}.-=fr_tw1`]: null });
+});
+
+test("preCreate: стальной щит (handsHeld: 2) + меч (handsHeld: 1) блокируют импульс Путь из камней даже при pf2e hands.free.value = 1", () => {
+  const { actor } = world();
+  actor.uuid = "A.leo"; game.combats[0].combatants.push({ actor: { uuid: "A.leo" } });
+  actor.itemTypes.action = [{ slug: "channel-elements", name: "Проведение стихийной энергии" }];
+  actor.itemTypes.effect = [{ slug: "effect-kinetic-aura" }];
+  actor.system = { hands: { max: { value: 2 }, free: { value: 1, really: 0 } } };
+  actor.inventory = [
+    { type: "shield", handsHeld: 2, isBuckler: false, system: { traits: { value: [] }, baseItem: "steel-shield" } },
+    { type: "weapon", handsHeld: 1, system: { traits: { value: [] } } }
+  ];
+  const ss = { id: "ss1", uuid: "I.ss1", type: "feat", slug: "stepping-stones", name: "Путь из камней", system: { traits: { value: ["earth", "impulse"] }, actionType: { value: "action" } } };
+  assert.equal(preCreate(useMsg(actor, ss), {}, {}, "u"), false, "нет свободной руки из-за щита");
+  actor.inventory = [{ type: "shield", handsHeld: 1, isBuckler: true, system: { traits: { value: [] }, baseItem: "buckler" } }, actor.inventory[1]];
+  assert.equal(preCreate(useMsg(actor, ss), {}, {}, "u"), undefined, "баклер не занимает руку — импульс проходит");
+});
+
+test("preCreate: заклинание сосуда анимиста — 1 раз за раунд на конкретное заклинание; другое сосуда и Alt проходят; активный поддержанный якорь этого раунда тоже блокирует", () => {
+  const { actor } = world();
+  actor.uuid = "A.kepi"; game.combats[0].combatants.push({ actor: { uuid: "A.kepi" } });
+  const garden = { id: "g1", uuid: "I.g1", type: "spell", slug: "garden-of-healing", name: "Сад исцеления", system: { traits: { value: ["animist", "focus", "healing"] } } };
+  const forest = { id: "f1", uuid: "I.f1", type: "spell", slug: "darkened-forest-form", name: "Форма тёмного леса", system: { traits: { value: ["animist", "focus", "polymorph"] } } };
+  const m1 = msg(actor, garden);
+  assert.equal(preCreate(m1, {}, {}, "u"), undefined);
+  assert.deepEqual(m1.upd[`flags.${MOD}.limitMarks`], { "vs_garden-of-healing": "c:1" });
+  assert.equal(preCreate(msg(actor, garden), {}, {}, "u"), false, "второй каст того же сосуда в раунд 1");
+  assert.equal(preCreate(msg(actor, forest), {}, {}, "u"), undefined, "другое заклинание сосуда в тот же раунд можно");
+  // раунд 2: якорь Сада исцеления уже поддерживался в раунде 2 -> повторный каст блокируется
+  game.combats[0].round = 2;
+  actor.itemTypes.effect = [{ slug: "sustain-garden-of-healing", isExpired: false, flags: { [MOD]: { meta: { source: "sustain" }, sustain: { src: "I.g1", last: { combat: "c", round: 2 } } } } }];
+  assert.equal(preCreate(msg(actor, garden), {}, {}, "u"), false, "уже поддерживалось в этом раунде");
+  // Alt обходит блок
+  game.keyboard.isModifierActive = () => true;
+  assert.equal(preCreate(msg(actor, garden), {}, {}, "u"), undefined);
+});

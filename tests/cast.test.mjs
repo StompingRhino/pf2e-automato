@@ -170,15 +170,22 @@ test("deriveFromMarkup: активация даёт cast, а @Check блока �
 
 /* ---------- чистые части рантайма ---------- */
 
-test("rankSource: явный ранг — heightenedLevel не ниже базового; кантрип — autoHeightenLevel по уровню предмета; исходник не меняется", () => {
+test("rankSource: явный ранг — heightenedLevel не ниже базового; кантрип — autoHeightenLevel по уровню актёра (фолбэк на уровень предмета); исходник не меняется", () => {
   const spell = { system: { level: { value: 3 }, traits: { value: [] }, location: { value: null } } };
   const cantrip = { system: { level: { value: 1 }, traits: { value: ["cantrip"] }, location: { value: null } } };
-  assert.deepEqual(rankSource(spell, 8, 4, "af-cast-x").system.location, { value: "af-cast-x", heightenedLevel: 4 });
-  assert.equal(rankSource(spell, 8, 2, "e").system.location.heightenedLevel, 3);
-  assert.deepEqual(rankSource(spell, 8, null, "e").system.location, { value: "e" });
+  assert.deepEqual(rankSource(spell, 8, 4, "af-cast-x", 10).system.location, { value: "af-cast-x", heightenedLevel: 4 });
+  assert.equal(rankSource(spell, 8, 2, "e", 10).system.location.heightenedLevel, 3);
+  assert.deepEqual(rankSource(spell, 8, null, "e", 10).system.location, { value: "e" });
+  // кантрип спеллхарта: без явного ранга берёт уровень актёра (pf2e:53307), а не уровень предмета
+  assert.equal(rankSource(cantrip, 3, null, "e", 7).system.location.autoHeightenLevel, 4);
+  assert.equal(rankSource(cantrip, 3, null, "e", 1).system.location.autoHeightenLevel, 1);
+  assert.equal(rankSource(cantrip, 3, null, "e", 0).system.location.autoHeightenLevel, 1);
+  assert.equal(rankSource(cantrip, 3, null, "e", -1).system.location.autoHeightenLevel, 1);
+  // фолбэк на itemLevel, если actorLevel не передан
   assert.equal(rankSource(cantrip, 7, null, "e").system.location.autoHeightenLevel, 4);
   assert.equal(rankSource(cantrip, 0, null, "e").system.location.autoHeightenLevel, 1);
-  assert.equal(rankSource(cantrip, 7, 2, "e").system.location.autoHeightenLevel, 2);
+  // явный rank приоритетнее actorLevel и itemLevel
+  assert.equal(rankSource(cantrip, 7, 2, "e", 11).system.location.autoHeightenLevel, 2);
   assert.equal(spell.system.location.value, null);
 });
 

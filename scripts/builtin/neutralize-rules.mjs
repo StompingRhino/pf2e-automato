@@ -14,8 +14,8 @@ import { addFormToken } from "../form-token.mjs";
 /** Подгруппа A «вид скорости на это перемещение» (8 фитов, pf2e 8.6.1): у каждого toggleable RollOption + BaseSpeed fly под ней; опция = slug фита. */
 export const FLIGHT = ["take-wing", "take-flight", "soaring-flight", "fledgling-flight", "winglet-flight", "evanescent-wings", "dragons-flight", "benefactors-wings"];
 
-/** Реестр: опция -> вид режима модуля (settings.mjs mode.<вид>), по которому она вычисляется. Полёт делает макрос turn-flight.mjs под mode.macro. */
-export const REGISTRY = { "pack-attack": "computed", ...Object.fromEntries(FLIGHT.map((o) => [o, "macro"])) };
+/** Реестр: опция -> вид режима модуля (settings.mjs mode.<вид>), по которому она вычисляется. Полёт делает макрос turn-flight.mjs под mode.macro; Проворное уклонение — reactions.mjs под mode.reaction. */
+export const REGISTRY = { "pack-attack": "computed", "nimble-dodge": "reaction", ...Object.fromEntries(FLIGHT.map((o) => [o, "macro"])) };
 
 /** Чистая: гасим только переключаемый RollOption с опцией из owned; mode "off" — не трогаем. */
 export const shouldNeutralize = (rule, owned, mode = "auto") =>

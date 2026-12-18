@@ -8,7 +8,11 @@ import { isCounterGate } from "../hold.mjs";
 import { inRange } from "../range.mjs";
 import { askHere, castOrigin, esc } from "./lib.mjs";
 
-const CHOICES = { "1 to 3": [1, 2, 3], "1 or 2": [1, 2], "2 or 3": [2, 3] };
+const CHOICES = {
+  "1 to 3": [1, 2, 3], "1 3": [1, 2, 3], "1 до 3": [1, 2, 3],
+  "1 or 2": [1, 2], "1 или 2": [1, 2],
+  "2 or 3": [2, 3], "2 или 3": [2, 3]
+};
 /** Слаги заклинаний «столько снарядов, сколько действий» (Magic Missile — старое название, оба в pf2e). */
 export const MISSILE_SLUGS = new Set(["force-barrage", "magic-missile"]);
 
@@ -22,7 +26,7 @@ export const asking = new Set();
 export const asksActions = (origin, time) => origin?.type === "spell" && !!origin.rollOptions?.includes(CAST) && !!actionChoices(time);
 
 /** Чистая: допустимые числа действий по system.time.value или null (время не переменное). */
-export const actionChoices = (time) => CHOICES[String(time ?? "").trim().toLowerCase()] ?? null;
+export const actionChoices = (time) => CHOICES[String(time ?? "").trim().toLowerCase().replace(/[-–—]/g, " ").replace(/\s+/g, " ")] ?? null;
 
 /** Чистая: у заклинания варианты pf2e по числу действий (overlays с time: Heal, Harm, Qi Blast…) — число выбирают кнопкой варианта на карточке, своё окно не нужно. */
 export const pf2eVariants = (spell) => Object.values(spell?._source?.system?.overlays ?? {}).some((o) => o?.system?.time?.value);

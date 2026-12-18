@@ -37,14 +37,16 @@ export function moveOrder(steps, items, origin) {
 }
 
 /**
- * Точка области использования: круг (взрыв) — его центр; эманация — центр рамки региона; конус, линия, прочее и нет региона — null
- * (вызывающий откатывается на токен автора). region — документ региона, если он уже известен; иначе по use.state.area.regionUuid.
+ * Точка области использования: круг (взрыв) — его центр; конус/линия — вершина (x, y фигуры); эманация — центр рамки региона;
+ * прочее и нет региона — null (вызывающий откатывается на токен автора). region — документ региона, если он уже известен; иначе по use.state.area.regionUuid.
  */
 export function areaPoint(use, region = null) {
   if (!region) { try { const u = use?.state?.area?.regionUuid; region = u ? fromUuidSync(u) : null; } catch { region = null; } }
   if (!region) return use?.state?.area?.point ?? null;   // регион уже убран (мгновенная область): точку сохранил runRegion
   const shapes = region?.shapes ?? [];
-  if (shapes.length === 1 && shapes[0].type === "circle") return { x: shapes[0].x, y: shapes[0].y };
+  if (shapes.length === 1 && ["circle", "cone", "line"].includes(shapes[0].type) && Number.isFinite(shapes[0].x) && Number.isFinite(shapes[0].y)) {
+    return { x: shapes[0].x, y: shapes[0].y };
+  }
   const b = region?.flags?.pf2e?.areaShape === "emanation" ? region.bounds : null;
   return b ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : null;
 }

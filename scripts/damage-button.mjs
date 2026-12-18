@@ -12,14 +12,30 @@ import { applyPersistent } from "./apply.mjs";
 import * as saves from "./saves.mjs";
 import { asking } from "./builtin/variable-cast.mjs";
 import { maneuversOf } from "./builtin/maneuver.mjs";
+import { castOrigin, itemSlug, paHas } from "./builtin/lib.mjs";
+import { kindOf } from "./builtin/spellshape.mjs";
+import { SLUG as SPIRIT_LINK } from "./builtin/spirit-link.mjs";
 import { isCounterGate } from "./hold.mjs";
 
 const SEL = EXTERNAL.selectors;
 
 const USE_TYPES = new Set([undefined, "self-effect", "spell-cast"]);
 
-/** Чистая: формула без пробелов и хвостового [тип]. */
-export const normFormula = (f) => String(f ?? "").replace(/\s+/g, "").replace(/\[[^\]]*\]$/, "");
+function unwrapParens(s) {
+  while (s.startsWith("(") && s.endsWith(")")) {
+    let depth = 0, closed = false;
+    for (let i = 0; i < s.length - 1; i++) {
+      if (s[i] === "(") depth++;
+      else if (s[i] === ")" && --depth === 0) { closed = true; break; }
+    }
+    if (closed || depth !== 1) break;
+    s = s.slice(1, -1);
+  }
+  return s;
+}
+
+/** Чистая: формула без пробелов, хвостового [тип] и внешних парных скобок «(1d8+2)[bludgeoning]» -> «1d8+2». */
+export const normFormula = (f) => unwrapParens(String(f ?? "").replace(/\s+/g, "").replace(/\[[^\]]*\]$/, ""));
 
 /**
  * Чистая: формулы урона, которые правило наносит само (шаг/триггер с damage.formula или persistent.formula), с учётом режимов:
@@ -58,6 +74,36 @@ export const dealModes = () => ({ effect: modeOf("effect"), challenge: modeOf("c
 
 /** Формулы, которые наносит модуль по карточке; правило уступило другому модулю (yielded) — ничего. */
 export const dealtBy = (use) => (use?.state?.yielded ? new Set() : ruleFormulas(use?.rule, dealModes()));
+
+/**
+ * Чистая: скрывать ли системную кнопку «Урон/Лечение» заклинания pf2e (SEL.spellDamage) — когда правило само наносит
+ * прямой урон/лечение по карточке (onUse.apply при effect!=off или byDegree challenge/check при challenge/apply!=off;
+ * НЕ триггеры зоны/событий и НЕ чистый persistent) либо встроенный spirit-link переносит ПЗ сам.
+ * У заклинаний с вариантами лечения/урона (Lay on Hands) сверяем вид кнопки pf2e (healing vs damage).
+ */
+export function hidesSpellDamage(use, item, { effect = "auto", challenge = "auto", apply = "auto", macro = "auto" } = {}, { cast = true, spiritYielded = false } = {}) {
+  if (cast && macro !== "off" && !spiritYielded && itemSlug(item) === SPIRIT_LINK) return true;
+  if (!use?.rule?.onUse || use.state?.yielded) return false;
+  const u = use.rule.onUse;
+  const steps = [
+    ...(effect !== "off" ? (u.apply ?? []) : []),
+    ...(challenge !== "off" && apply !== "off" ? [
+      ...Object.values(u.challenge?.byDegree ?? {}).flat(),
+      ...Object.values(u.check?.byDegree ?? {}).flat()
+    ] : [])
+  ].filter((s) => s?.damage?.formula);
+  if (!steps.length) return false;
+  const kinds = item?.damageKinds instanceof Set ? item.damageKinds : new Set(Object.values(item?.system?.damage ?? {}).flatMap((d) => [...(d?.kinds ?? [])]));
+  const hasHeal = steps.some((s) => s.damage.damageType === "healing");
+  const hasDmg = steps.some((s) => s.damage.damageType !== "healing");
+  if (kinds.has("healing") && !kinds.has("damage")) return hasHeal;
+  if (kinds.has("damage") && !kinds.has("healing")) return hasDmg;
+  if (kinds.has("damage") && kinds.has("healing")) return hasDmg && hasHeal;
+  return true;
+}
+
+/** Чистая: переменное время сотворения («1 to 3», «1-to-3», «1 or 2», «1–3», «1 до 3»). */
+export const isVariableTime = (value) => /\d\s*(?:[\-–—]+|[\s\-–—]*(?:to|or|до|или)[\s\-–—]*)\s*\d/i.test(String(value ?? ""));
 
 /** Чистая: чистый продолжительный урон из data-formula ссылки ("{1d4[persistent,bleed]}") -> {formula, damageType}; обычный или смешанный — null. */
 export function persistentOf(f, types) {
@@ -204,17 +250,22 @@ function dim(a, tip, hidden = false) {
 }
 
 function bind(message, html) {
-  const skip = dealtBy(message.flags?.[MOD]?.use);
+  const use = message.flags?.[MOD]?.use;
+  const skip = dealtBy(use);
   if (skip.size) quench(html, skip);
-  if (!message.item || !message.actor?.isOwner || !USE_TYPES.has(message.flags?.pf2e?.context?.type) || isCounterGate(message)) return;   // удержано/сорвано контрзаклинанием: кнопок «Урон»/«Разместить» нет
+  const ctxType = message.flags?.pf2e?.context?.type;
+  if (USE_TYPES.has(ctxType) && hidesSpellDamage(use, message.item, { ...dealModes(), macro: modeOf("macro") }, { cast: kindOf(castOrigin(message)) === "cast", spiritYielded: paHas(SPIRIT_LINK) })) {
+    for (const b of html.querySelectorAll(SEL.spellDamage)) b.hidden = true;
+  }
+  if (!message.item || !message.actor?.isOwner || !USE_TYPES.has(ctxType) || isCounterGate(message)) return;   // удержано/сорвано контрзаклинанием: кнопок «Урон»/«Разместить» нет
   const card = html.querySelector(".chat-card");
   placeAreaButton(html, card, message.item);
   attackOrder(message, html);
   // порядок «область → спасброски → урон», одна кнопка в один момент. Ждём области у правила «область» и у заклинания с областью
   // (не у предмета с @Template в тексте: там область бывает альтернативой одной цели), кроме заклинаний «1 to 3» (область — не при каждом сотворении).
-  const use = message.flags?.[MOD]?.use, item = message.item, yielded = !!use?.state?.yielded;
+  const item = message.item, yielded = !!use?.state?.yielded;
   const areaRule = use?.rule?.onUse?.targets === "area" && !yielded;
-  const variable = /\d\s*(?:to|or)\s*\d/i.test(item.system?.time?.value ?? "");
+  const variable = isVariableTime(item.system?.time?.value);
   const gated = areaRule || (!!html.querySelector(SEL.spellTemplate) && !variable && !yielded);
   const rolls = rollsOf(message), regionUuid = use?.state?.area?.regionUuid;
   // регион стоит сейчас — «Разместить» не нужна; удалили — кнопка возвращается (поставить заново: цели заменятся). Шаг пройден, если область

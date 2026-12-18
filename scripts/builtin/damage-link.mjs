@@ -5,6 +5,7 @@
 // 2) цель получила урон (сообщение pf2e «damage-taken») — часть урона возвращается цели и вычитается у заклинателя без сопротивлений (applyDamage с skipIWR).
 // ДОЛГ: откат урона кнопкой pf2e цели перенос заклинателю не откатывает (урон заклинателю уже записан settle; связи между сообщениями нет).
 import { L, MOD } from "../util.mjs";
+import { itemDuration } from "../rules.mjs";
 import { castOrigin, effectSource, addEffect, esc, whisper, paHas, messageTargets, itemSlug, combatOf } from "./lib.mjs";
 import { kindOf } from "./spellshape.mjs";
 import { subtractDamage } from "./damage-math.mjs";
@@ -34,11 +35,8 @@ export function distribute(defs, damage) {
   });
 }
 
-/** Чистая: срок заклинания «10 minutes» -> {value, unit} | null (неразобранный — эффект без срока). */
-export function spellDuration(text) {
-  const m = /^(\d+)\s*(round|minute|hour|day)s?$/i.exec(String(text ?? "").trim());
-  return m ? { value: +m[1], unit: `${m[2].toLowerCase()}s` } : null;
-}
+/** Чистая: срок заклинания «10 minutes» / «10 минут» -> {value, unit} | null (неразобранный — эффект без срока). */
+export const spellDuration = (text) => itemDuration({ value: text });
 
 /** Чистая: связи на цели, отсортированные (Связь жизни первой). effects — предметы-эффекты актёра. */
 export function linksOf(effects, targetUuid) {

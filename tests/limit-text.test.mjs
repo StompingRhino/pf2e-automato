@@ -396,6 +396,12 @@ test("breaksRage: concentrate и импульс со стихией без rage 
   assert.equal(breaksRage({ traits: ["concentrate"], slug: "x", clarity: true }), false);
   assert.equal(breaksRage({ traits: ["concentrate"], slug: "x", repertoire: true }), false);
   assert.equal(breaksRage({ traits: ["attack"], slug: "x" }), false);
+  // Sustain в ярости: разрешён, если активен якорь/эффект импульса стихии инстинкта или с чертой rage
+  assert.equal(breaksRage({ traits: ["concentrate"], slug: "sustain", instinctEls: ["earth"], sustainTraits: [["earth", "impulse", "manipulate"]] }), false);
+  assert.equal(breaksRage({ traits: ["concentrate"], slug: "sustain", instinctEls: ["earth"], sustainTraits: [["air", "impulse"]] }), true);
+  assert.equal(breaksRage({ traits: ["concentrate"], slug: "sustain", instinctEls: ["earth"], sustainTraits: [] }), true);
+  assert.equal(breaksRage({ traits: ["concentrate"], slug: "sustain", sustainTraits: [["rage", "concentrate"]] }), false);
+  assert.equal(breaksRage({ traits: ["concentrate"], slug: "demoralize", instinctEls: ["earth"], sustainTraits: [["earth", "impulse"]] }), true);
   assert.deepEqual(instinctElements(["a", "elemental-instinct:earth", "elemental-instinct:bad"]), ["earth"]);
   assert.deepEqual(instinctElements([], ["fire", "x"]), ["fire"]);
   assert.equal(raging({ itemTypes: { effect: [{ type: "effect", slug: "effect-rage" }] } }), true);

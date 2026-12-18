@@ -87,6 +87,7 @@
         "auraActive": "{name}: your kinetic aura is already active (requires your kinetic gate to be inactive). Dismiss it first. Alt-click to use anyway.",
         "torches": "{name}: the maximum number of torches is already active (Constitution modifier, {n}). Dismiss one. Alt-click to use anyway.",
         "hex": "{name}: you already used a hex this turn (one per turn, a second attempt fails). Alt-click to use anyway.",
+        "vessel": "{name}: you already cast or Sustained this vessel spell this round (at most once per round). Alt-click to use anyway.",
         "reaction": "{name}: your reaction is already spent this round. Alt-click to use anyway.",
         "recharge": "{name}: recharging — {n} more (until round {until}). Alt-click to use anyway.",
         "rechargeRoll": "{name}: recharge {dice} → {n}; available again from round {until}",
@@ -120,6 +121,7 @@
           "days": { "one": "day", "few": "days", "many": "days", "other": "days" }
         },
         "inSpace": "{name}: the familiar must be in your space (on the master's square). Alt-click to use anyway.",
+        "oneHand": "{name}: you need at least one free hand. Free a hand. Alt-click to use anyway.",
         "twoHands": "{name}: two targets need two free hands — pick one target or free a hand. Alt-click to use anyway."
       },
       "automationsConflict": "PF2e AuTOMATO is incompatible with pf2e-automations: everything it automates is already in AuTOMATO, and together they process items twice (double damage and effects). Disable pf2e-automations in Manage Modules.",

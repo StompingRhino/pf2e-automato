@@ -87,8 +87,14 @@ test("чистая часть: позиция, пропуск, страховк�
   assert.equal(sustain.missedBefore({ combat: "c1", round: 1 }, { combat: "c1", round: 3 }), true);
   assert.equal(sustain.missedBefore({ combat: "c0", round: 5 }, pos), true);
   assert.deepEqual(sustain.anchorDuration({ system: { duration: { value: "1 minute", sustained: true } } }), { value: 1, unit: "minutes" });
+  assert.deepEqual(sustain.anchorDuration({ system: { duration: { value: "1 минута", sustained: true } } }), { value: 1, unit: "minutes" });
+  assert.deepEqual(sustain.anchorDuration({ system: { duration: { value: "до 1 минуты", sustained: true } } }), { value: 1, unit: "minutes" });
   assert.deepEqual(sustain.anchorDuration({ system: { duration: { value: "", sustained: true } } }), { value: 10, unit: "minutes" });
   assert.deepEqual(sustain.anchorDuration({ system: { duration: { value: "1 minute, or 8 hours", sustained: true } } }), { value: 10, unit: "minutes" });
+  // sustainMax зоны (фит без system.duration): кратно 10 -> минуты, иначе раунды; при наличии system.duration приоритет у предмета
+  assert.deepEqual(sustain.anchorDuration({ type: "feat", system: {} }, 10), { value: 1, unit: "minutes" });
+  assert.deepEqual(sustain.anchorDuration({ type: "feat", system: {} }, 4), { value: 4, unit: "rounds" });
+  assert.deepEqual(sustain.anchorDuration({ system: { duration: { value: "4 раунда" } } }, 10), { value: 4, unit: "rounds" });
   assert.notEqual(sustain.anchorSlug("information-overload"), "af-information-overload");
 });
 
@@ -330,4 +336,17 @@ test("orphaned: токен удалённой сцены/токена — сир
   const gone = { isToken: true, token: { id: "t", parent: { tokens: new Map() } }, uuid: "x", items: [] };
   assert.deepEqual([orphaned({}), orphaned(live), orphaned(gone), orphaned(null)], [false, false, true, false]);
   assert.deepEqual(await removeBound(gone, "k"), { op: "skipped" });
+});
+
+test("attach с maxRounds (зона фита без system.duration): якорь получает срок sustainMax, а не 10 минут", async () => {
+  setup();
+  try {
+    const author = mkActor("Actor.a");
+    world.combatants = [{ actor: author }];
+    const feat = { type: "feat", name: "Пылающая колонна", slug: "scorching-column", uuid: "Item.sc", img: "sc.svg", system: {} };
+    const { item: anchor } = await sustain.attach(author, null, { key: sustain.anchorKey("Z1"), msg: "Z1", item: feat, maxRounds: 10 });
+    assert.deepEqual([anchor.system.duration.value, anchor.system.duration.unit], [1, "minutes"]);
+    const { item: anchor2 } = await sustain.attach(author, null, { key: sustain.anchorKey("Z2"), msg: "Z2", item: feat, maxRounds: 4 });
+    assert.deepEqual([anchor2.system.duration.value, anchor2.system.duration.unit], [4, "rounds"]);
+  } finally { teardown(); }
 });

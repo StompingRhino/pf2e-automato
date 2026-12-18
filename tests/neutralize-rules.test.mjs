@@ -26,13 +26,35 @@ test("shouldNeutralize: режим off и уступка — переключа�
   assert.equal(shouldNeutralize(roll(), new Set()), false);
 });
 
-test("ownedOptions: режим macro off гасит только опции macro и наоборот; не готовый вид пропускается", () => {
+test("ownedOptions: режим macro/computed/reaction off гасит только включённые виды; не готовый вид пропускается", () => {
   const kinds = (get, ready) => new Set([...ownedOptions(get, ready)].map((o) => REGISTRY[o]));
-  assert.deepEqual([...kinds(() => "auto", () => true)].sort(), ["computed", "macro"]);
-  assert.deepEqual([...kinds((k) => (k === "macro" ? "off" : "auto"), () => true)], ["computed"]);
-  assert.deepEqual([...kinds((k) => (k === "computed" ? "off" : "auto"), () => true)], ["macro"]);
+  assert.deepEqual([...kinds(() => "auto", () => true)].sort(), ["computed", "macro", "reaction"]);
+  assert.deepEqual([...kinds((k) => (k === "macro" ? "off" : "auto"), () => true)].sort(), ["computed", "reaction"]);
+  assert.deepEqual([...kinds((k) => (k === "computed" ? "off" : "auto"), () => true)].sort(), ["macro", "reaction"]);
+  assert.deepEqual([...kinds((k) => (k === "reaction" ? "off" : "auto"), () => true)].sort(), ["computed", "macro"]);
   assert.equal(ownedOptions(() => "off", () => true).size, 0);
-  assert.deepEqual([...kinds(() => "auto", (k) => k !== "computed")], ["macro"]);
+  assert.deepEqual([...kinds(() => "auto", (k) => k !== "computed")].sort(), ["macro", "reaction"]);
+  assert.equal(REGISTRY["nimble-dodge"], "reaction");
+});
+
+test("wrapRules: nimble-dodge гасится при mode.reaction !== off (не трогая FlatModifier) и остаётся при mode.reaction === off", () => {
+  const item = { slug: "nimble-dodge", actor: {}, _stats: {} };
+  const mkRules = () => [
+    { key: "RollOption", toggleable: true, option: "nimble-dodge", value: true, item },
+    { key: "FlatModifier", predicate: ["nimble-dodge"], selector: ["ac"], type: "circumstance", value: 2, item }
+  ];
+  game.modules = { get: () => null };
+  game.settings = { get: () => "auto" };
+  setReady("reaction", true);
+  const rOn = wrapRules(() => mkRules());
+  assert.deepEqual(rOn.map((r) => !!r.ignored), [true, false]);
+  assert.deepEqual([...neutralizedOf(item.actor).get("nimble-dodge")], [item]);
+  game.settings = { get: (_m, k) => (k === "mode.reaction" ? "off" : "auto") };
+  setReady("reaction", true);
+  const rOff = wrapRules(() => mkRules());
+  assert.deepEqual(rOff.map((r) => !!r.ignored), [false, false]);
+  game.settings = { get: () => "auto" };
+  setReady("reaction", true);
 });
 
 test("wrapRules: гасит переключатель, ведёт метки, не трогает чужое; уступка и неготовый вид — без гашения", () => {

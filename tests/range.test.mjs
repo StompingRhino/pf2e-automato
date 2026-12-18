@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hasReachSpell, maxRange, farFrom, itemRange, inRange, TENTACLES } from "../scripts/range.mjs";
+import { hasReachSpell, maxRange, farFrom, itemRange, parseRangeText, inRange, TENTACLES } from "../scripts/range.mjs";
 
 test("дальность: касание = досягаемость, число, нет дальности", () => {
   assert.equal(maxRange({ max: 5 }, true, []), 5);
@@ -37,4 +37,32 @@ test("Руки-щупальца: касание — 10 фт, но не мень�
 test("inRange: цели без far", () => {
   assert.deepEqual(inRange([{ key: "a" }, { key: "b", far: { d: 40, r: 30 } }]), [{ key: "a" }]);
   assert.deepEqual(inRange(undefined), []);
+});
+
+test("parseRangeText и itemRange: русские дальности заклинаний (перевод pf2ru)", () => {
+  assert.deepEqual(parseRangeText("30 футов"), { max: 30 });
+  assert.deepEqual(parseRangeText("60 футов"), { max: 60 });
+  assert.deepEqual(parseRangeText("120 футов"), { max: 120 });
+  assert.deepEqual(parseRangeText("5 фута"), { max: 5 });
+  assert.deepEqual(parseRangeText("1 фут"), { max: 1 });
+  assert.deepEqual(parseRangeText("30 фт."), { max: 30 });
+  assert.deepEqual(parseRangeText("30 фт"), { max: 30 });
+  assert.deepEqual(parseRangeText("30 feet"), { max: 30 });
+  assert.deepEqual(parseRangeText("30-feet"), { max: 30 });
+  assert.deepEqual(parseRangeText("30 ft."), { max: 30 });
+  assert.deepEqual(parseRangeText("касание"), { touch: true });
+  assert.deepEqual(parseRangeText("Касание"), { touch: true });
+  assert.deepEqual(parseRangeText("touch"), { touch: true });
+  for (const v of ["1 миля", "планетарная", "меняется", "0 футов", "", null, undefined]) {
+    assert.equal(parseRangeText(v), null, String(v));
+  }
+  const sp = (value, actor) => ({ type: "spell", range: null, isMelee: false, system: { range: { value } }, actor });
+  assert.equal(itemRange(sp("30 футов"), []), 30);
+  assert.equal(itemRange(sp("60 футов"), ["self:effect:reach-spell"]), 90);
+  assert.equal(itemRange(sp("касание"), []), 5);
+  assert.equal(itemRange(sp("касание", { system: { attributes: { reach: { base: 10 } } } }), []), 10);
+  assert.equal(itemRange(sp("касание"), [TENTACLES]), 10);
+  assert.equal(itemRange(sp("касание"), ["self:effect:reach-spell"]), 30);
+  // если pf2e уже разобрал item.range / isMelee — запасной разбор не перебивает
+  assert.equal(itemRange({ type: "spell", range: { max: 60 }, isMelee: false, system: { range: { value: "30 футов" } } }, []), 60);
 });

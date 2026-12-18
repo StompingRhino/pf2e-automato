@@ -37,11 +37,16 @@ export const turnKey = (combat) => (combat?.started ? `${combat.id}:${combat.rou
  */
 /** Начало ярости: действие Rage / Quick-Tempered (не одноимённое классовое умение — его выкладка в чат ярость не начинает); при уступке pf2e-automations не ведём. */
 const starts = (c) => STARTERS.has(c.slug) && c.itemType === "action" && !c.paRage;
+/** Ключ окна частоты turn/round в текущем бою (иначе null) и число использований в этом окне по флагу fr_<id>. */
+const freqKey = (c) => (c.frequency?.per === "turn" ? c.turn : c.frequency?.per === "round" ? c.round : null);
+const freqUsed = (c) => { const k = freqKey(c); return k && c.freqRound?.at === k ? c.freqRound.n : 0; };
+/** Заклинание сосуда анимиста: фокальное заклинание с чертой animist (или apparition). */
+const isVesselSpell = (c) => c.itemType === "spell" && c.traits.includes("focus") && (c.traits.includes("animist") || c.traits.includes("apparition"));
 export const LIMITS = [
   { reason: "noAura", applies: (c) => c.kinetic !== false && c.traits.includes("impulse"), fails: (c) => !c.aura, vars: (c) => ({ channel: c.channelName }) },
-  { reason: "noHand", applies: (c) => c.kinetic !== false && c.traits.includes("impulse"), fails: (c) => c.handsFree === 0 },   // описание черты impulse: «only if you have a hand free»; pf2e считает hands.free по ancestry.hands и удерживаемым предметам (pf2e.mjs:35351)
+  { reason: "noHand", applies: (c) => c.kinetic !== false && c.traits.includes("impulse"), fails: (c) => Number.isFinite(c.handsFree) && c.handsFree <= 0 },   // описание черты impulse: «only if you have a hand free»; handsFreeOf учитывает удерживаемые щиты (кроме баклера) и free-hand
   // ярость: pf2e черту rage не принуждает (TraitDescriptionRage — только текст); при уступке pf2e-automations (paRage) ярость не ведём, как rage.mjs
-  { reason: "rage", applies: (c) => c.raging && !c.paRage, fails: (c) => breaksRage({ traits: c.traits, slug: c.slug, instinctEls: c.instinctEls, clarity: c.clarity, rageSlugs: c.rageSlugs, repertoire: c.repertoire }), vars: () => ({ concentrate: traitName("concentrate"), rage: traitName("rage") }) },
+  { reason: "rage", applies: (c) => c.raging && !c.paRage, fails: (c) => breaksRage({ traits: c.traits, slug: c.slug, instinctEls: c.instinctEls, clarity: c.clarity, rageSlugs: c.rageSlugs, repertoire: c.repertoire, sustainTraits: c.sustainTraits }), vars: () => ({ concentrate: traitName("concentrate"), rage: traitName("rage") }) },
   { reason: "clarity", applies: (c) => c.slug === "moment-of-clarity", fails: () => false, mark: (c) => ["clarityUntil", c.turn ?? c.now.time + 6] },   // не блок: метка «концентрация разрешена до конца хода»
   // только персонажи: у NPC ярость бывает без эффекта effect-rage; начало ярости (Rage, Quick Tempered) черту rage может нести — ярости не требует
   { reason: "rageTrait", applies: (c) => c.traits.includes("rage") && c.actorType === "character" && !c.paRage && !STARTERS.has(c.slug), fails: (c) => !c.raging, vars: () => ({ rage: traitName("rage") }) },
@@ -54,15 +59,19 @@ export const LIMITS = [
   { reason: "quickTempered", applies: (c) => starts(c) && c.slug === "quick-tempered", fails: (c) => !quickTempered(c.qt ?? {}) },   // состояние неизвестно — не блок
   { reason: "torches", applies: (c) => c.slug === "eternal-torch", fails: (c) => c.torches >= c.conMod, vars: (c) => ({ n: c.conMod }) },   // «maximum number of Eternal Torches equal to your Constitution modifier»; единственный предмет с таким лимитом (группы нет)
   { reason: "hex", applies: (c) => c.traits.includes("hex"), fails: (c) => !!c.turn && c.hexTurn === c.turn, mark: (c) => c.turn && ["hexTurn", c.turn] },
+  // Заклинания сосуда анимиста (Animist & Apparition Spellcasting): конкретное заклинание сосуда — не чаще раза за раунд (сотворение или Поддержание)
+  { reason: "vessel", applies: isVesselSpell, fails: (c) => !!c.round && c.vesselRound === c.round, mark: (c) => c.round && (c.slug || c.itemId) && [`vs_${c.slug || c.itemId}`, c.round] },
   { reason: "inSpace", applies: (c) => c.slug === "restorative-familiar" && c.actorType === "familiar", fails: (c) => c.inSpace === false },   // «It must be in your space»; единственная такая способность (группы нет)
-  { reason: "twoHands", applies: (c) => c.slug === "slashing-gust", fails: (c) => c.targetCount > 1 && c.handsFree !== undefined && c.handsFree < 2 },   // две цели — при двух свободных руках; у NPC system.hands нет — не блок
+  { reason: "oneHand", applies: (c) => c.slug === "slashing-gust", fails: (c) => Number.isFinite(c.handsFree) && c.handsFree <= 0 },   // Requirements: «You have at least one hand free»
+  { reason: "twoHands", applies: (c) => c.slug === "slashing-gust", fails: (c) => c.targetCount > 1 && Number.isFinite(c.handsFree) && c.handsFree < 2 },   // две цели — при двух свободных руках; у NPC system.hands нет — не блок
   // «за ход/раунд» pf2e восстанавливает только в бою (в начале хода): вне боя такого ограничения нет, как у roundKey
   // перезарядка: только в бою, у NPC и персонажей; срок бросает модуль (число на флаге), «ещё N» — раундов до нового использования. mode.limits=off — не бросаем и не ставим
   { reason: "recharge", applies: (c) => (!!c.rc || !!c.rcLock) && c.inCombat && c.limitsOn, fails: (c) => rechargeLeft(c.rcLock, c.combatId, c.roundNum) > 0, vars: (c) => ({ n: rechargeLeft(c.rcLock, c.combatId, c.roundNum), until: c.rcLock.until }), mark: (c) => c.rc?.ids.map((id) => [`rc_${id}`, rcNew(c, id)]) },
   // требования к автору (оверлей use-limits.json): «любое из» клауз; ложный блок хуже пропуска — неизвестное состояние клаузы не блокирует
   { reason: "req", applies: (c) => !!c.req, fails: (c) => reqFails(c.req, c), vars: (c) => ({ need: c.req.any.map((cl) => needText(cl, c.actor)).join(L("builtin.limit.or")) }) },
-  // pf2e списывает частоту ДО карточки: законное использование приходит в preCreate уже с 0 — его отличает свежее списание (justSpent)
-  { reason: "frequency", applies: (c) => !!c.frequency && (c.inCombat || !["turn", "round"].includes(c.frequency.per)), fails: (c) => c.frequency.value <= 0 && !c.justSpent },
+  // pf2e списывает частоту только через createUseActionMessage (кнопка «Использовать»): законное использование приходит в preCreate уже с 0 (justSpent).
+  // При вызове через item.toMessage() (вкладка Черт, TAH, макрос) pf2e frequency.value не уменьшает — для turn/round дополнительно считаем на флаге fr_<id>.
+  { reason: "frequency", applies: (c) => !!c.frequency && (c.inCombat || !["turn", "round"].includes(c.frequency.per)), fails: (c) => (c.frequency.value <= 0 && !c.justSpent) || (!!freqKey(c) && Number.isFinite(c.frequency.max) && freqUsed(c) >= c.frequency.max), mark: (c) => { const k = freqKey(c); return k && c.itemId ? [`fr_${c.itemId}`, { at: k, n: freqUsed(c) + 1 }] : null; } },
   // частота только в тексте (system.frequency пуст — pf2e не считает): счётчик модуля на флаге актёра fq_<id>, сброс — отдых; «раз в день» у NPC не блокируем (tracks)
   { reason: "freqText", applies: (c) => !!c.freqText && c.tracks && (c.inCombat || c.freqText.unit !== "rounds"), fails: (c) => usesLeft(c.freqSlot, c.freqText, c.now) === 0, vars: (c) => ({ uses: c.freqText.uses ?? 1, n: c.freqText.value, unit: unitText(c.freqText) }), mark: (c) => [`fq_${c.itemId}`, withUse(c.freqSlot, c.freqText, c.now, rid())] },
   { reason: "reaction", applies: (c) => c.reaction && c.actorType === "character", fails: (c) => c.reactionSpent, mark: (c) => c.round && c.inCombat && ["reactionSpent", c.reactionFlag] }   // NPC: реакций бывает несколько
@@ -129,9 +138,55 @@ const instinctOf = (actor) => instinctElements(actor.getRollOptions?.(["all"]), 
 const rageSlugsOf = (actor) => (actor.items.some((i) => i.slug === "raging-intimidation") ? ["demoralize", "scare-to-death"] : []);
 /** Moment of Clarity: метка — ключ хода (в бою) или срок worldTime (вне боя); концентрация разрешена до конца хода. */
 const clarityOf = (f, turn, time) => (typeof f.clarityUntil === "string" ? !!turn && f.clarityUntil === turn : typeof f.clarityUntil === "number" && f.clarityUntil > time);
-/** Поля ярости для breaksRage: instinctEls, clarity, rageSlugs (для rage.mjs — путь без карточки). */
+/** Чистая: свободные руки с учётом удерживаемых щитов (кроме баклера и предметов с чертой free-hand). У NPC system.hands нет — undefined. */
+export function handsFreeOf(actor) {
+  const h = actor?.system?.hands, max = h?.max?.value;
+  const inv = actor?.inventory ? [...actor.inventory] : null;
+  if (Number.isFinite(max) && inv) {
+    const used = inv.reduce((n, i) => {
+      const held = i.handsHeld ?? (i.system?.equipped?.carryType === "held" ? i.system.equipped.handsHeld ?? 1 : 0);
+      if (!held || i.system?.traits?.value?.includes("free-hand")) return n;
+      if (i.type === "shield" && (i.isBuckler || i.system?.baseItem === "buckler")) return n;
+      return n + held;
+    }, 0);
+    return Math.max(0, max - used);
+  }
+  const really = actor?.handsReallyFree ?? h?.free?.really;
+  return Number.isFinite(really) ? really : h?.free?.value;
+}
+
+/** Чистая: черты источников активных поддерживаемых эффектов/якорей актёра (для Sustain в ярости: импульс стихии инстинкта или черта rage). */
+export function sustainTraitsOf(actor) {
+  const out = [];
+  for (const e of actor?.itemTypes?.effect ?? []) {
+    if (e.isExpired) continue;
+    const m = e.flags?.[MOD]?.meta, s = e.flags?.[MOD]?.sustain;
+    if (m?.source !== "sustain" && !e.system?.duration?.sustained) continue;
+    const srcUuid = s?.src ?? m?.origin ?? e.system?.context?.origin?.item;
+    const slug = e.slug ?? e.system?.slug;
+    const src = (srcUuid && (globalThis.fromUuidSync?.(srcUuid) ?? actor.items?.find?.((i) => i.uuid === srcUuid)))
+      ?? (slug?.startsWith("sustain-") ? actor.items?.find?.((i) => i.slug === slug.slice(8)) : null);
+    if (src) out.push(traitsOf(src));
+  }
+  return out;
+}
+
+/** Раунд текущего боя, если якорь этого заклинания сосуда уже поддерживали/сотворяли в этом раунде. */
+function vesselAnchorRound(actor, item, combat) {
+  if (!combat?.started) return null;
+  const slug = `sustain-${item.slug || "spell"}`;
+  const hit = actor.itemTypes?.effect?.some((e) => {
+    if (e.isExpired) return false;
+    const m = e.flags?.[MOD]?.meta, s = e.flags?.[MOD]?.sustain;
+    if (m?.source !== "sustain" || s?.last?.combat !== combat.id || s?.last?.round !== combat.round) return false;
+    return (s.src && s.src === item.uuid) || e.slug === slug || e.system?.slug === slug;
+  });
+  return hit ? roundKey(combat) : null;
+}
+
+/** Поля ярости для breaksRage: instinctEls, clarity, rageSlugs, sustainTraits (для rage.mjs — путь без карточки). */
 export function rageExtras(actor) {
-  return { instinctEls: instinctOf(actor), clarity: clarityOf(actor.flags?.[MOD] ?? {}, turnKey(combatOf(game.combats, actor)), game.time.worldTime), rageSlugs: rageSlugsOf(actor) };
+  return { instinctEls: instinctOf(actor), clarity: clarityOf(actor.flags?.[MOD] ?? {}, turnKey(combatOf(game.combats, actor)), game.time.worldTime), rageSlugs: rageSlugsOf(actor), sustainTraits: sustainTraitsOf(actor) };
 }
 
 /** Токен фамильяра и токен мастера делят клетку: true/false; нет сцены/токена/мастера — null (не блок). */
@@ -159,13 +214,15 @@ function ctxOf(actor, item) {
   return {
     traits: traitsOf(item), slug: item.slug, itemType: item.type, actorType: actor.type, reaction: isReaction(item), round, turn: turnKey(combat), inCombat,
     kinetic: actor.type === "character" && actor.itemTypes.action.some((a) => a.slug === "channel-elements"),
-    handsFree: actor.system?.hands?.free?.value, overflowRound: f.overflowRound, hexTurn: f.hexTurn, flourishRound: f.flourishRound,
+    handsFree: handsFreeOf(actor), overflowRound: f.overflowRound, hexTurn: f.hexTurn, flourishRound: f.flourishRound, freqRound: f[`fr_${item.id}`],
     raging: raging(actor), paRage: paHas("rage"), get fatigued() { return !!actor.hasCondition?.("fatigued"); },
     get qt() { return { encumbered: !!actor.hasCondition?.("encumbered"), heavy: actor.wornArmor?.category === "heavy", invulnerable: actor.items.some((i) => i.slug === "invulnerable-rager") }; }, targetCount: game.user?.targets?.size ?? 0, freqSlot: f[`fq_${item.id}`],
     get now() { return clock(actor); },
     get instinctEls() { return instinctOf(actor); },
     get clarity() { return clarityOf(f, turnKey(combat), game.time.worldTime); },
     get rageSlugs() { return rageSlugsOf(actor); },
+    get sustainTraits() { return sustainTraitsOf(actor); },
+    get vesselRound() { const k = `vs_${item.slug || item.id}`; return f[k] === round ? round : vesselAnchorRound(actor, item, combat) ?? f[k]; },
     get repertoire() { return item.type === "spell" && item.spellcasting?.category === "spontaneous" && actor.items.some((i) => i.slug === "bloodrager-dedication"); },
     get inSpace() { return inSpaceOf(actor); },
     get freqText() { return item.system?.frequency ? null : freqEntry(item); },
@@ -262,7 +319,7 @@ const rcPrev = (c, id) => { const old = c.rcLocks?.[`rc_${id}`]; return recharge
 /** Чистая: новый замок на id; уже стоящий более долгий замок не укорачиваем (until = max). */
 const rcNew = (c, id) => { const old = rcPrev(c, id); return old && old.until > c.rcMark.until ? { ...c.rcMark, until: old.until } : c.rcMark; };
 /** Чистая: замки, которые отметки перезапишут, — прежнее значение едет с карточкой в limitClear (удаление карточки возвращает его). */
-export const clearFor = (c, marks) => Object.fromEntries(Object.keys(marks).filter((k) => /^(rc|fq)_/.test(k)).map((k) => [k, k.startsWith("rc_") ? rcPrev(c, k.slice(3)) : c.rcLocks?.[k]]).filter(([, v]) => v));   // fq_: прежний счётчик — удаление карточки возвращает его, а не стирает весь учёт
+export const clearFor = (c, marks) => Object.fromEntries(Object.keys(marks).filter((k) => /^(rc|fq|fr)_/.test(k)).map((k) => [k, k.startsWith("rc_") ? rcPrev(c, k.slice(3)) : c.rcLocks?.[k]]).filter(([, v]) => v));   // fq_/fr_: прежний счётчик — удаление карточки возвращает его, а не стирает весь учёт
 
 /** Чистая: счётчики fq_* флагов, которые снимает отдых: все, кроме «раз в N дней» (их закрывает время мира). multi(id) — окно предмета больше суток. */
 export const fqStale = (flags, multi) => Object.keys(flags ?? {}).filter((k) => k.startsWith("fq_") && !multi(k.slice(3)));

@@ -33,9 +33,32 @@ let source = null;
 /** rules.mjs регистрирует поставщика записи дальности предмета (каскад resolveRule с оверлеем ranges.json); без него дальность не проверяется. */
 export const setRangeSource = (fn) => { source = fn; };
 
-/** Дальность предмета в футах: заклинание — с учётом метамагии, черта/действие — onUse.range правила (в т.ч. оверлей rules/ranges.json); null — не проверять. */
+/** Чистая: запасной разбор текста system.range.value (в т.ч. перевода pf2ru), когда pf2e#range и isMelee пусты. -> { touch: true } | { max: N } | null. */
+export function parseRangeText(value) {
+  const s = String(value ?? "").trim();
+  if (!s) return null;
+  if (/^(?:касание|touch)$/i.test(s)) return { touch: true };
+  const m = /^(\d+)\s*(?:-\s*)?(?:фут\p{L}*|фт\.?|f(?:t\.?|eet))(?![\p{L}\d])/iu.exec(s);
+  const n = m ? Number(m[1]) : 0;
+  return n > 0 ? { max: n } : null;
+}
+
+/** Дальность предмета в футах: заклинание — с учётом метамагии (и запасным разбором system.range.value для перевода), черта/действие — onUse.range правила (в т.ч. оверлей rules/ranges.json); null — не проверять. */
 export function itemRange(item, opts) {
-  if (item?.type === "spell") return maxRange(item.range, !!item.isMelee, opts);
+  if (item?.type === "spell") {
+    let range = item.range, touch = !!item.isMelee;
+    if (!range && !touch) {
+      const parsed = parseRangeText(item.system?.range?.value);
+      if (parsed?.touch) {
+        touch = true;
+        const reach = item.actor?.system?.attributes?.reach?.base;
+        if (reach > 0) range = { max: reach };
+      } else if (parsed?.max) {
+        range = { max: parsed.max };
+      }
+    }
+    return maxRange(range, touch, opts);
+  }
   if (item?.type !== "feat" && item?.type !== "action") return null;
   return tableRange(source?.(item) ?? null, item.actor?.level);
 }

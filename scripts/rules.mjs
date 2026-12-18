@@ -1201,7 +1201,7 @@ const NEXT_TURN = /(?<!\p{L})(?:до|until)\s+(?:the\s+)?(начала|конц�
 // «stunned на срок» (без значения): в правиле — condition без value + duration (createTimed: обёртка держит настоящее stunned); разметка сама такое не пишет — только подсказка
 export const DURATION_ONLY = new Set(["stunned"]);
 const durNext = (s) => [DUR, NEXT_TURN].some((re) => new RegExp("^[\\s,]*(?:(?:both|all|each)\\s+)?(?:" + re.source + ")", "iu").test(s));
-const UNIT_OF = { р: "rounds", r: "rounds", м: "minutes", m: "minutes", ч: "hours", h: "hours", д: "days", d: "days" };
+const UNIT_OF = { р: "rounds", r: "rounds", м: "minutes", m: "minutes", ч: "hours", h: "hours", д: "days", d: "days", с: "days" };
 // перед состоянием без смысла «цель получает»: избавление, избегание, иммунитет, отрицание, условие
 const STOP = /(?<!\p{L})(?:из(?![\p{L}-])|без|уже|если|не|ни|избег\p{L}*|избав\p{L}*|тер(?:я|ет|ял)\p{L}*|утрач\p{L}*|высвобо\p{L}*|снима\p{L}*|снят\p{L}*|прекращ\p{L}*|иммун\p{L}*|невосприимч\p{L}*|no longer|not|can't|can’t|cannot|immune|if|unless|removes?|removed|free from|recovers? from)(?![\p{L}])|(?<!\p{L})от\s+(?:\p{L}+\s+)?$|(?<!\p{L})ends?(?![\p{L}])(?!\s+of\b)/iu;
 // получатель — автор («вы получаете…»), а не цель
@@ -1214,9 +1214,13 @@ const ITEM_DUR = /(?<!\p{L})(?:for\s+the\s+(?:spell['’]?s?\s+)?duration(?:\s+o
 const SEQ = /(?<!\p{L})(?:then|afterwards?|затем|потом|после\s+того)(?!\p{L})|(?<!\p{L})(?:after|when)\s+(?:it|they|the\s+\p{L}+)\s+(?:recovers?|is\s+no\s+longer|are\s+no\s+longer)(?!\p{L})/u;
 // текст меняет срок, который правило не выразит: «with a duration of 1 hour», «unlimited duration», «doesn't end when the spell's duration does»
 const DUR_CHANGED = /(?<!\p{L})(?:(?:doesn['’]?t|does\s+not|don['’]?t)\s+end|duration\s+(?:of|is)|(?:unlimited|indefinite)\s+duration)(?!\p{L})|продолжительност\p{L}*/u;
-/** system.duration pf2e ({value:"1 minute", sustained}) -> {value, unit} конечный срок; «sustained» — верхняя граница, как у эффектов pf2e. Иначе null. */
+/** system.duration pf2e ({value:"1 minute" / "1 минута", sustained}) -> {value, unit} конечный срок; «sustained» / «поддерживаемое» — верхняя граница, как у эффектов pf2e. Иначе null. */
 export function itemDuration(d) {
-  const m = /^(?:up\s+to\s+)?(\d+)\s*(round|minute|hour|day)s?$/i.exec(String(d?.value ?? "").trim().replace(/^sustained\s+/i, ""));
+  const s = String(d?.value ?? "").trim()
+    .replace(/^(?:sustained|поддерживаем\p{L}*|поддерживать)[\s.,;:]*/iu, "")
+    .replace(/^\((.+)\)$/, "$1")
+    .replace(/^(?:up\s+to|до)\s+/iu, "");
+  const m = /^(\d+)\s*(round|minute|hour|day|раунд\p{L}*|минут\p{L}*|мин\.?|час\p{L}*|дн\p{L}*|ден\p{L}*|сут(?:ок|к\p{L}*))s?$/iu.exec(s);
   return m && +m[1] >= 1 ? { value: +m[1], unit: UNIT_OF[m[2][0].toLowerCase()] } : null;
 }
 const blank = (s) => " ".repeat(s.length);
