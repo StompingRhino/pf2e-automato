@@ -6,7 +6,8 @@
 // и нести варианты «Блок + трата слота» (channeling-block.mjs: кнопки с data-af-cb).
 import { L, MOD, queue, callGM } from "../util.mjs";
 import { modeOf } from "../settings.mjs";
-import { esc, whisper, cardButton, combatOf, settleButtons, itemSlug } from "./lib.mjs";
+import { esc, whisper, combatOf, itemSlug } from "./lib.mjs";
+import { defineHint, hintButtons, expire } from "../reaction-hint.mjs";
 import { guardHints, wardShield, watchShieldDamage, damageHolderShield, coverSlug } from "./shield-ward.mjs";
 import * as channeling from "./channeling-block.mjs";
 import * as damageLink from "./damage-link.mjs";
@@ -75,15 +76,18 @@ export const canBlockMagic = (shield, items) => SPELL_BLOCKS_MAGIC.has(shieldEff
 
 /** Чистая: есть ли у держателя право на Блок щитом — заклинательный щит (сам даёт реакцию) или черта/действие shield-block. */
 export function hasShieldBlock(actor, shield = actor?.attributes?.shield) {
-  const slug = shieldEffectSlug(shield, actor?.items);
-  if (slug && SPELL_GRANT_BLOCK.has(slug)) return true;
+  return SPELL_GRANT_BLOCK.has(shieldEffectSlug(shield, actor?.items)) || !!blockItem(actor);
+}
+
+/** Чистая: черта/действие «Блок щитом» на листе или null. */
+export function blockItem(actor) {
   for (const i of actor?.items?.values?.() ?? actor?.items ?? []) {
     if (!["feat", "action"].includes(i?.type)) continue;
     const s = i.slug || i.system?.slug || itemSlug(i);
     const src = i._stats?.compendiumSource ?? i.sourceId;
-    if (s === "shield-block" || (src && SHIELD_BLOCK_SOURCES.has(src))) return true;
+    if (s === "shield-block" || (src && SHIELD_BLOCK_SOURCES.has(src))) return i;
   }
-  return false;
+  return null;
 }
 
 /** Чистая: значение бейджа Amped после слома слоёв; <=0 -> эффект снимается. */
@@ -153,10 +157,9 @@ export async function onMessage(message) {
     if (!shield || !(attack || (magical && canBlockMagic(shield, actor.items))) || !hasShieldBlock(actor, shield) || !(actor.hitPoints?.value > 0) || !reactionAvailable(actor) || alreadyApplied(message, token.id)) continue;
     const mult = attack ? 1 : blockMultiplier(message, token.id);
     if (!(mult > 0)) continue;
-    await whisper(actor,
-      L("builtin.shieldBlock.hint", { name: esc(actor.name), hardness: shield.hardness }),
-      "shield-block", { shieldBlock: { message: message.id, token: token.uuid, actor: actor.uuid, used: false, ...(mult !== 1 && { mult }) } },
-      cardButton("data-af-shield-block", L("builtin.shieldBlock.button")) + channeling.buttons(actor));
+    const itemName = blockItem(actor)?.name ?? L("card.shield-block");   // заклинательный Щит даёт Блок без черты
+    const h = { message: message.id, token: token.uuid, actor: actor.uuid, actorName: actor.name, targetName: token.name, itemName, choices: channeling.choices(actor, itemName), used: false, ...(mult !== 1 && { mult }) };
+    await whisper(actor, L("builtin.shieldBlock.hint", { name: esc(actor.name), hardness: shield.hardness }), "shield-block", { shieldBlock: h }, hintButtons(h));
   }
 }
 
@@ -167,7 +170,7 @@ export function useBlock(hintId, cb = null) {
   return queue(`shield-block:${h0?.message}:${h0?.token}`, async () => {
     const hint = game.messages.get(hintId), h = hintOf(hint);
     if (!h) return { ok: false, reason: "no-hint" };
-    if (h.used) return { ok: true, skipped: true };
+    if (h.used || (h.state ?? "pending") !== "pending") return { ok: true, skipped: true };
     const dmg = game.messages.get(h.message), token = await fromUuid(h.token), actor = token?.actor;
     const bad = checkHint(hint, dmg, token);
     if (bad) return { ok: false, reason: bad, error: L("builtin.shieldBlock.gone") };
@@ -200,6 +203,7 @@ export function useBlock(hintId, cb = null) {
     await boost?.delete();
     await dmg.update({ [`flags.${MOD}.shieldBlock.done.${token.id}`]: true, [`flags.${TB}.targetHelper.applied.${token.id}.0`]: true });   // второе гасит строку toolbelt
     await hint.update({ [`flags.${MOD}.shieldBlock.used`]: true });
+    expireShields(h.message, h.token).catch((e) => console.error(`${MOD} | shield hints`, e));   // без await: очередь у соседней подсказки та же
     const c = combatOf(game.combats, holder);
     if (c?.started) await holder.setFlag(MOD, "reactionSpent", { combat: c.id, round: c.round });
     return { ok: true };
@@ -212,7 +216,11 @@ export async function markApplied(messageId, tokenUuid) {
   if (m?.flags?.pf2e?.context?.type === "damage-roll" && token?.id) await m.update({ [`flags.${MOD}.shieldBlock.done.${token.id}`]: true });
   const { expireFor } = await import("./damaged.mjs");   // урон этой карточки по цели нанесён: подсказки реакции по ней больше не нужны
   await expireFor(messageId, tokenUuid);
+  await expireShields(messageId, tokenUuid);
 }
+
+/** Урон карточки по цели применён — подсказки «Блок» и прикрытия по этой паре гаснут (по концу хода они живут). */
+const expireShields = (messageId, tokenUuid) => expire((x) => x.flag === "shieldBlock" && x.h.message === messageId && x.h.token === tokenUuid);
 
 // «Щит» после Блока: 10 минут иммунитета к повторному сотворению (Spell Effect: Shield Immunity)
 export const SHIELD_IMMUNITY = "Compendium.pf2e.spell-effects.Item.QF6RDlCoTvkVHRo4";
@@ -257,22 +265,12 @@ export function trackApplyClicks(message, html) {
   }, true);
 }
 
-/** Кнопка «Блок» в шёпоте. */
-export function bindBlock(message, html) {
-  const h = hintOf(message), root = html instanceof HTMLElement ? html : html?.[0];
-  const btns = [...(root?.querySelectorAll?.("[data-af-shield-block]") ?? [])];
-  if (!h || !btns.length) return;
-  if (h.used) return void settleButtons(btns, "used");
-  for (const btn of btns) btn.addEventListener("click", async () => {
-    btns.forEach((b) => { b.disabled = true; });
-    const res = await callGM("useShieldBlock", message.id, btn.dataset.afCb || null);
-    if (!res?.ok || res.result?.ok === false) {
-      btns.forEach((b) => { b.disabled = false; });
-      const r = res?.result ?? res;
-      if (r?.reason !== "no-gm") ui.notifications.warn(L("chat.failed", { reason: r?.error ?? r?.reason }));
-    }
-  });
-}
+defineHint("shieldBlock", {
+  popup: (m) => { const h = hintOf(m); return L("builtin.damaged.popup", { item: h.itemName, actor: h.guardName ?? h.actorName, target: h.targetName }); },
+  use: "useShieldBlock",
+  actor: (h) => h.guard ?? h.actor,
+  queue: (h) => `shield-block:${h.message}:${h.token}`   // та же, что у useBlock
+});
 
 /** Сообщение pf2e «damage-taken» (связи с карточкой урона во флагах нет): свежий клик + токен из speaker -> карточка помечена применённой. Страховка, если applyDamage шёл мимо обёртки. */
 export function onDamageTaken(message) {

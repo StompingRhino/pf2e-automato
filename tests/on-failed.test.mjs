@@ -321,8 +321,8 @@ test("подсказка: шёпот владельцу и ГМу, флаг fail
   const h = F.hintOf(hints[0]);
   assert.deepEqual([h.message, h.actor, h.item, h.state, h.keep, h.reaction], [m.id, "Actor.mel", mel.item.uuid, "pending", "new", false]);
   assert.deepEqual(hints[0].whisper.sort(), ["gm", "u1"]);
-  assert.ok(hints[0].content.includes("Удача полурослика"));
-  assert.ok(hints[0].content.includes('data-af-failed="use"') && hints[0].content.includes('data-af-failed="skip"'));
+  assert.equal(h.itemName, "Удача полурослика");
+  assert.ok(hints[0].content.includes('data-af-reaction="use"') && hints[0].content.includes('data-af-reaction="skip"'));
   assert.equal(hold.isRerollHold(m), true);
   await F.onMessage(m);   // повтор хука — без второй подсказки
   assert.equal(w.msgs.filter((x) => F.hintOf(x)).length, 1);
@@ -489,4 +489,12 @@ test("удаление удержанного сообщения гасит ег
   const w = world(), { m, hints } = await held(w);
   await F.onDelete(m);
   assert.equal(F.hintOf(hints[0]).state, "expired");
+});
+
+test("closePrompt (трата реакции) у переброса: подсказка гаснет и проверка выпускается", async () => {
+  const { closePrompt } = await import("../scripts/reaction-hint.mjs");
+  const w = world(), { m, hints } = await held(w);
+  await closePrompt(hints[0], "expired");
+  assert.equal(F.hintOf(hints[0]).state, "expired");
+  assert.equal(hold.isRerollHold(m), false);
 });

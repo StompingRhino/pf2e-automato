@@ -109,9 +109,7 @@
         "hint": "Outcome: {before} → {after}",
         "popup": "{item} ({actor}): {before} → {after}",
         "popupHidden": "{item} ({actor}): reaction available",
-        "windowTitle": "Reaction",
-        "use": "Use",
-        "skip": "Skip"
+        "windowTitle": "Reaction"
       }
     },
     "invis": {

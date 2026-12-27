@@ -27,8 +27,8 @@ async () => {
     ok(save1?.flags?.[MOD]?.gate?.hold === "reroll", `спасбросок удержан: ${JSON.stringify(save1?.flags?.[MOD]?.gate)}`);
     const h1 = await waitFor(() => hintFor(t0));
     ok(!!h1 && h1.flags[MOD].failed.state === "pending", `подсказка pending: ${h1?.flags?.[MOD]?.failed?.state}`);
-    const btn = document.querySelector(`#chat [data-message-id="${h1?.id}"] [data-af-failed="use"]`);
-    ok(btn?.textContent?.trim() === luck?.name, `кнопка — название с листа: «${btn?.textContent?.trim()}»`);
+    const btn = document.querySelector(`#chat [data-message-id="${h1?.id}"] [data-af-reaction="use"]`);
+    ok(btn?.textContent?.trim() === game.i18n.format("PF2E_AUTOMATO.reactions.use", { name: luck?.name }), `кнопка — название с листа: «${btn?.textContent?.trim()}»`);
     const t1 = Date.now();
     btn?.click();
     const re = await waitFor(() => msgs(t1).find((m) => m.flags?.pf2e?.context?.type === "saving-throw" && m.flags.pf2e.context.isReroll), 12000);
@@ -49,7 +49,7 @@ async () => {
     await saveRoll(copy);
     const save3 = await waitFor(() => msgs(t0).find((m) => m.flags?.pf2e?.context?.type === "saving-throw"));
     const h3 = await waitFor(() => hintFor(t0));
-    document.querySelector(`#chat [data-message-id="${h3?.id}"] [data-af-failed="skip"]`)?.click();
+    document.querySelector(`#chat [data-message-id="${h3?.id}"] [data-af-reaction="skip"]`)?.click();
     ok(!!(await waitFor(() => !game.messages.get(save3?.id)?.flags?.[MOD]?.gate?.hold, 6000)), `«Без переброса» — удержание снято: ${JSON.stringify(game.messages.get(save3?.id)?.flags?.[MOD]?.gate)}`);
     ok(game.messages.get(h3?.id)?.flags?.[MOD]?.failed?.state === "skipped", `подсказка skipped: ${game.messages.get(h3?.id)?.flags?.[MOD]?.failed?.state}`);
     ok(copy.items.get(luck.id)?.system.frequency?.value === 1, "пропуск частоту не тратит");

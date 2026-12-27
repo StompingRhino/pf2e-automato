@@ -804,13 +804,13 @@ async () => {
     t.ok(!!hint, "шёпот реакции Марене по урону по Есе");
     if (!hint) return;
     t.ok(hint.flags[MOD].damaged.state === "pending" && hint.whisper.includes(game.user.id), `подсказка pending, ГМ в адресатах: ${hint.flags[MOD].damaged.state}`);
-    t.ok(e.dom(hint)?.querySelector('[data-af-damaged="use"]')?.textContent?.trim() === phase.name, `кнопка — название с листа: «${e.dom(hint)?.querySelector('[data-af-damaged="use"]')?.textContent?.trim()}»`);
+    t.ok(e.dom(hint)?.querySelector('[data-af-reaction="use"]')?.textContent?.includes(phase.name), `кнопка — название с листа: «${e.dom(hint)?.querySelector('[data-af-reaction="use"]')?.textContent?.trim()}»`);
     const hp0 = s.F.hitPoints.value, total = dmg.rolls[0].total;
     let applied = false;
     const p = s.F.applyDamage({ damage: dmg.rolls[0], token: s.tF, item: dmg.item, rollOptions: new Set(dmg.flags.pf2e.context.options ?? []) }).then(() => { applied = true; });
     await wait(1500);
     t.ok(!applied && s.F.hitPoints.value === hp0, `урон ждёт решения: применён ${applied}, ОЗ ${s.F.hitPoints.value}/${hp0}`);
-    e.dom(hint)?.querySelector('[data-af-damaged="use"]')?.click();
+    e.dom(hint)?.querySelector('[data-af-reaction="use"]')?.click();
     await bound("урон после реакции", p, 20000);
     const lost = hp0 - s.F.hitPoints.value, expect = Math.min(hp0, Math.max(0, total - 5));
     t.ok(lost === expect, `урон с сопротивлением 5: потеряно ${lost}, ждали ${expect} (бросок ${total})`);

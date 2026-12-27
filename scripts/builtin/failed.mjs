@@ -1,13 +1,14 @@
 // Переброс после провала (rule.onFailed, docs/plan-reroll.md). Сообщение проверки с кандидатом на переброс рождается удержанным (hold.mjs, причина "reroll"):
 // модуль не пересчитывает исход после применения, поэтому до решения никто его не обрабатывает. ГМ шлёт адресатам шёпот-подсказку с кнопками
-// «<предмет>» и «Без переброса»; переброс делает клиент автора проверки (pf2e Check.rerollFromMessage — удаляет старое сообщение и создаёт новое
-// с isReroll, оно проходит как первое), затем списывается цена. Нет решения за HOLD_MS, смена хода, «Без переброса» у всех — удержание выпускается (replay).
+// «<предмет>» и «Пропустить»; переброс делает клиент автора проверки (pf2e Check.rerollFromMessage — удаляет старое сообщение и создаёт новое
+// с isReroll, оно проходит как первое), затем списывается цена. Нет решения за HOLD_MS, смена хода, «Пропустить» у всех — удержание выпускается (replay).
 import { L, MOD, queue, socket, isActiveGM } from "../util.mjs";
 import { testPredicate } from "../predicate.mjs";
 import { modeOf } from "../settings.mjs";
 import { itemRange } from "../range.mjs";
 import { isRerollHold, resolve, REROLL } from "../hold.mjs";
-import { esc, card, cardButton, headOf, combatOf, recipients, distanceOf, ownerQueue, reactorsOf, itemsWith, useOnce, bindHint, expireWhere } from "./lib.mjs";
+import { esc, card, headOf, combatOf, recipients, distanceOf, ownerQueue, reactorsOf, itemsWith, useOnce, expireWhere } from "./lib.mjs";
+import { defineHint, hintButtons } from "../reaction-hint.mjs";
 import { eligible, resourceOk, requiresOk, rangeOk, turnKey, staleTurn } from "./damaged.mjs";
 
 export { tokensOf } from "./damaged.mjs";
@@ -153,10 +154,9 @@ export async function onMessage(message) {
           if (!whisper.length) continue;
           const turn = turnKey(combatOf(game.combats, roller));
           const h = { message: message.id, actor: owner.uuid, token: ownerToken?.uuid ?? null, roller: roller.uuid, rollerToken: token?.uuid ?? null, item: item.uuid, actorName: owner.name, itemName: item.name, targetName: roller.name, state: "pending", turn, keep: d.keep, reaction: isReactionItem(item) };
-          const buttons = cardButton('data-af-failed="use"', esc(item.name)) + cardButton('data-af-failed="skip"', L("builtin.failed.skip"), "paf-ghost");
           await ChatMessage.create({
             whisper, speaker: ChatMessage.getSpeaker?.({ actor: owner }),
-            content: card(L("builtin.failed.hint", { actor: esc(owner.name), target: esc(roller.name), item: esc(item.name) }), buttons, headOf("on-failed")),
+            content: card(L("builtin.failed.hint", { actor: esc(owner.name), target: esc(roller.name), item: esc(item.name) }), hintButtons(h), headOf("on-failed")),
             flags: { [MOD]: { builtin: "on-failed", failed: h } }
           });
         }
@@ -170,9 +170,18 @@ export async function onMessage(message) {
   }
 }
 
-export const bind = (message, html) => bindHint(message, html, { hint: hintOf, attr: "data-af-failed", use: "useFailed", skip: "skipFailed" });
+// popup без исхода проверки: он может быть скрыт от игрока
+defineHint("failed", {
+  popup: (m) => { const h = hintOf(m); return L("builtin.failed.popup", { item: h.itemName, actor: h.actorName, target: h.targetName }); },
+  use: "useFailed", skip: "skipFailed", costs: (h) => !!h.reaction,
+  close: (message, state) => queue(`failed:${hintOf(message).message}`, async () => {
+    const fresh = game.messages.get(message.id), h = hintOf(fresh);
+    if (h?.state === "pending") { await closeHint(fresh, state); await settle(h.message); }
+    return { ok: true };
+  })
+});
 
-/** ГМ: «Без переброса». Когда решены все подсказки проверки — выпуск. */
+/** ГМ: «Пропустить». Когда решены все подсказки проверки — выпуск. */
 export function skipFailed(hintId) {
   const h0 = hintOf(game.messages.get(hintId));
   return queue(`failed:${h0?.message}`, async () => {
@@ -285,6 +294,5 @@ export function init() {
   Hooks.on("createChatMessage", (m) => { onMessage(m).catch((e) => console.error(`${MOD} | builtin failed`, e)); });
   Hooks.on("deleteChatMessage", (m) => { onDelete(m).catch((e) => console.error(`${MOD} | builtin failed delete`, e)); });
   Hooks.on("updateCombat", (c, ch) => { onCombat(c, ch).catch((e) => console.error(`${MOD} | builtin failed combat`, e)); });
-  Hooks.on("renderChatMessageHTML", bind);
   Hooks.once("ready", () => { loadDeps().catch((e) => console.error(`${MOD} | failed.loadDeps`, e)); });
 }

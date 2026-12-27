@@ -1,5 +1,5 @@
 // Реакции «would take damage» (rule.onDamaged, docs/plan-on-damaged.md). Карточка урона -> шёпот владельцу реакции и ГМу с кнопками
-// «<предмет>» и «Без реакции»; нанесение урона по цели ждёт решения (подписчик Actor#applyDamage, apply-hook.mjs) — любой путь
+// «<предмет>» и «Пропустить»; нанесение урона по цели ждёт решения (подписчик Actor#applyDamage, apply-hook.mjs) — любой путь
 // (кнопка pf2e, toolbelt, auto basic-damage) не обгоняет реакцию.
 // Состояние удержания и решение живут на документе токена цели (flags[MOD].damagedHold.<id подсказки>, пишет ГМ): его видит любой клиент,
 // наносящий урон, а шёпот подсказки — только адресаты. Нажатие — у ГМа (callGM): предмет используется один раз, реакция тратится, решение
@@ -9,7 +9,9 @@ import { testPredicate } from "../predicate.mjs";
 import { resolveFormula } from "../rules.mjs";
 import { modeOf } from "../settings.mjs";
 import { itemRange } from "../range.mjs";
-import { esc, card, cardButton, headOf, combatOf, effectSource, recipients, distanceOf, ownerQueue, reactorsOf, itemsOf, useOnce, bindHint, expireWhere as expireHints } from "./lib.mjs";
+import { esc, card, headOf, combatOf, effectSource, recipients, distanceOf, ownerQueue, reactorsOf, itemsOf, useOnce, expireWhere as expireHints } from "./lib.mjs";
+import { defineHint, hintButtons } from "../reaction-hint.mjs";
+import { buildDamagedViewModel } from "../chat.mjs";
 import { subscribe, install } from "./apply-hook.mjs";
 import { damageTargets, alreadyApplied } from "./shield-block.mjs";
 import { LINK_OPTION, applyHp } from "./damage-link.mjs";
@@ -265,10 +267,9 @@ export async function onMessage(message) {
         const whisper = recipients(owner, d.notify);
         if (!whisper.length) continue;
         const h = { message: message.id, token: token.uuid, actor: owner.uuid, item: item.uuid, actorName: owner.name, itemName: item.name, targetName: token.name, state: "pending", turn, rev: 0 };
-        const buttons = cardButton('data-af-damaged="use"', esc(item.name)) + cardButton('data-af-damaged="skip"', L("builtin.damaged.skip"), "paf-ghost");
         const hint = await ChatMessage.create({
           whisper, speaker: ChatMessage.getSpeaker?.({ actor: owner }),
-          content: card(L("builtin.damaged.hint", { actor: esc(owner.name), target: esc(token.name), item: esc(item.name) }), buttons, headOf("on-damaged")),
+          content: card(L("builtin.damaged.hint", { actor: esc(owner.name), target: esc(token.name), item: esc(item.name) }), hintButtons(h), headOf("on-damaged")),
           flags: { [MOD]: { builtin: "on-damaged", damaged: h } }
         });
         if (hint) await setHold(token, hint.id, holdEntry(h, "pending"));
@@ -283,12 +284,15 @@ export async function onResult(cardId) {
   if (dmg) await onMessage(dmg);
 }
 
-/** renderChatMessageHTML: кнопки подсказки. */
-export const bind = (message, html) => bindHint(message, html, { hint: hintOf, attr: "data-af-damaged", use: "useDamaged", skip: "skipDamaged" });
+defineHint("damaged", {
+  popup: (message, user, env) => { const vm = buildDamagedViewModel(message, user, env); return vm?.canUse ? vm.popup : null; },
+  use: "useDamaged", skip: "skipDamaged",
+  close: (message, state) => expireWhere((h) => h === hintOf(game.messages.get(message.id)), state)
+});
 
 /* ---------- срок подсказки (ГМ) ---------- */
 
-const expireWhere = (test) => expireHints(test, { hintOf, close: closeHint });
+const expireWhere = (test, state = "expired") => expireHints(test, { hintOf, close: (m) => closeHint(m, state) });
 
 /** Урон карточки по цели нанесён (в т. ч. ×0 у успеха спасброска): подсказки по этой паре гаснут. */
 export const expireFor = (messageId, tokenUuid) => expireWhere((h) => h.message === messageId && h.token === tokenUuid);
@@ -306,7 +310,7 @@ export async function onCombat(combat, changes) {
 
 /* ---------- нажатие (ГМ) ---------- */
 
-/** ГМ: «Без реакции» (или таймаут удержания: timeout = true, пока не прошло HOLD_MS — отказ). Решённая подсказка отдаёт состояние: поздний ответ «использована» не теряется. */
+/** ГМ: «Пропустить» (или таймаут удержания: timeout = true, пока не прошло HOLD_MS — отказ). Решённая подсказка отдаёт состояние: поздний ответ «использована» не теряется. */
 export function skipDamaged(hintId, timeout = false) {
   const h0 = hintOf(game.messages.get(hintId));
   return ownerQueue(h0?.actor, async () => {

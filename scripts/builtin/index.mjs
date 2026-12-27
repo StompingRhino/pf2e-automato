@@ -134,14 +134,11 @@ export function initBuiltinHooks() {
   Hooks.on("createItem", migrate(async (i) => { await oneShot.migrateItem(i); }));
   Hooks.on("updateItem", migrate(async (i) => { await oneShot.migrateItem(i); }));
   Hooks.on("renderChatMessageHTML", onyxDog.bindDismiss);
-  Hooks.on("renderChatMessageHTML", reactiveStrike.bindStrike);
-  Hooks.on("renderChatMessageHTML", shieldBlock.bindBlock);
   Hooks.on("renderChatMessageHTML", shieldBlock.trackApplyClicks);
   Hooks.on("createChatMessage", shieldBlock.onDamageTaken);
   Hooks.once("ready", guard.install);   // Древо-защитник: подписчик раньше shield-block (там Блок и связь жизни), после damaged (first)
   Hooks.once("ready", shieldBlock.wrapApplyDamage);
   Hooks.once("ready", damaged.wrapApplyDamage);   // удержание урона до решения о реакции; первый в цепочке подписчиков
-  Hooks.on("renderChatMessageHTML", damaged.bind);
   failed.init();   // переброс после провала: удержание проверки (hold.mjs, причина reroll), подсказка, срок
   Hooks.on("updateCombat", (combat, changes) => { damaged.onCombat(combat, changes).catch((e) => console.error(`${MOD} | builtin damaged combat`, e)); });
   Hooks.on("updateChatMessage", (message, changes) => { damaged.onUpdate(message, changes).catch((e) => console.error(`${MOD} | builtin damaged revert`, e)); });

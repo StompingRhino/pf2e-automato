@@ -263,7 +263,7 @@ async () => {
     });
     t.ok(!!holderItem, "у стража есть Реагирующий Удар");
     t.ok(!!e.use(m), "правило отработало");
-    t.ok(!e.msgs(t0).some((x) => String(x.content).includes("data-af-react-strike")), "шёпота реакции нет");
+    t.ok(!e.msgs(t0).some((x) => String(x.content).includes("data-af-reaction")), "шёпота реакции нет");
   });
 
   // Область (from:"point"): карточка использования с targets:"area" + круглый регион pf2e (burst) с messageId; цели NPC бросают сами при d20=1.

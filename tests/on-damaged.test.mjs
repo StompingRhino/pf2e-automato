@@ -585,3 +585,12 @@ test("п.8: откат damage-taken возвращает перенос и це�
   const consumedOld = D.holdsFor(holdOn(token), "D", null, new Set([`${hint.id}:0`]));
   assert.deepEqual(consumedOld.map((x) => x.id), [hint.id]);
 });
+
+test("closePrompt (трата реакции) у «получит урон»: состояние и снятие удержания с токена", async () => {
+  const { closePrompt } = await import("../scripts/reaction-hint.mjs");
+  const w = world(), r = reactor(w), hint = r.hintOn(r.token);
+  await r.token.update({ [`flags.${MOD}.damagedHold.${hint.id}`]: { state: "pending" } });
+  await closePrompt(hint, "expired");
+  assert.equal(hint.flags[MOD].damaged.state, "expired");
+  assert.equal(holdOn(r.token)[hint.id], undefined);
+});

@@ -459,7 +459,7 @@ async () => {
       ok(S, "шёпот-подсказка с флагом reaction", hint, hint?.whisper?.length);
       if (hint) {
         ok(S, "подсказка — шёпот", hint.whisper.length > 0);
-        document.querySelector(`[data-message-id="${hint.id}"] .pf2e-automato button[data-action="use-reaction"]`)?.click();
+        document.querySelector(`[data-message-id="${hint.id}"] button[data-af-reaction="use"]`)?.click();
         ok(S, "reaction.used = true после кнопки", await waitFor(() => game.messages.get(hint.id)?.flags?.[MOD]?.reaction?.used, { timeout: 6000, label: "used" }));
       }
       ok(S, "вне боя reactionSpent не ставится", !liarel.getFlag(MOD, "reactionSpent"), liarel.getFlag(MOD, "reactionSpent"));

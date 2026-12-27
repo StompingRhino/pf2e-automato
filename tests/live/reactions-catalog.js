@@ -333,7 +333,7 @@ async () => {
       const h = m && hintOf(t0, m);
       t.ok(!!m, `негатив (${neg.why}): сообщение броска`);
       t.ok(!!m && !h && !m.flags?.[MOD]?.gate?.hold, `негатив (${neg.why}): подсказки нет и удержания нет — подсказка ${!!h}, удержание ${m?.flags?.[MOD]?.gate?.hold}${m ? `; ${diag(m)}` : ""}`);
-      if (h || m?.flags?.[MOD]?.gate?.hold) e.dom(h)?.querySelector('[data-af-failed="skip"]')?.click();
+      if (h || m?.flags?.[MOD]?.gate?.hold) e.dom(h)?.querySelector('[data-af-reaction="skip"]')?.click();
     } else notes.push(`негатив пропущен: нет статистики ${neg.spec.kind}/${neg.spec.stat}`);
     // 2) положительная: удержание, подсказка, переброс, цена
     const margin = d.degree === "critFail" ? 15 : 5;
@@ -345,8 +345,8 @@ async () => {
     t.ok(!!h1, `подсказка у владельца появилась; ${diag(save1)}`);
     if (!h1) return;
     t.ok(F.hintOf(h1).state === "pending" && ownerPerm(h1), `подсказка pending, ГМ в адресатах: ${F.hintOf(h1).state}`);
-    const btn = await waitFor(() => e.dom(h1)?.querySelector('[data-af-failed="use"]'), 5000);
-    t.ok(btn?.textContent?.trim() === item.name, `кнопка — название с листа: «${btn?.textContent?.trim()}» (ждали «${item.name}»)`);
+    const btn = await waitFor(() => e.dom(h1)?.querySelector('[data-af-reaction="use"]'), 5000);
+    t.ok(btn?.textContent?.trim() === game.i18n.format("PF2E_AUTOMATO.reactions.use", { name: item.name }), `кнопка — название с листа: «${btn?.textContent?.trim()}» (ждали «${item.name}»)`);
     const f0 = item.system.frequency?.value, focus0 = owner.system.resources?.focus?.value;
     const t1 = Date.now();
     btn?.click();
@@ -415,7 +415,7 @@ async () => {
       await wait(2500);
       const h = hintOf(n.t0, n.m);
       t.ok(!!n.m && !h, `негатив (${JSON.stringify(gen.neg)}): подсказки нет — ${!!h}`);
-      if (h) e.dom(h)?.querySelector('[data-af-damaged="skip"]')?.click();
+      if (h) e.dom(h)?.querySelector('[data-af-reaction="skip"]')?.click();
     }
     // 2) положительная
     const { m: dmg, t0 } = await send(gen.pos);
@@ -425,8 +425,8 @@ async () => {
     t.ok(!!hint, `подсказка у владельца появилась (триггер ${JSON.stringify(gen.pos)}, опции ${[...opt].join(" ")})`);
     if (!hint) return;
     t.ok(D.hintOf(hint).state === "pending" && ownerPerm(hint), `подсказка pending, ГМ в адресатах: ${D.hintOf(hint).state}`);
-    const btn = await waitFor(() => e.dom(hint)?.querySelector('[data-af-damaged="use"]'), 5000);
-    t.ok(btn?.textContent?.trim() === item.name, `кнопка — название с листа: «${btn?.textContent?.trim()}» (ждали «${item.name}»)`);
+    const btn = await waitFor(() => e.dom(hint)?.querySelector('[data-af-reaction="use"]'), 5000);
+    t.ok(btn?.textContent?.trim() === game.i18n.format("PF2E_AUTOMATO.reactions.use", { name: item.name }), `кнопка — название с листа: «${btn?.textContent?.trim()}» (ждали «${item.name}»)`);
     const hp0 = P.hitPoints.value, hpO0 = owner.hitPoints.value, f0 = item.system.frequency?.value, focus0 = owner.system.resources?.focus?.value;
     let applied = false;
     const p = applyTo(dmg).then(() => { applied = true; });

@@ -109,9 +109,7 @@
         "hint": "Итог: {before} → {after}",
         "popup": "{item} ({actor}): {before} → {after}",
         "popupHidden": "{item} ({actor}): можно использовать ответное действие",
-        "windowTitle": "Ответное действие",
-        "use": "Использовать",
-        "skip": "Пропустить"
+        "windowTitle": "Ответное действие"
       }
     },
     "invis": {

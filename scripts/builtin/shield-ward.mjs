@@ -5,9 +5,10 @@
 // У pf2e в данных этих черт правил нет, только текст: таблица COVER (slug -> дистанция, физический урон, стойка) выводится из текста паков
 // инструментом tools/ward-cover.mjs в ward-cover.data.mjs — перечня руками нет; общий slug несвязанных способностей различается по sources (исходный документ); COVER_DEBT: скакун.
 import { L, MOD, queue } from "../util.mjs";
-import { esc, whisper, cardButton, paHas, itemSlug, effectSource, addEffect, messageTargets, worldActors } from "./lib.mjs";
+import { esc, whisper, paHas, itemSlug, effectSource, addEffect, messageTargets, worldActors } from "./lib.mjs";
 import { COVER } from "./ward-cover.data.mjs";
 import * as channeling from "./channeling-block.mjs";
+import { hintButtons } from "../reaction-hint.mjs";
 
 export { COVER };
 export const GUARD = new Set(["devoted-guardian"]);
@@ -63,9 +64,9 @@ export async function guardHints(message, token, { raisedShield, reactionAvailab
     if (!slug || paHas(slug)) continue;
     const shield = raisedShield(guard.attributes?.shield), entry = COVER[slug];
     if (!shield || !canCover({ entry, raised: true, hp: guard.hitPoints?.value, reaction: reactionAvailable(guard), distance: t.distanceTo(token.object), types, attack, stance: !entry.stance || guard.itemTypes.effect.some((e) => e.slug === entry.stance) })) continue;
-    await whisper(guard, L("builtin.ward.hint", { guard: esc(guard.name), ally: esc(ally.name), hardness: shield.hardness }),
-      "shield-block", { shieldBlock: { message: message.id, token: token.uuid, actor: ally.uuid, guard: guard.uuid, used: false } },
-      cardButton("data-af-shield-block", L("builtin.ward.button")) + channeling.buttons(guard));
+    const itemName = [...guard.items].find((i) => i.type !== "effect" && itemSlug(i) === slug)?.name;
+    const h = { message: message.id, token: token.uuid, actor: ally.uuid, guard: guard.uuid, guardName: guard.name, targetName: ally.name, itemName, choices: channeling.choices(guard, itemName), used: false };
+    await whisper(guard, L("builtin.ward.hint", { guard: esc(guard.name), ally: esc(ally.name), hardness: shield.hardness }), "shield-block", { shieldBlock: h }, hintButtons(h));
   }
 }
 

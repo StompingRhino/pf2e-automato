@@ -11,6 +11,8 @@ import * as saves from "./saves.mjs";
 import * as macros from "./macros.mjs";
 import * as chat from "./chat.mjs";
 import * as reactions from "./reactions.mjs";
+import { hintIn, skipHint } from "./reaction-hint.mjs";
+import { claimStrike, releaseStrike } from "./builtin/reactive-strike.mjs";
 import * as sheet from "./sheet.mjs";
 import * as badge from "./badge.mjs";
 import * as vision from "./vision.mjs";
@@ -99,8 +101,11 @@ export const HANDLERS = {
     const uuid = game.messages.get(hintMessageId)?.flags?.[MOD]?.reaction?.actor;
     return { owns: uuid ? ownsActor(await fromUuid(uuid), user) : false };
   }),
+  skipHint: gm("skipHint", (messageId) => skipHint(messageId), "owner", async (user, messageId) => ({ owns: ownsActor(await fromUuid(hintIn(game.messages.get(messageId))?.actor ?? ""), user) })),
+  claimStrike: gm("claimStrike", (messageId, alt) => claimStrike(messageId, !!alt), "owner", async (user, messageId) => ({ owns: ownsActor(await fromUuid(game.messages.get(messageId)?.flags?.[MOD]?.strike?.actor ?? ""), user) })),
+  releaseStrike: gm("releaseStrike", (messageId) => releaseStrike(messageId), "owner", async (user, messageId) => ({ owns: ownsActor(await fromUuid(game.messages.get(messageId)?.flags?.[MOD]?.strike?.actor ?? ""), user) })),
   useDamaged: gm("useDamaged", (hintId) => damaged.useDamaged(hintId), "owner", async (user, hintId) => ({ owns: ownsActor(await fromUuid(game.messages.get(hintId)?.flags?.[MOD]?.damaged?.actor ?? ""), user) })),
-  skipDamaged: gm("skipDamaged", (hintId, timeout) => damaged.skipDamaged(hintId, !!timeout), "owner", async (user, hintId) => {   // «Без реакции» — владелец реакции; таймаут — тот, кто наносит урон защищаемому
+  skipDamaged: gm("skipDamaged", (hintId, timeout) => damaged.skipDamaged(hintId, !!timeout), "owner", async (user, hintId) => {   // «Пропустить» — владелец реакции; таймаут — тот, кто наносит урон защищаемому
     const h = game.messages.get(hintId)?.flags?.[MOD]?.damaged;
     return { owns: ownsActor(await fromUuid(h?.actor ?? ""), user) || ownsActor((await fromUuid(h?.token ?? ""))?.actor, user) };
   }),

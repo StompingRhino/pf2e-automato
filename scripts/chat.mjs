@@ -347,11 +347,11 @@ export function buildReactionViewModel(message, user, env = null) {
     popup: showDegrees
       ? t("chat.reaction.popup", { item, actor: r.actorName ?? env.uuidName(r.actor) ?? "", before: degree("before"), after: degree("after") })
       : t("chat.reaction.popupHidden", { item, actor: r.actorName ?? env.uuidName(r.actor) ?? "" }),
-    canUse: !r.used && (!!user.isGM || (!!r.actor && env.isActorOwner(r.actor, user)))
+    canUse: !r.used && (r.state ?? "pending") === "pending" && (!!user.isGM || (!!r.actor && env.isActorOwner(r.actor, user)))
   };
 }
 
-/** Подсказка реакции «получит урон»: flags[MOD].damaged. Только для окна реакции; в чате у шёпота свои кнопки (builtin/damaged.mjs). */
+/** Подсказка реакции «получит урон»: flags[MOD].damaged. Только для окна реакции; в чате у шёпота свои кнопки (reaction-hint.mjs). */
 export function buildDamagedViewModel(message, user, env = null) {
   const h = message?.flags?.[MOD]?.damaged;
   if (!h) return null;
@@ -408,7 +408,8 @@ async function renderBlock(message, html) {
     if (o.document.isOwner) o.control({ releaseOthers: !ev.shiftKey });
     canvas.animatePan({ ...o.center, duration: 250 });
   });   // новый элемент на каждый рендер -> слушатели не копятся
-  ((!showVm && root.querySelector(":scope > .paf-card .paf-sheet")) || root).append(block);
+  const sheet = !showVm && root.querySelector(":scope > .paf-card .paf-sheet"), buttons = reaction && sheet?.querySelector(":scope > .paf-card-actions");
+  if (buttons) buttons.before(block); else (sheet || root).append(block);   // исход атаки — над кнопками подсказки
   placeUnder(html, det);   // кнопки «Урон» (damage-button.mjs) — под спасбросками
   const rc = html.querySelector(".paf-recharge-box");
   if (rc?.parentNode === root) root.append(rc);   // «Перезарядка» (recharge-button.mjs) — в самом конце карточки, после блока модуля
@@ -447,7 +448,6 @@ async function dispatch(d, id) {
     case "resume": return callGM("resumeUse", id);
     case "create-zone": return callGM("createZone", id, d.region);
     case "close-zone": return callGM("closeZone", d.region);
-    case "use-reaction": return callGM("useReaction", id);
     case "cast-item": return cast.castItem(await fromUuid(game.messages.get(id)?.flags?.[MOD]?.use?.item?.uuid ?? ""), d.cast);   // исполняет этот клиент: владельцу ведущий не нужен
   }
 }

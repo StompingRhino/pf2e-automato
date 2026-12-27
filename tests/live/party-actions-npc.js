@@ -139,7 +139,7 @@ async () => {
     // --- реакции-Удары ---
     const rs = await import("/modules/pf2e-automato/scripts/builtin/reactive-strike.mjs");
     const whispersSince = (t) => msgsFrom(t).filter((m) => m.flags?.[MOD]?.builtin === "reactive-strike");
-    const pressStrike = async (m) => { const b = document.querySelector(`#chat [data-message-id="${m.id}"] [data-af-react-strike]`); b?.click(); await wait(4500); return !!b; };
+    const pressStrike = async (m) => { const b = document.querySelector(`#chat [data-message-id="${m.id}"] [data-af-reaction="use"]`); b?.click(); await wait(4500); return !!b; };
     await step("reactive-strike", async () => {
       await clear();
       const t0 = since();

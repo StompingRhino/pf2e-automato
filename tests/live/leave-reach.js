@@ -15,7 +15,7 @@ async () => {
   const hook = Hooks.on("createChatMessage", (m) => { if (m.author?.id === game.user.id) created.msgs.add(m.id); });
   const folder = game.folders.find((f) => f.type === "Actor" && f.name === "Тестовые копии (автоматизация)")?.id ?? null;
   let scene, combat;
-  const leaveHints = (t0) => game.messages.contents.filter((m) => m._stats.createdTime >= t0 && String(m.content).includes("data-af-react-leave"));
+  const leaveHints = (t0) => game.messages.contents.filter((m) => m._stats.createdTime >= t0 && m.flags?.["pf2e-automato"]?.strike?.leave);
   const tok = async (a, x, y) => (await scene.createEmbeddedDocuments("Token", [{ ...(await a.getTokenDocument({ x, y })).toObject() }]))[0];
   const move = async (t, x, y) => { await t.move([{ x, y }], { autoRotate: false }); await wait(1500); };   // без ignoreWalls: такой перенос модуль не считает перемещением
   const pc = async (name) => {   // родословная — ради ПЗ: у голого персонажа 0/0, onLeave такого держателя пропускает как выбывшего; alliance — иначе токен враждебен
@@ -63,7 +63,7 @@ async () => {
     // 4. кнопка -> карточка предмета; реакция потрачена
     if (hint) {
       const html = (ui.chat.element ?? document).querySelector(`[data-message-id="${hint.id}"]`);
-      const btn = html?.querySelector("[data-af-react-leave]");
+      const btn = html?.querySelector('[data-af-reaction="use"]');
       const t1 = Date.now();
       btn?.click(); await wait(2500);
       const card = game.messages.contents.find((m) => m._stats.createdTime >= t1 && m.flags?.pf2e?.origin?.uuid === item.uuid);

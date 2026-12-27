@@ -472,7 +472,7 @@ async () => {
     t.ok(!!dmg, "карточка урона");
     const w = await waitFor(() => game.messages.contents.findLast((m) => m.flags?.[MOD]?.shieldBlock?.message === dmg?.id), 8000);
     t.ok(!!w, "шёпот с кнопкой блока");
-    const btn = await waitFor(() => e.dom(w)?.querySelector("[data-af-shield-block]"), 6000);
+    const btn = await waitFor(() => e.dom(w)?.querySelector('[data-af-reaction="use"]'), 6000);
     t.ok(!!btn, "кнопка блока в DOM");
     const hp0 = pc.hitPoints.value, hardness = pc.attributes.shield?.hardness ?? 0;   // до клика: после Блока щитом эффект Щита снимается
     btn?.click();

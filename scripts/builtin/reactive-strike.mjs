@@ -4,7 +4,8 @@
 import { L, MOD, callGM } from "../util.mjs";
 import { noReactions } from "../inline-effect.mjs";
 import { gapFeet } from "../aura.mjs";
-import { esc, whisper, cardButton, settleButtons } from "./lib.mjs";
+import { esc, whisper, ownerQueue, useOnce } from "./lib.mjs";
+import { defineHint, hintButtons } from "../reaction-hint.mjs";
 import { isHit, meleeCandidates, askStrikes, rollStrike, rollDamage } from "./strikes.mjs";
 import { unchecked } from "./melee-reach.mjs";
 import { whyNot } from "./impulse-gate.mjs";
@@ -45,10 +46,15 @@ export function reactionOf(item) {
 const canReact = (holder, src) => holder !== src && holder.actor?.hitPoints?.value > 0 && !noReactions(holder.actor) && opposed(holder.document.disposition, src.document.disposition)
   && holder.distanceTo(src) <= (holder.actor.getReach?.({ action: "attack" }) ?? 5);
 
-const hint = (holder, src, item, trigger) => whisper(holder.actor,
-  L("builtin.reactive.hint", { holder: esc(holder.actor.name), source: esc(src.name), trigger: esc(trigger), item: item.uuid }),
-  "reactive-strike", { strike: { actor: holder.actor.uuid, target: src.document.uuid, item: item.name } },
-  cardButton("data-af-react-strike", L("builtin.reactive.strike")));
+// У NPC реакций бывает несколько (как в impulse-gate): проверяем и тратим только у персонажа.
+const isPc = (actor) => actor?.type === "character";
+
+async function hint(holder, src, item, trigger) {
+  if (isPc(holder.actor) && !(await import("../reactions.mjs")).reactionAvailable(holder.actor)) return;
+  const data = { actor: holder.actor.uuid, target: src.document.uuid, item: item.name, reaction: item.uuid, itemName: item.name, actorName: holder.actor.name, targetName: src.name, ...(!isPc(holder.actor) && { npc: true }) };
+  return whisper(holder.actor, L("builtin.reactive.hint", { holder: esc(holder.actor.name), source: esc(src.name), trigger: esc(trigger), item: item.uuid }),
+    "reactive-strike", { strike: data }, hintButtons(data));
+}
 
 /** Чистая: расстояние в футах между прямоугольниками токенов (в клетках) по правилу pf2e — каждая 2-я диагональ 10 фт; соседние — 5. */
 export { gapFeet };   // общая с аурами владельца (scripts/aura.mjs)
@@ -69,10 +75,11 @@ export function leaveBlock(item, spec, { rage, prey, handsFree }) {
   return null;
 }
 
-const leaveHint = (holder, src, item) => whisper(holder.actor,
-  L("reactions.leave.hint", { holder: esc(holder.actor.name), source: esc(src.name), item: item.uuid }),
-  "reactive-strike", { strike: { actor: holder.actor.uuid, item: item.uuid } },
-  cardButton("data-af-react-leave", L("reactions.leave.button")));
+function leaveHint(holder, src, item) {
+  const data = { actor: holder.actor.uuid, item: item.uuid, target: src.document.uuid, leave: true, itemName: item.name, actorName: holder.actor.name, targetName: src.name, ...(!isPc(holder.actor) && { npc: true }) };
+  return whisper(holder.actor, L("reactions.leave.hint", { holder: esc(holder.actor.name), source: esc(src.name), item: item.uuid }),
+    "reactive-strike", { strike: data }, hintButtons(data));
+}
 
 /** Держатели реакций «уходит»: враг покинул досягаемость — подсказка с кнопкой карточки реакции. Перемещение игрок делает сам. */
 async function onLeave(doc, mover, movement, squares, rect) {
@@ -156,42 +163,87 @@ export async function onMessage(message) {
   }
 }
 
-/** Кнопка «Использовать реакцию» (подсказка «уходит»): карточка предмета штатным путём — без unchecked, строки лимитов сами отметят реакцию. */
-export function bindLeave(message, html) {
-  const data = message.flags?.[MOD]?.strike;
-  const root = html instanceof HTMLElement ? html : html?.[0];
-  const btn = root?.querySelector?.("[data-af-react-leave]");
-  if (!data || !btn) return;
-  if (data.used) return void settleButtons([btn], "used");
-  btn.addEventListener("click", async () => {
-    const actor = await fromUuid(data.actor), item = await fromUuid(data.item);
-    if (!actor?.isOwner || !item) return void ui.notifications.warn(L("reactions.leave.cannot"));
-    if (whyNot(actor, item)) return void ui.notifications.warn(L("reactions.leave.blocked", { name: item.name }));
-    btn.disabled = true;
-    await (game.user.isGM ? message.setFlag(MOD, "strike.used", true) : callGM("markStrikeUsed", message.id));
-    await item.toMessage();
+const dataOf = (m) => m?.flags?.[MOD]?.strike;
+
+/**
+ * ГМ: захват реакции перед действием — второе нажатие по подсказке (вкладка, окно и чат) получает отказ. У персонажа реакция
+ * тратится здесь же, поэтому из двух его подсказок проходит одна; alt — дополнительная реакция от черты (Tactical Reflexes).
+ */
+export function claimStrike(messageId, alt = false) {
+  return ownerQueue(dataOf(game.messages.get(messageId))?.actor, async () => {
+    const msg = game.messages.get(messageId), data = dataOf(msg);
+    if (!data) return { ok: false, reason: "no-hint" };
+    const actor = await fromUuid(data.actor);
+    const { reactionAvailable, spendReaction } = await import("../reactions.mjs");
+    if (data.used || (data.state ?? "pending") !== "pending" || !actor || noReactions(actor) || (isPc(actor) && !alt && !reactionAvailable(actor))) return { ok: false, reason: "spent", error: L("reactions.spent") };
+    await msg.update({ [`flags.${MOD}.strike.used`]: true });
+    // «уходит»: карточку реакции пускает нажавший (useOnce), вторая карточка трекеру не нужна
+    const spent = isPc(actor) ? await spendReaction(actor, data.leave ? null : await fromUuid(data.reaction)) : null;
+    if (spent) await msg.update({ [`flags.${MOD}.strike.spent`]: spent });
+    return { ok: true };
   });
 }
 
-/** Кнопка «Ударить» (у владельца актёра): Удар ближнего боя по спровоцировавшему, при попадании — урон. */
-export function bindStrike(message, html) {
-  bindLeave(message, html);   // index.mjs вешает только bindStrike — кнопка «уходит» привязывается тем же хуком
-  const data = message.flags?.[MOD]?.strike;
-  const root = html instanceof HTMLElement ? html : html?.[0];
-  const btn = root?.querySelector?.("[data-af-react-strike]");
-  if (!data || !btn) return;
-  if (data.used) return void settleButtons([btn], "used");   // реакция уже потрачена (ГМ или владелец)
-  btn.addEventListener("click", async () => {
-    const actor = await fromUuid(data.actor), target = await fromUuid(data.target);
-    if (!actor?.isOwner || !target?.actor) return void ui.notifications.warn(L("builtin.reactive.cannot"));
-    const cands = meleeCandidates(actor.system?.actions ?? []);
-    if (!cands.length) return void ui.notifications.warn(L("builtin.strike.noMelee", { name: data.item }));
-    btn.disabled = true;
-    const setup = await askStrikes(cands, 1, { title: data.item, picks: [L("builtin.strike.weapon")], map: L("builtin.strike.map") });
-    if (!setup) { btn.disabled = false; return; }
-    await (game.user.isGM ? message.setFlag(MOD, "strike.used", true) : callGM("markStrikeUsed", message.id));
-    const s = cands[setup.picks[0]];
-    const { degree } = await unchecked(() => rollStrike(actor, s, setup.map, target));   // к нажатию цель уже ушла из досягаемости — реакция законна по её пути
-    if (degree != null && isHit(degree)) await rollDamage(actor, s, setup.map, target, degree === 3);
+/** ГМ: действие после захвата не состоялось — вернуть реакцию и подсказку. */
+export function releaseStrike(messageId) {
+  return ownerQueue(dataOf(game.messages.get(messageId))?.actor, async () => {
+    const msg = game.messages.get(messageId), data = dataOf(msg);
+    if (!data?.used) return { ok: true, skipped: true };
+    if (data.spent) {
+      const { undoSpent } = await import("../apply.mjs");
+      await undoSpent({ op: "reactionSpent", actor: data.actor, ...data.spent });
+    }
+    await msg.update({ [`flags.${MOD}.strike.used`]: false, [`flags.${MOD}.strike.spent`]: null });
+    return { ok: true };
   });
 }
+
+const gm = async (name, ...args) => {
+  const res = await callGM(name, ...args);
+  return res?.result ?? res;
+};
+/** Действие после захвата: ничего не сделано (false) или ошибка — захват отпускается. */
+async function claimed(message, alt, action) {
+  const taken = await gm("claimStrike", message.id, alt);
+  if (taken?.ok === false) return taken;
+  let done = false;
+  try { done = await action(); } finally { if (!done) await gm("releaseStrike", message.id); }
+  return done ? taken : { ok: false, reason: "cancelled" };
+}
+const refuse = (text) => { ui.notifications.warn(text); return { ok: false, reason: "cancelled" }; };
+
+/** «Использовать» у нажавшего: «уходит» — карточка реакции штатным путём; иначе Удар ближнего боя по спровоцировавшему, при попадании — урон. */
+async function useStrike(message) {
+  const alt = !!game.keyboard?.isModifierActive?.("Alt");   // в момент нажатия, не после окна оружия
+  const data = dataOf(message), actor = await fromUuid(data.actor);
+  if (data.leave) {
+    const item = await fromUuid(data.item);
+    if (!actor?.isOwner || !item) return refuse(L("reactions.leave.cannot"));
+    if (!alt && whyNot(actor, item)) return refuse(L("reactions.leave.blocked", { name: item.name }));
+    return claimed(message, alt, async () => !!await useOnce(actor, item, data.target ? await fromUuid(data.target) : null));
+  }
+  const target = await fromUuid(data.target);
+  if (!actor?.isOwner || !target?.actor) return refuse(L("builtin.reactive.cannot"));
+  const { reactionAvailable } = await import("../reactions.mjs");
+  if (isPc(actor) && !alt && !reactionAvailable(actor)) return refuse(L("reactions.spent"));
+  const cands = meleeCandidates(actor.system?.actions ?? []);
+  if (!cands.length) return refuse(L("builtin.strike.noMelee", { name: data.item }));
+  const setup = await askStrikes(cands, 1, { title: data.item, picks: [L("builtin.strike.weapon")], map: L("builtin.strike.map") });
+  if (!setup) return { ok: false, reason: "cancelled" };
+  const s = cands[setup.picks[0]];
+  let degree = null;
+  const res = await claimed(message, alt, async () => {
+    const r = await unchecked(() => rollStrike(actor, s, setup.map, target));   // к нажатию цель уже ушла из досягаемости — реакция законна по её пути
+    degree = r.degree;
+    return !!r.roll;   // окно броска закрыли — Удара не было
+  });
+  if (res?.ok !== false && degree != null && isHit(degree)) await rollDamage(actor, s, setup.map, target, degree === 3);   // Удар уже был: сбой урона реакцию не возвращает
+  return res;
+}
+
+defineHint("strike", {
+  accepts: (m) => m.flags?.[MOD]?.builtin === "reactive-strike",   // тот же флаг у «эффекта Удара» (strike-effects.mjs)
+  popup: (m) => { const d = dataOf(m); return L(d.leave ? "reactions.leave.popup" : "builtin.reactive.popup", { item: d.itemName, actor: d.actorName, target: d.targetName }); },
+  use: useStrike,
+  costs: (d) => !d.npc
+});

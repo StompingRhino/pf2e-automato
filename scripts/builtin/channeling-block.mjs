@@ -3,7 +3,7 @@
 // Здесь только то, чего pf2e не делает: слот и его трата. Выбор — решение игрока: варианты «Блок + <заклинание> (ранг)» идут кнопками в самой подсказке «Блок»
 // (shield-block.mjs), без модального окна внутри очереди применения урона.
 import { MOD, L } from "../util.mjs";
-import { addEffect, cardButton, esc, heldSlug, paHas, whisper } from "./lib.mjs";
+import { addEffect, esc, heldSlug, paHas, whisper } from "./lib.mjs";
 import { blockOptions as slotOptions, uniqueOptions, entriesOf } from "../slots.mjs";
 
 export { uniqueOptions, entriesOf };
@@ -24,8 +24,8 @@ export function optionsOf(actor) {
   return !slug || paHas(slug) || !realShield(actor) ? [] : uniqueOptions(blockOptions(entriesOf(actor)));
 }
 
-/** Кнопки подсказки «Блок»: «Блок + <заклинание> (ранг)» на каждый вариант (data-af-cb — id слота). */
-export const buttons = (actor) => optionsOf(actor).map((o) => cardButton(`data-af-shield-block data-af-cb="${esc(o.id)}"`, L("builtin.channeling.button", { label: esc(o.label) }), "")).join("");
+/** Варианты подсказки «Блок»: сам блок и «<название> (<заклинание, ранг>)» на каждый слот (arg — id слота). */
+export const choices = (actor, name) => [{ name }, ...optionsOf(actor).map((o) => ({ name: `${name} (${o.label})`, arg: o.id }))];
 
 /**
  * Ведущий, перед применением блока: вариант cb ещё доступен -> слот потрачен, эффект pf2e наложен -> эффект (удалить после урона: твёрдость нужна только этому блоку).

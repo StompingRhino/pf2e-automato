@@ -145,7 +145,6 @@
       "hold": { "blocked": "\"{cond}\" can't be {how} while the affliction \"{affliction}\" lasts. Cure the affliction first. Alt-click is the GM's override.", "how": { "remove": "removed", "reduce": "reduced" } },
       "ward": {
         "hint": "<p><b>{guard}</b>: cover {ally} with your shield? Shield Block, Hardness {hardness}.</p>",
-        "button": "Cover with shield",
         "needTarget": "{name}: target an ally before using this.",
         "needShield": "{name}: the shield is not raised.",
         "needAdjacent": "{name}: the ward must be adjacent.",
@@ -176,7 +175,6 @@
       },
       "channeling": {
         "title": "Channeling Block",
-        "button": "Block + {label}",
         "done": "<p><b>{name}</b>: expended {spell} (rank {rank}), shield Hardness +{bonus} for this block.</p>"
       },
       "apparition": {
@@ -194,14 +192,12 @@
       "hintState": { "used": "Used", "skipped": "Skipped", "expired": "The moment has passed" },
       "shieldBlock": {
         "hint": "<p><b>{name}</b>: Shield Block? Hardness {hardness}.</p>",
-        "button": "Shield Block",
         "gone": "Damage message or target is gone.",
         "lowered": "The shield is no longer raised: no block, reaction not spent.",
         "applied": "Damage from this message was already applied to this target."
       },
       "damaged": {
         "hint": "<p><b>{actor}</b>: {target} is about to take damage. Use «{item}»?</p>",
-        "skip": "No reaction",
         "popup": "{item} ({actor}): {target} is about to take damage",
         "waiting": "Damage is waiting for a reaction decision.",
         "gone": "Damage message, target or ability is gone.",
@@ -211,7 +207,7 @@
       },
       "failed": {
         "hint": "<p><b>{actor}</b>: {target} fails a check. Reroll with «{item}»?</p>",
-        "skip": "No reroll",
+        "popup": "{item} ({actor}): reroll {target}'s check",
         "gone": "The check message, the actor or the ability is gone.",
         "expired": "The moment to reroll has passed (the check was accepted or the turn ended).",
         "notRerolled": "The reroll did not happen (no connection to the roller?): nothing was spent, the result stands.",
@@ -233,7 +229,7 @@
         "manipulate": "manipulate action",
         "move": "a move (leaving a square)",
         "ranged": "ranged attack",
-        "strike": "Strike",
+        "popup": "{item} ({actor}): Strike {target}",
         "damage": "damage to ally \"{ally}\"",
         "cannot": "No permission for this actor, or the target is gone.",
         "moveStep": "a 5-foot shift (if it was a Step, no reaction)"
