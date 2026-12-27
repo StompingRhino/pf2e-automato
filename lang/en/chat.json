@@ -36,7 +36,7 @@
       "rollSave": "Roll",
       "apply": "Apply",
       "applyAll": "Apply all",
-      "waiting": "Waiting for rolls: {n}",
+      "waitingRolls": "Waiting for rolls: {n}",
       "undo": "Undo",
       "undoAll": "Undo all",
       "applyUse": "Apply",
