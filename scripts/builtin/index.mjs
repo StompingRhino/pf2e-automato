@@ -50,6 +50,7 @@ import * as craftBonus from "./craft-bonus.mjs";
 import * as animations from "./animations.mjs";
 import * as maneuver from "./maneuver.mjs";
 import * as spiritLink from "./spirit-link.mjs";
+import * as aeonHeal from "./aeon-heal.mjs";
 import * as formToken from "../form-token.mjs";
 
 const DIALOG_MS = 180000;
@@ -161,6 +162,7 @@ export function initBuiltinHooks() {
   const gmMacro = (id, fn) => (...a) => { if (isActiveGM() && modeOf("macro") !== "off") Promise.resolve().then(() => fn(...a)).catch((e) => console.error(`${MOD} | builtin ${id}`, e)); };
   Hooks.on("pf2e.endTurn", gmMacro("suffocation turn", suffocation.onEndTurn));
   Hooks.on("pf2e.startTurn", gmMacro("spirit-link turn", spiritLink.onStartTurn));   // перенос ПЗ в начале хода заклинателя (исполняет лидер ГМа)
+  Hooks.on("updateWorldTime", gmMacro("aeon-heal", (now, dt) => aeonHeal.onTime(now, dt)));   // камень вечных: 1 ПЗ в минуту
   Hooks.on("renderChatMessageHTML", maneuver.bind);   // кнопки манёвров атакой заклинания
   Hooks.on("deleteItem", gmMacro("suffocation", suffocation.onDelete));
   Hooks.on("deleteItem", (item, options, ...rest) => { if (!options?.[MOD]?.undo) return gmMacro("rage", rage.onDelete)(item, options, ...rest); });   // откат модулем — ярости не было, иммунитета нет
