@@ -6,10 +6,11 @@
 // описании гасятся (quench) — но только пока модуль и вправду наносит: режимы effect/challenge/apply (ruleFormulas).
 // Место — под блоком спасбросков модуля (порядок сверху вниз: спасброски, урон); блок рисуется асинхронно, переносит chat.mjs (placeUnder).
 import { MOD, L, DEGREES, callGM } from "./util.mjs";
-import { modeOf } from "./settings.mjs";
-import { EXTERNAL } from "./compat.mjs";
+import { modeOf, S } from "./settings.mjs";
+import { EXTERNAL, toolbeltTargetHelper } from "./compat.mjs";
 import { applyPersistent } from "./apply.mjs";
 import * as saves from "./saves.mjs";
+import { isCheck, hasImmunity } from "./checks.mjs";
 import { asking } from "./builtin/variable-cast.mjs";
 import { maneuversOf } from "./builtin/maneuver.mjs";
 import { castOrigin, itemSlug, paHas } from "./builtin/lib.mjs";
@@ -220,6 +221,77 @@ export async function labelSpellDamage(message, html) {
   for (const b of buttons) setText(b, damageCaption(summary));
 }
 
+/* ---------- ссылка на проверку: бросает модуль — ссылка гаснет ---------- */
+
+// Спасбросок позже или другими существами: такой текст — и ссылка остаётся живой (ищем по всему описанию).
+const REPEAT = new RegExp([
+  String.raw`each (round|time|turn)|every (round|turn)|whenever|at the (start|end|beginning) of|(ends?|starts?|begins?) (its|their) turns?`,
+  String.raw`\benters?\b|\bentering\b|moves? (into|on|onto|across|adjacent)|comes? within|next (time|creature)|first time|when such creatures|if the \w+ attacks|you and (one|an?|each|the)\b`,
+  "кажд(ый|ом) (раунд|ход|раз)|всякий раз|в (начале|конце) (своего|каждого|их|его|её)|(заканчива|начина)(ет|ют) (свой |свои )?ход",
+  "вход(ит|ят) в|вошедш|в следующий раз|впервые|(?<![а-яё])вы и(?![а-яё])"
+].join("|"), "i");
+// область вместе с длительностью: спасбросают и те, кто попадёт в неё позже
+const LASTING = /\bsustain(ed)?\b|\buntil\b|for (\d+|one|an?) (round|minute|hour|day)s?\b|поддержива|(?<![а-яё])пока не|в течение|на \d+ (раунд|минут|час|дн|ден|сут)|до (конца|начала)/i;
+// ponytail: исключения по slug для того, что по тексту не распознать
+const LIVE = new Set([
+  "daydream-trance",       // испытание Воли — своё, при попытке прекратить транс, а не цели при использовании
+  "speak-to-inner-evils"   // испытание Воли — самого автора при критическом провале цели
+]);
+const plain = (s) => String(s ?? "").replace(/@UUID\[[^\]]*\](\{([^}]*)\})?/g, "$2").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+
+/** Чистая: спасбросок по этой способности бросают позже или другие существа (по тексту, длительности и области). */
+export function savesLater(item, on, cardText = "") {
+  const s = item?.system, text = [s?.description?.value, item?.flags?.babele?.originalPayload?.description, cardText].map(plain).join(" ");   // перевод и оригинал: фразы выше точнее по-английски
+  if (LIVE.has(item?.slug ?? s?.slug) || REPEAT.test(text)) return true;
+  const area = on?.targets === "area" || !!s?.area || !!on?.zone;
+  return area && (!!s?.duration?.value || !!s?.duration?.sustained || LASTING.test(text));
+}
+
+/** Чистая: статистики, чей бросок по этой карточке делает модуль; пусто — ссылки живые. targets — сколько строк целей ему есть бросать. */
+export function automatedStats({ use, item, mode = "auto", toolbelt = false, held = false, targets = 0, text = "" }) {
+  const on = use?.rule?.onUse, ch = on?.challenge ?? on?.check;
+  if (!ch?.statistic || use.state?.yielded || use.state?.awaitingActions || held || mode === "off" || !targets) return [];
+  if (item?.system?.actionType?.value === "passive" || item?.system?.traits?.value?.includes("aura")) return [];
+  if (ch.roll === "system" || (toolbelt && !isCheck(ch))) return [];   // бросает система или Toolbelt
+  if (on.targets === "area" && !use.state?.area) return [];
+  if (savesLater(item, on, text)) return [];
+  return [ch.statistic].flat();
+}
+
+/** Чистая: какие ссылки @Check гасить. Две ссылки одной статистики (какую бросает модуль — неизвестно) и выбор из нескольких статистик — живые. */
+export function checksToQuench(links, stats) {
+  const found = stats.map((stat) => links.filter((a) => a.dataset.pf2Check === stat));
+  if (stats.length > 1 && found.flat().length > 1) return [];
+  return found.filter((same) => same.length === 1).flat();
+}
+
+/** Чистая: ключи целей, у которых на карточке есть строка (как rows в chat.buildViewModel). */
+function rowKeys(use) {
+  const area = use.rule.onUse.targets === "area";
+  return new Set([
+    ...(use.state?.area?.keys ?? (area ? [] : (use.targets ?? []).filter((t) => !t.far).map((t) => t.key))),
+    ...Object.keys(use.state?.challenge?.results ?? {})
+  ]);
+}
+
+export async function quenchChecks(message, html) {
+  const use = message.flags?.[MOD]?.use, on = use?.rule?.onUse, ch = on?.challenge ?? on?.check;
+  const links = ch ? [...html.querySelectorAll("a.inline-check[data-pf2-check]")].filter((a) => !a.closest(".pf2e-automato")) : [];
+  if (!links.length) return;
+  const rows = rowKeys(use);
+  const targets = (await saves.challengeTargets(message)).filter(({ key, token }) => rows.has(key) && token?.actor
+    && (use.state?.challenge?.results?.[key] || !(ch.immunity && hasImmunity(token.actor, ch.immunity, use.actor)))).length;
+  // сообщение активации без origin: message.item нет — предмет берём из снимка
+  const item = message.item ?? (use.item?.uuid ? fromUuidSync(use.item.uuid) : null);
+  const stats = automatedStats({ use, item, mode: modeOf("challenge"), toolbelt: S.get("useToolbeltTargetHelper") && toolbeltTargetHelper().checks,
+    held: isCounterGate(message), targets, text: html.querySelector(".card-content")?.textContent });
+  for (const a of checksToQuench(links, stats)) {
+    a.querySelector("[data-pf2-repost]")?.remove();
+    // Alt бросает и по погашенной: savesLater судит по тексту и может ошибиться, единственный путь к броску пропасть не должен
+    dim(a, L("chat.rollAutomated"), true, false).addEventListener("click", (ev) => { if (ev.altKey) a.click(); });
+  }
+}
+
 /** Перенести кнопки под блок спасбросков модуля (вызывает chat.mjs после вставки блока). Пока не у всех целей есть итог —
  *  урон (свой и системный у заклинания) скрыт: одна кнопка в один момент, «спасброски → урон». */
 export function placeUnder(html, anchor) {
@@ -299,20 +371,22 @@ function quench(html, skip) {
   for (const a of html.querySelectorAll(SEL.damageRoll)) if (coveredByRule(a.dataset.damageRoll, skip)) dim(a, L("chat.dealt"));
 }
 /** Ссылка гасится заглушкой; hidden — сама ссылка остаётся в DOM скрытой (кнопка «Урон» шлёт ей клик). */
-function dim(a, tip, hidden = false) {
+function dim(a, tip, hidden = false, strike = true) {
   const s = document.createElement("span");
   s.className = "inline-roll paf-dealt";
   s.innerHTML = a.innerHTML;
   s.dataset.tooltip = tip;
-  s.style.cssText = "opacity:.6;cursor:help;text-decoration:line-through";
+  s.style.cssText = `opacity:.6;cursor:help${strike ? ";text-decoration:line-through" : ""}`;
   a.replaceWith(s);
   if (hidden) { a.hidden = true; s.after(a); }
+  return s;
 }
 
 function bind(message, html) {
   const use = message.flags?.[MOD]?.use;
   const skip = dealtBy(use);
   if (skip.size) quench(html, skip);
+  quenchChecks(message, html).catch((e) => console.error(`${MOD} | quench checks`, e));   // у всех, включая ведущего
   labelSpellDamage(message, html).catch((e) => console.error(`${MOD} | damage label`, e));
   const ctxType = message.flags?.pf2e?.context?.type;
   if (USE_TYPES.has(ctxType) && hidesSpellDamage(use, message.item, { ...dealModes(), macro: modeOf("macro") }, { cast: kindOf(castOrigin(message)) === "cast", spiritYielded: paHas(SPIRIT_LINK) })) {
