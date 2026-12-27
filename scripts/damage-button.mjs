@@ -133,7 +133,7 @@ export function planPersistent(list, degrees, challenge) {
   return out;
 }
 
-/** Чистая: различные ссылки урона (по формуле, иначе по тексту) без нанесённых правилом; одна — без подписи формулы, несколько — с подписью.
+/** Чистая: различные ссылки урона (по формуле, иначе по тексту) без нанесённых правилом; label(a) и persistentLabel(формула тип) — подписи.
  *  links у кнопки — все ссылки с той же формулой (одна формула в абзацах «Провал» и «Крит. провал» — одна кнопка на обе степени). */
 const RECHARGE = /recharge|перезаряд/i;
 /** Чистая: ссылка — урон. @Damage несёт формулу в data-damage-roll; [[/r]] pf2e помечает пустым data-damage-roll — уроном он бывает только с типом
@@ -151,14 +151,73 @@ export function damageButtons(links, label, skip = new Set(), persistent = () =>
     const text = (a.textContent ?? "").trim(), key = a.dataset?.formula ?? text;
     if (coveredByRule(a.dataset?.damageRoll, skip)) continue;
     if (seen.has(key)) { seen.get(key).links.push(a); continue; }
-    const pers = persistent(a), e = { a, links: [a], text: pers?.text ?? text, pers };
+    const e = { a, links: [a], pers: persistent(a) };
     seen.set(key, e);
-    out.push(e);   // у продолжительного — «формула тип»: в ссылке бывает одно число
+    out.push(e);
   }
-  return out.map(({ a, links, text, pers }) => {
-    const base = pers ? persistentLabel : label;
-    return { a, links, pers, label: out.length > 1 && text ? `${base}: ${text}` : base };
-  });
+  return out.map((e) => ({ ...e, label: e.pers ? persistentLabel(e.pers.text) : label(e.a) }));
+}
+
+/* ---------- подпись урона: «Урон: 2d6 огонь», «Лечение: 2d4» ---------- */
+
+/** Чистая: части брошенной формулы (DamageRoll.instances) -> {kind: damage|healing|both, text}. У чистого лечения вид не называем. */
+export function damageSummary(instances, typeText) {
+  const kinds = new Set(instances.flatMap((i) => [...(i.kinds ?? ["damage"])]));
+  const kind = !kinds.has("healing") ? "damage" : kinds.has("damage") ? "both" : "healing";
+  const text = instances.map((i) => {
+    const heal = i.kinds?.has("healing") && !i.kinds.has("damage");
+    let expr = unwrapParens(String(i.head.expression));
+    if (instances.length > 1 && /\s[+-]\s/.test(expr)) expr = `(${expr})`;   // иначе «2d6 + 4 холод + 1d4 огонь» читается как три слагаемых
+    return [expr, heal ? "" : typeText(i.type, i.persistent)].filter(Boolean).join(" ");
+  }).join(" + ");
+  return { kind, text };
+}
+
+/** Название вида урона — как у DamageInstance.formula самой системы. */
+function typeText(type, persistent) {
+  if (type === "untyped" && !persistent) return "";
+  const name = game.i18n.localize(CONFIG.PF2E.damageRollFlavors?.[type] ?? type);
+  return persistent && type !== "bleed" ? game.i18n.format("PF2E.Damage.RollFlavor.persistent", { damageType: name }) : name;
+}
+
+/** {kind, text} -> подпись кнопки; формулу посчитать не вышло (text пуст) — «Урон» / «Лечение». */
+export function damageCaption({ kind, text }) {
+  const name = kind === "damage" ? game.i18n.localize("PF2E.DamageLabel") : L(`chat.kind.${kind}`);
+  return text ? `${name}: ${text}` : name;
+}
+
+/** Подпись кнопки по ссылке: data-formula уже с подставленными кругом и уровнем. */
+export function linkCaption(a) {
+  const formula = a.dataset?.formula ?? "";
+  const DamageRoll = CONFIG.Dice?.rolls?.find((r) => r.name === "DamageRoll");
+  try {
+    const instances = formula && !formula.includes("@") && DamageRoll ? new DamageRoll(formula).instances : [];
+    if (instances.length) return damageCaption(damageSummary(instances, typeText));
+  } catch (e) { console.warn(`${MOD} | damage label`, formula, e); }
+  return damageCaption({ kind: /\bhealing\b/.test(formula) ? "healing" : "damage", text: "" });
+}
+
+/** Меняем только текст кнопки: значок цели и прочее вложенное остаётся. */
+export function setText(button, text) {
+  const node = [...button.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
+  if (node) node.textContent = text;
+  else button.append(text);
+}
+
+/** Системная кнопка «Урон» заклинания — с фактической формулой (круг, вариант). Только владельцу: чужой урон pf2e не показывает. */
+// ponytail: кнопка атаки заклинанием считается без цели — модификаторы, зависящие от цели, в подпись не попадают (pf2e добавит их при броске)
+export async function labelSpellDamage(message, html) {
+  const item = message.item;
+  if (item?.type !== "spell" || !message.actor?.isOwner) return;
+  await null;   // bind прячет кнопки после этого вызова: для скрытых формулу не считаем
+  const buttons = [...html.querySelectorAll(SEL.spellDamage)].filter((b) => !b.hidden);
+  if (!buttons.length) return;
+  let roll = null;
+  try { roll = (await item.getDamage())?.template.damage.roll; }
+  catch (e) { console.warn(`${MOD} | damage label`, item.name, e); }
+  const healing = item.damageKinds?.has("healing"), damage = item.damageKinds?.has("damage");
+  const summary = roll?.instances?.length ? damageSummary(roll.instances, typeText) : { kind: !healing ? "damage" : damage ? "both" : "healing", text: "" };
+  for (const b of buttons) setText(b, damageCaption(summary));
 }
 
 /** Перенести кнопки под блок спасбросков модуля (вызывает chat.mjs после вставки блока). Пока не у всех целей есть итог —
@@ -254,6 +313,7 @@ function bind(message, html) {
   const use = message.flags?.[MOD]?.use;
   const skip = dealtBy(use);
   if (skip.size) quench(html, skip);
+  labelSpellDamage(message, html).catch((e) => console.error(`${MOD} | damage label`, e));
   const ctxType = message.flags?.pf2e?.context?.type;
   if (USE_TYPES.has(ctxType) && hidesSpellDamage(use, message.item, { ...dealModes(), macro: modeOf("macro") }, { cast: kindOf(castOrigin(message)) === "cast", spiritYielded: paHas(SPIRIT_LINK) })) {
     for (const b of html.querySelectorAll(SEL.spellDamage)) b.hidden = true;
@@ -291,8 +351,7 @@ function bind(message, html) {
     for (const b of html.querySelectorAll(SEL.spellDamage)) b.hidden = true;
   if (html.querySelector(`.paf-damage-box, ${SEL.anyDamageButton}`)) return;   // своя кнопка урона у системы (заклинание) — не дублируем
   const types = new Set(Object.keys(CONFIG.PF2E?.damageTypes ?? {}));
-  const typeName = (t) => game.i18n.localize(CONFIG.PF2E.damageTypes[t] ?? t).toLocaleLowerCase();
-  const pers = modeOf("apply") === "off" ? () => null : (a) => { const p = persistentOf(a.dataset?.formula, types); return p && { ...p, text: `${p.formula} ${typeName(p.damageType)}` }; };   // apply off — модуль не накладывает: обычный бросок pf2e
+  const pers = modeOf("apply") === "off" ? () => null : (a) => { const p = persistentOf(a.dataset?.formula, types); return p && { ...p, text: `${p.formula} ${typeText(p.damageType, false)}` }; };   // apply off — модуль не накладывает: обычный бросок pf2e
   // формулу system.damage расходника (Зелье исцеления: 1d8 лечения) pf2e бросает сам при «Использовать» — кнопка «Урон» была бы вторым путём (двойное лечение)
   const own = item.type === "consumable" && item.system?.damage?.formula ? coreFormula(item.system.damage.formula) : null;
   const links = [...(card?.querySelectorAll(SEL.damageRoll) ?? [])].filter((a) => {
@@ -300,7 +359,7 @@ function bind(message, html) {
     if (html.contains(a)) dim(a, L("chat.onConsume"));
     return false;
   });
-  const all = damageButtons(links, game.i18n.localize("PF2E.DamageLabel"), skip, pers, L("chat.persistent.button"));
+  const all = damageButtons(links, linkCaption, skip, pers, (formula) => L("chat.persistent.button", { formula }));
   // брошенная формула — её шаг пройден (у не-заклинаний формулы независимы: «6d8, затем 3d8 каждый ход» — прячем только брошенную)
   const done = new Set(rolls.damages.map((m) => rolledCore(m.rolls?.[0])));
   const isDone = (x) => !x.pers && done.has(coreFormula(x.a.dataset?.damageRoll || x.a.dataset?.formula));

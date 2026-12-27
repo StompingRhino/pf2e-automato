@@ -90,8 +90,8 @@ test("ruleFormulas: режимы — триггер зоны только при
 test("Пылающая колонна при effect=button: формула опасной местности не гасится, кнопка «Урон» остаётся", () => {
   const rule = { onUse: { zone: { triggers: [{ on: "enter", apply: [{ to: "target", damage: { formula: "(2*floor((@actor.level-1)/3)+1)", damageType: "fire" } }] }] } } };
   const link = { dataset: { formula: "{1[fire]}", damageRoll: "(2*floor((@actor.level -1)/3)+1)[fire]" }, textContent: "1 огонь" };
-  assert.equal(damageButtons([link], "Урон", ruleFormulas(rule, { effect: "button" })).length, 1);
-  assert.equal(damageButtons([link], "Урон", ruleFormulas(rule, { effect: "auto" })).length, 0);
+  assert.equal(damageButtons([link], () => "Урон", ruleFormulas(rule, { effect: "button" })).length, 1);
+  assert.equal(damageButtons([link], () => "Урон", ruleFormulas(rule, { effect: "auto" })).length, 0);
 });
 
 test("coveredByRule: продолжительный урон шага покрывает ссылку того же типа с другой переменной (@item.level), но не мгновенный огонь", () => {

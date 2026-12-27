@@ -4,22 +4,23 @@ import assert from "node:assert/strict";
 globalThis.game ??= {};
 const { damageButtons, ruleFormulas, normFormula, coveredByRule, hidesSpellDamage, isVariableTime, coreFormula, rolledCore, spellDamageDone, isDamageLink } = await import("../scripts/damage-button.mjs");
 const link = (formula, text, damageRoll = formula) => ({ dataset: { formula, damageRoll }, textContent: text });
+const U = () => "Урон";
 
 test("damageButtons: одинаковая формула в разных абзацах — одна кнопка со всеми ссылками", () => {
-  const [b] = damageButtons([link("{3d6[persistent,fire]}", "3d6"), link("{3d6[persistent,fire]}", "3d6")], "Урон");
+  const [b] = damageButtons([link("{3d6[persistent,fire]}", "3d6"), link("{3d6[persistent,fire]}", "3d6")], U);
   assert.equal(b.links.length, 2);
 });
 
-test("damageButtons: одна формула — «Урон»; несколько — с подписью; повтор формулы — одна кнопка", () => {
-  assert.deepEqual(damageButtons([link("1d6[fire]", "1d6 огонь")], "Урон").map((b) => b.label), ["Урон"]);
-  assert.deepEqual(damageButtons([link("1d6[fire]", "1d6 огонь"), link("1[fire]", " 1 огонь "), link("1d6[fire]", "1d6 огонь")], "Урон").map((b) => b.label), ["Урон: 1d6 огонь", "Урон: 1 огонь"]);
-  assert.deepEqual(damageButtons([], "Урон"), []);
+test("damageButtons: подпись даёт label(a); повтор формулы — одна кнопка", () => {
+  assert.deepEqual(damageButtons([link("1d6[fire]", "1d6 огонь")], U).map((b) => b.label), ["Урон"]);
+  assert.deepEqual(damageButtons([link("1d6[fire]", "1d6 огонь"), link("1[fire]", " 1 огонь "), link("1d6[fire]", "1d6 огонь")], (a) => `Урон: ${a.textContent.trim()}`).map((b) => b.label), ["Урон: 1d6 огонь", "Урон: 1 огонь"]);
+  assert.deepEqual(damageButtons([], U), []);
 });
 
 test("Пылающая колонна: урон опасной местности наносит зона правила — кнопка только основного урона, без подписи", () => {
   const rule = { onUse: { zone: { triggers: [{ on: "enter", apply: [{ to: "target", damage: { formula: "(2*floor((@actor.level-1)/3)+1)", damageType: "fire" } }] }] } } };
   const links = [link("{1d8[fire]}", "1d8 огонь", "(floor((@actor.level -1)/3)+1)d6[fire]"), link("{1[fire]}", "1 огонь", "(2*floor((@actor.level -1)/3)+1)[fire]")];
-  assert.deepEqual(damageButtons(links, "Урон", ruleFormulas(rule)).map((b) => b.label), ["Урон"]);
+  assert.deepEqual(damageButtons(links, U, ruleFormulas(rule)).map((b) => b.label), ["Урон"]);
   assert.equal(ruleFormulas(undefined).size, 0);
   assert.equal(normFormula(" 2d6 + 1 [fire]"), "2d6+1");
 });
@@ -67,7 +68,7 @@ test("attackStage: до попадания урона нет; после уро�
 
 test("шаг урона: перезарядка не кнопка урона; формулы сравниваются без типов; повторный урон у поддерживаемых и атак по нескольким целям", () => {
   const rech = { dataset: { damageRoll: "", formula: "1d4", flavor: "Recharge Spirit Breath" }, textContent: "1d4" };
-  assert.deepEqual(damageButtons([link("{9d8[spirit]}", "9d8"), rech], "Урон").map((b) => b.label), ["Урон"]);
+  assert.deepEqual(damageButtons([link("{9d8[spirit]}", "9d8"), rech], U).map((b) => b.label), ["Урон"]);
   assert.equal(coreFormula("{6d8[fire]}"), "6d8");
   assert.equal(coreFormula("{(2d6 + 4)[slashing]}"), "2d6+4");
   // бросок pf2e: formula переведена («6d8 огонь + 2d6 холод»), части — в instances; сравниваем множества частей
@@ -91,7 +92,7 @@ test("isDamageLink: @Damage и [[/r]] с типом — урон; голый [[/
   assert.equal(isDamageLink(r("{1d4}[persistent,bleed]")), true);
   assert.equal(isDamageLink(r("1d4", "hours")), false);            // Летаргический яд: «1d4 часа»
   assert.equal(isDamageLink(r("1d4", "Recharge Spirit Breath")), false);
-  assert.deepEqual(damageButtons([r("1d4", "Lethargy Poison Duration")], "Урон"), []);
+  assert.deepEqual(damageButtons([r("1d4", "Lethargy Poison Duration")], U), []);
 });
 
 test("normFormula (А3): снимает внешние парные скобки; не ломает непарные (1d6)+(1d4) и (floor(...))d6", () => {
@@ -103,7 +104,7 @@ test("normFormula (А3): снимает внешние парные скобки
   const rule = { onUse: { challenge: { byDegree: { failure: [{ to: "target", damage: { formula: "1d8+2", damageType: "bludgeoning", basic: true } }] } } } };
   const skip = ruleFormulas(rule);
   assert.equal(coveredByRule("(1d8+2)[bludgeoning]", skip), true);
-  assert.deepEqual(damageButtons([link("{(1d8+2)[bludgeoning]}", "1d8+2", "(1d8+2)[bludgeoning]")], "Урон", skip), []);
+  assert.deepEqual(damageButtons([link("{(1d8+2)[bludgeoning]}", "1d8+2", "(1d8+2)[bludgeoning]")], U, skip), []);
 });
 
 test("hidesSpellDamage (А4): скрывает кнопку pf2e только когда модуль сам наносит этот урон/лечение", () => {
