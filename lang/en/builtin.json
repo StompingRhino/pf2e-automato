@@ -78,6 +78,7 @@
       },
       "prolongAll": "{name}: the effect carries several negative conditions ({names}) — all will be prolonged (the text says one condition of your choice). Prolong by hand if you need just one.",
       "limit": {
+        "noTarget": "{name}: select a target. Alt-click to use without one.",
         "noAura": "{name}: your kinetic aura isn't active — {channel} first. Alt-click to use anyway.",
         "noHand": "{name}: no hand free to shape the elemental flow (impulses need a free hand). Free a hand. Alt-click to use anyway.",
         "overflow": "{name}: you already used an overflow impulse this round (one per round). Alt-click to use anyway.",

@@ -250,11 +250,18 @@ const spellName = (uuid) => { try { return uuid ? fromUuidSync(uuid)?.name ?? nu
  * шаги исполняет активный ГМ) -> счётчик частоты. У всех сообщений один useId: удаление любого возвращает счётчик ровно раз. {ok, reason?, skipped?}
  */
 export async function castItem(item, id) {
+  const self = {};   // «на себя»: своя фишка подставлена целью на время использования (как useOnce)
+  try { return await castActivation(item, id, self); } finally { if (self.uuid) useTargetOverride.delete(self.uuid); }
+}
+
+async function castActivation(item, id, self) {
   const actor = item?.actor, rec = item && rules.activateOf(rules.resolveRule(item)?.rule)?.find((x) => x.id === id);
   // вывод из разметки (low) исполняет только ведущий: честность вывода не проверена
   if (!actor?.isOwner || !rec || (rules.resolveRule(item).confidence === "low" && !game.user.isGM)) return { ok: false, reason: "forbidden" };
   const warn = (key) => { ui.notifications.warn(L(key)); return { ok: false, reason: key }; };
   const esc = foundry.utils.escapeHTML, skipped = { ok: true, skipped: true };
+  // impulse-gate сам импортирует cast.mjs — динамически; Alt читаем сейчас: после окна выбора варианта его уже отпустят
+  const gate = await import("./builtin/impulse-gate.mjs"), alt = gate.altHeld();
   const base = castInfo(item, rec), title = rec.label ?? spellName(rec.spell) ?? rec.id;
   if (base.why) return warn(`cast.why.${base.why}`);
   if (base.left === 0 && !await foundry.applications.api.DialogV2.confirm({ window: { title: L("cast.againTitle") }, classes: ["paf-dialog"], content: `<p>${esc(L("cast.again", { name: title }))}</p>`, rejectClose: false })) return skipped;
@@ -272,10 +279,17 @@ export async function castItem(item, id) {
   const rank = rankOf(c.rank, { actorLevel: actor.level, itemLevel: item.level });
   const options = [];
   let card = null, missiles = null, flat = null;
+  const noTarget = (i, onUse) => !alt && gate.targetBlocked(actor, i, onUse, item.name);
+  if (gate.selfCast(item, c.spell)) {
+    const token = actor.getActiveTokens?.()[0];
+    useTargetOverride.set(self.uuid = actor.uuid, token ? [token] : []);
+  }
+  if (c.onUse && noTarget(item, c.onUse)) return { ok: false, reason: "builtin.limit.noTarget" };
 
   if (c.spell) {
     const spell = await fromUuid(c.spell);
     if (spell?.type !== "spell") return warn("cast.why.noSpell");
+    if (noTarget(spell)) return { ok: false, reason: "builtin.limit.noTarget" };
     if (info.dc == null) return warn("cast.noCaster");
     // число действий «1 to 3»: спрашиваем здесь, до ChatMessage.create (variable-cast увидит cast.actions и не спросит; флаг awaitingActions не ставится)
     const { actionChoices, askActions, pf2eVariants, MISSILE_SLUGS } = await import("./builtin/variable-cast.mjs"), { modeOf } = await import("./settings.mjs");
@@ -300,6 +314,7 @@ export async function castItem(item, id) {
       ...(actions && { [flagPath("cast")]: { actions } }),
       ...Object.fromEntries(Object.entries(trackerFlags("use")).map(([k, v]) => [`flags.${k}`, v]))   // трекер действий: карточка создаётся у ГМа — сам он использование не увидит
     });
+    if (alt) gate.grantPass(actor, eph);   // Alt уже отпущен — preCreate не должен передумать
     card = await ChatMessage.create(msg.toObject());
     if (!card) return { ok: false, reason: "no-message" };   // preCreateChatMessage отменил: добавку не создаём, частоту не списываем
     await flat?.publish?.().catch((e) => console.error(`${MOD} | vision flat publish`, e));

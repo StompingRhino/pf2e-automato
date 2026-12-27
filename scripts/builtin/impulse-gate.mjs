@@ -11,10 +11,12 @@
 // Точки: (1) SpellcastingEntry#cast до списания слота/фокуса, (2) preCreateChatMessage — карточка использования любого пути (лист, cast.mjs).
 // Атаку Стихийным взрывом без ауры pf2e не даёт сам («No kinetic gate», pf2e.mjs:24492).
 // Файл по-прежнему зовётся impulse-gate: roundKey импортирует kinetic-aura.mjs (не наш файл).
-import { L, MOD, guardActiveGM } from "../util.mjs";
+import { L, MOD, guardActiveGM, useTargetOverride } from "../util.mjs";
 import { modeOf } from "../settings.mjs";
 import { combatOf, recipients, whisper, paHas } from "./lib.mjs";
-import { slugOf, limitEntry, freqEntry } from "../rules.mjs";
+import { slugOf, limitEntry, freqEntry, resolveRule } from "../rules.mjs";
+import { strikeLinked } from "../strike-link.mjs";
+import { actionChoices } from "./variable-cast.mjs";
 import { usesLeft, withUse, tracksFor, clock } from "../cast.mjs";
 import { familiarsOf, familiarToken } from "../familiar.mjs";
 import { AURA_SLUG } from "./kinetic-aura.mjs";
@@ -267,7 +269,7 @@ export function whyNot(actor, item) {
   return actor && item ? check(actor, item)?.reason ?? null : null;
 }
 
-const altHeld = () => !!globalThis.game?.keyboard?.isModifierActive?.("Alt");
+export const altHeld = () => !!globalThis.game?.keyboard?.isModifierActive?.("Alt");
 
 // Пропуски привязаны к вызову (актёр + slug предмета), не глобальные: чужое сотворение в тот же момент проверяется.
 const key = (actor, item) => `${actor?.uuid}|${item?.slug}`;
@@ -296,16 +298,77 @@ export function onPreUpdateItem(item, changes, options) {
   if (typeof v === "number" && typeof cur === "number" && v < cur) spent.set(item.uuid, Date.now() + PASS_MS);
 }
 /** Разовый пропуск: wrapCast уже решил (проверка или Alt), preCreate после списания фокуса не проверяет второй раз. Короткий срок — на случай, если карточки не будет. */
-export const grantPass = (actor, item) => passes.set(key(actor, item), Date.now() + PASS_MS);
+export const grantPass = (actor, item, until = Date.now() + PASS_MS) => passes.set(key(actor, item), until);
 const takePass = (actor, item) => { const k = key(actor, item), t = passes.get(k); passes.delete(k); return t > Date.now(); };
 
+// Что в тексте цели называет не саму цель: «оружие в руках согласного существа», «заклинание спровоцировавшего», пояснения в скобках
+const NOT_THE_TARGET = [
+  /^((the|one|1) )?(beneficial |triggering )?spell\b.*/, /^заклинани.*/, /\([^)]*\)/g,
+  /(wielded|worn|held|carried|attended|possessed) by [^,.;]*/g, /that a [\w ]*creature is holding/g, /in another creature's possession/g, /you(['’]re| are)? (wielding|holding|hold|built)\b/g, /roughly the size of a creature/g,
+  /(удержива|используе|используем|носим)[а-яё]* [^,.;]*/g, /котор[а-яё]+ (вы )?(держ|нос|влад|использу)[^,.;]*/g, /(надет[а-яё]* на|в распоряжении) [^,.;]*/g
+];
+const CREATURE = /creature|\ball(y|ies)\b|\benem(y|ies)\b|\bfoes?\b|humanoid|undead|animal|corpse|companion|eidolon|familiar|thrall|zombie|minion|prey\b|\bliving\b|\bdead\b|\btargets?\b|\byou(rself)?\b|существ|союзник|противник|(?<![а-яё])враг|гуманоид|нежит|животн|труп|спутник|эйдолон|фамильяр|прислужник|зомби|звер[ьяе]|добыч|мертв|умерш|(?<![а-яё])(вы|вас|себя)(?![а-яё])/;
+/** Чистая: поле «Цель» заклинания (en/ru) называет существо; «creature or object» — да, дверь, камень, область, «1 minute» — нет. */
+export const targetsCreature = (value) => CREATURE.test(NOT_THE_TARGET.reduce((t, re) => t.replace(re, ""), String(value ?? "").trim().toLowerCase()));
+
+// «сотворить на себя» по тексту предмета: предложение со ссылкой на это заклинание
+const SELF = /\bon (yourself|you(?![’'\w]))|\bgains? the (effects|benefits) of\b|\btarget(ing)? only yourself\b|на (себя|вас)(?![а-яё])|получаете (эффект|преимуществ)/i;
+/** Чистая: активация предмета творит это заклинание на самого владельца. */
+export function selfCast(item, spellUuid) {
+  const html = String(item?.flags?.babele?.originalPayload?.description ?? item?.system?.description?.value ?? "");
+  return !!spellUuid && html.split(/(?<=[.!?])\s+|<\/p>|<br\s*\/?>|<hr\s*\/?>/).some((t) => t.includes(spellUuid) && SELF.test(t));
+}
+
+// Правила каталога, где цель по тексту берётся не выбором до использования. slug -> причина
+const NOT_SELECTED = new Set([
+  "lose-the-path", "blood-vendetta", "anathematic-reprisal",   // цель — существо из триггера реакции
+  "safeguard-secret",   // союзники необязательны: тайну получают те, кто знает
+  "raise-slabs", "submit-to-shadow", "exaltation-overwhelming",   // «все смежные / все, кто видит вас» — область, не выбор
+  "wiles-on-the-wind",   // иллюзия звука из клетки
+  "escape",   // цель — то, что вас держит: может быть предметом, эффектом или опасностью
+  "eternal-torch", "conductive-sphere",   // создаётся в клетке, союзники необязательны
+  "frogskin-tincture",   // эликсир пьют сами, яд — тому, кто укусит
+  "irritating-seedpod", "amphisbaena-spittle",   // катализатор при сотворении другого заклинания
+  "demortification-oil", "oil-of-corpse-restoration"   // наносят на труп или кости
+]);
+// расходник ставят (ловушка) или наносят/подмешивают (яд) — цели в этот момент нет
+const NO_TARGET_USE = ["snare", "injury", "contact", "ingested", "inhaled"];
+/** Чистая: без выбранной цели предмет использовать нельзя. onUse — из правила предмета (или записи активации), source — откуда правило (resolveRule). */
+export function needsTarget(item, onUse, { linked = false, source } = {}) {
+  if (!item || linked || onUse?.targets !== "selected") return false;
+  if (!(onUse.challenge || (onUse.check && onUse.check.roll !== "system") || onUse.apply?.some((a) => a.to === "target"))) return false;
+  const s = item.system ?? {};
+  if (s.actionType?.value === "passive" || s.deathNote || s.selfEffect) return false;   // selfEffect модуль не ведёт (use.mjs)
+  if (item.type === "spell") {
+    // пустая цель — стены и плащи (спасбросок позже); атаку и число действий выбирают уже на карточке
+    if (s.ritual || traitsOf(item).includes("attack") || actionChoices(s.time?.value) || !targetsCreature(item.flags?.babele?.originalPayload?.target ?? s.target?.value)) return false;   // оригинал перевода надёжнее: русские формулировки цели разнятся
+  } else if (source === "markup") return false;   // вывод из разметки слишком неточен, чтобы запрещать
+  if (item.type === "consumable" && NO_TARGET_USE.some((t) => traitsOf(item).includes(t))) return false;
+  return !NOT_SELECTED.has(item.slug);
+}
+
+/** Нужна цель, а её нет, и это не свой запуск модуля (unchecked / подмена целей). */
+function noTarget(actor, item, onUse) {
+  if (!item || globalThis.game?.user?.targets?.size || useTargetOverride.has(actor?.uuid) || skips.get(key(actor, item))) return false;
+  const res = resolveRule(item);
+  return needsTarget(item, onUse ?? res?.rule?.onUse, { linked: !!(item.actor && strikeLinked(item)), source: res?.source });
+}
+
+/** true — нет нужной цели (предупреждение показано). Alt и mode.limits=off пропускают. name — как на листе. */
+export function targetBlocked(actor, item, onUse, name = item?.name) {
+  if (altHeld() || modeOf("limits") === "off") return false;
+  try { if (!noTarget(actor, item, onUse)) return false; } catch (e) { console.warn(`${MOD} | target-gate`, e); return false; }
+  ui.notifications.warn(L("builtin.limit.noTarget", { name }));
+  return true;
+}
+
 /** true — действие блокировано (предупреждение показано). */
-export function blocked(actor, item) {
+export function blocked(actor, item, name = item?.name) {
   if (skips.get(key(actor, item)) || altHeld() || modeOf("limits") === "off") return false;
   let why = null;
   try { why = check(actor, item); } catch (e) { console.warn(`${MOD} | use-limits`, e); }
-  if (why) ui.notifications.warn(L(`builtin.limit.${why.reason}`, { name: item.name, ...why.vars }));   // названия — как на листе (перевод)
-  return !!why;
+  if (why) ui.notifications.warn(L(`builtin.limit.${why.reason}`, { name, ...why.vars }));   // названия — как на листе (перевод)
+  return !!why || targetBlocked(actor, item, undefined, name);
 }
 
 export const PENDING_MS = 5000;
@@ -472,10 +535,30 @@ export async function onDelete(message) {
 }
 
 // SpellcastingEntry#cast: слот/фокус списывает consume ДО карточки (pf2e.mjs:53700) — блокируем раньше, иначе заклинание потрачено зря.
+// Свиток/жезл/самоцвет с пропуском уже проверен в wrapConsume (до списания предмета); повтор отказал бы после окна Trick Magic Item, когда Alt отпущен.
+// Без пропуска (PF2e Toolbelt зовёт castEmbeddedSpell() мимо consume) — обычная проверка.
 async function wrapCast(orig, spell, ...rest) {
-  if (blocked(this.actor, spell)) return;
+  if (!(spell.parentItem?.type === "consumable" && passes.get(key(this.actor, spell)) > Date.now()) && blocked(this.actor, spell)) return;
   grantPass(this.actor, spell);   // решение принято (в т. ч. Alt): preCreate его не пересматривает
   try { return await orig(spell, ...rest); } finally { passes.delete(key(this.actor, spell)); }
+}
+
+// ConsumablePF2e#consume зовёт castEmbeddedSpell() без await и списывает предмет, что бы ни вышло (pf2e.mjs:51380) — отказ только до consume.
+export async function wrapConsume(orig, ...rest) {
+  const actor = this.actor, cast = ["scroll", "spell-gem", "wand"].includes(this.category) && !!this.system.spell;
+  if (actor && cast) {
+    const spell = this.embeddedSpell;
+    if (spell) {
+      if (blocked(actor, spell, this.name)) return;
+      // Trick Magic Item: окно навыка дольше любого срока, а cast внутри ждут — пропуск держим до конца consume
+      if (!actor.spellcasting?.canCastConsumable(this)) {
+        grantPass(actor, spell, Infinity);
+        try { return await orig(...rest); } finally { passes.delete(key(actor, spell)); }
+      }
+      grantPass(actor, spell);
+    }
+  } else if (actor && targetBlocked(actor, this)) return;
+  return orig(...rest);
 }
 
 const WRAPPED = Symbol.for(`${MOD}.limits`);
@@ -495,15 +578,21 @@ let installed = false;
 /** Идемпотентно; после ready. */
 export function install() {
   const P = globalThis.CONFIG?.PF2E?.Item?.documentClasses?.spellcastingEntry?.prototype;
+  const C = globalThis.CONFIG?.PF2E?.Item?.documentClasses?.consumable?.prototype;
   if (installed || !P?.cast) return;
   installed = true;
   Hooks.on("createChatMessage", onCreate);
   Hooks.on("preUpdateItem", onPreUpdateItem);
   Hooks.on("pf2e.restForTheNight", (actor) => resetFq(actor).catch((e) => console.warn(`${MOD} | use-limits rest`, e)));
   const fail = (e) => { console.warn(`${MOD} | use-limits wrap`, e); if (game.user?.isGM) ui.notifications.warn(L("builtin.wrapFailed", { what: "use-limits", error: e?.message ?? e })); };
+  const lib = game.modules.get("lib-wrapper")?.active && globalThis.libWrapper;
+  try {   // отдельно от cast: сбой одной обёртки не снимает другую
+    if (lib) libWrapper.register(MOD, "CONFIG.PF2E.Item.documentClasses.consumable.prototype.consume", wrapConsume, "MIXED");
+    else if (C?.consume) { const orig = C.consume; C.consume = function (...a) { return wrapConsume.call(this, orig.bind(this), ...a); }; }
+  } catch (e) { fail(e); }
   try {
     wrapEphemeral(game.actors);
-    if (game.modules.get("lib-wrapper")?.active && globalThis.libWrapper) return void libWrapper.register(MOD, "CONFIG.PF2E.Item.documentClasses.spellcastingEntry.prototype.cast", wrapCast, "MIXED");
+    if (lib) return void libWrapper.register(MOD, "CONFIG.PF2E.Item.documentClasses.spellcastingEntry.prototype.cast", wrapCast, "MIXED");
     wrapProto(P);
   } catch (e) { fail(e); }
 }
