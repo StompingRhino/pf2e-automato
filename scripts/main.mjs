@@ -86,7 +86,7 @@ export const HANDLERS = {
     for (const k of keys) await apply.undoOps(m, k);
   })),
   applyUse: gm("applyUse", (messageId, targetKey) => use.applyUse(messageId, targetKey), "author", authorOf),
-  applyDerived: gm("applyDerived", (messageId, stepKey) => use.applyDerived(messageId, stepKey), "author", authorOf),
+  applyDerived: gm("applyDerived", (messageId, stepKey) => use.applyDerived(messageId, stepKey), "author", (u, messageId) => rules.derivedSelfOnly(game.messages.get(messageId)?.flags?.[MOD]?.use) ? authorOf(u, messageId) : {}),
   createZone: gm("createZone", (messageId, regionUuid) => use.createZone(messageId, regionUuid)),
   closeZone: gm("closeZone", (regionUuid) => zone.closeZone(regionUuid), "author", (_u, regionUuid) => authorOf(_u, zone.zoneMessageId(regionUuid))),
   resumeUse: gm("resumeUse", (messageId) => use.resumeUse(messageId)),

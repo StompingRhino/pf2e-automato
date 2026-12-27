@@ -83,6 +83,7 @@
       "visUntil": { "turn-end": "до конца хода", "next-turn-end": "до конца следующего хода", "attack": "до атаки" },
       "stepZone": "зона: {what}",
       "applyDone": "Применено",
+      "gmApplies": "Эффект применяет ведущий",
       "zone": "Зона",
       "zonePending": "ждёт создания",
       "zoneActive": "действует",

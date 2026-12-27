@@ -10,7 +10,7 @@ import { visionActive, zoneCells } from "./vision.mjs";
 import { hintsView, hintList } from "./hints.mjs";
 import { whenHuman } from "./predicate.mjs";
 import { isCounterGate } from "./hold.mjs";
-import { isActiveStep, activateOf, challengeSteps } from "./rules.mjs";
+import { isActiveStep, activateOf, challengeSteps, derivedSelfOnly } from "./rules.mjs";
 import { textOfMods } from "./inline-effect.mjs";
 
 const TEMPLATE = "modules/pf2e-automato/templates/chat-block.hbs";
@@ -222,6 +222,9 @@ export function buildViewModel(message, user, env = null) {
     };
   }
 
+  let owed = false;   // есть неприменённые последствия не на автора, кроме урона
+  const effects = (list) => list.some((a) => isActiveStep({ ...a, visibility: a.visibility && env.vision?.() !== false }));
+  const others = (list) => effects(list.filter((a) => !a.damage && (a.to ?? "target") !== "self"));
   // испытание
   const ck = on.check, ch = on.challenge ?? ck;   // check: бросает автор (checks.mjs), результаты и применение — общие
   if (ch) {
@@ -246,6 +249,8 @@ export function buildViewModel(message, user, env = null) {
       const seenTotal = seen || env.isOwner(key, use, user);   // бросок публичный: владельцу число оставляем
       const plan = seen ? steps.filter(planned(modeApply === "off")).map((a) => stepText(a, env, "target")) : [];
       if (imm) plan.push(t("checks.immunityPlan", { name: imm.label ?? use.item?.name ?? imm.slug }));
+      // скрытые итоги: судим по всем степеням и не гасим — исчезнувшая строка выдала бы результат
+      if (use.confidence === "low" && modeApply !== "off" && !state.counter?.reverted && (!resultsSeen || (!ap && !immune))) owed ||= r && resultsSeen ? others(steps) || !!imm : !!ch.immunity || DEGREES.some((d) => others(challengeSteps(ch, d)));
       return {
         key,
         name: use.targets?.find((x) => x.key === key)?.name ?? env.tokenName(key, use),
@@ -259,11 +264,11 @@ export function buildViewModel(message, user, env = null) {
         applied: ap && seen ? t("chat.applied", { degree: t(`chat.degree.${DEGREES[ap.degree]}`) }) : null,
         plan,
         canRoll: !r && !immune && modeChallenge !== "off" && !(modeChallenge === "auto" && !state.challenge?.rollTried?.[key] && (ck ? env.isActorPc && !env.isActorPc(use.actor) : env.isPc && !env.isPc(key, use))) && ck?.roll !== "system" && (ck ? (isGM || env.isActorOwner(use.actor, user)) : !env.toolbelt && (isGM || env.isOwner(key, use, user))),
-        canApply: isGM && !!r && !ap && !immune && !state.counter?.reverted && (steps.some((a) => isActiveStep({ ...a, visibility: a.visibility && env.vision?.() !== false })) || !!imm) && (modeApply === "button" || (modeApply === "auto" && (!!state.challenge?.autoTried?.[key] || deferred))),   // auto применяет сам; после попытки (сбой, «Отменить») кнопка возвращается
+        canApply: isGM && !!r && !ap && !immune && !state.counter?.reverted && (effects(steps) || !!imm) && (modeApply === "button" || (modeApply === "auto" && (!!state.challenge?.autoTried?.[key] || deferred))),   // auto применяет сам; после попытки (сбой, «Отменить») кнопка возвращается
         canUndo: isGM && !!ap,
         waiting: !r && !immune,
         // применять больше нечего: иммунная цель отработана без броска; при apply=off применение не требуем
-        settled: immune || !!state.counter?.reverted || (!!r && (!!ap || modeApply === "off" || !(steps.some((a) => isActiveStep({ ...a, visibility: a.visibility && env.vision?.() !== false })) || !!imm)))
+        settled: immune || !!state.counter?.reverted || (!!r && (!!ap || modeApply === "off" || !(effects(steps) || !!imm)))
       };
     });
     const dcKnown = ck || !showDc ? null : use.dc ?? ch.dc?.value ?? null;
@@ -274,7 +279,8 @@ export function buildViewModel(message, user, env = null) {
       dc: dcKnown != null ? t("chat.dc", { dc: dcKnown }) : null,
       dcUnknown: !ck && showDc && dcKnown == null ? t("chat.dcUnknown") : null,
       canSetDC: isGM && !allFar && (ck ? ck.vs?.dc != null : dcKnown == null) && isEmpty(state.challenge?.results),   // у проверки с фиксированной СЛ — ГМ правит её (Lingering Composition: СЛ по уровню существ)
-      toolbelt: ck ? (rows.length || allFar || !(isUse || isRoll) ? null : t(isRoll ? "checks.noTargetRoll" : "checks.noTargets")) : env.toolbelt ? t("chat.challengeOff") : null,
+      toolbelt: ck ? (rows.length || allFar || !(isUse || isRoll) ? null : t(isRoll ? "checks.noTargetRoll" : "checks.noTargets")) : env.toolbelt ? t("chat.challengeOff")
+        : use.needsTarget && !state.awaitingActions && !rows.length && !use.targets?.length ? t("checks.noTargets") : null,
       rows,
       canApplyAll: rows.some((r) => r.canApply),
       canUndoAll: rows.some((r) => r.canUndo),
@@ -317,8 +323,12 @@ export function buildViewModel(message, user, env = null) {
     if (applied.includes(key)) continue;
     if (env.mode(key === "zone" ? "zone" : "effect") === "off") continue;
     const text = describeStep(rule, key, env);
-    vm.derived.push({ key, text, title: t("chat.applyDerivedTitle", { text }), canApply: canAct });
+    vm.derived.push({ key, text, title: t("chat.applyDerivedTitle", { text }), canApply: isGM || (canAct && derivedSelfOnly(use)) });
+    const step = on.apply?.[key.slice(1)];   // "zone" -> undefined: не на автора
+    owed ||= key === "zone" || (!step?.damage && (step?.to ?? "self") !== "self");
   }
+  if (use.src === "markup" && use.hints?.possible?.length && !state.counter?.reverted) owed = true;   // «возможные» последствия модуль не применяет вовсе
+  if (!isGM && owed) vm.gmApplies = t("chat.gmApplies");   // у ведущего — кнопки
 
   if (isGM && use.src === "markup" && use.hints) {
     const hv = hintsView(use.hints, { condLabel: env.conditionLabel, degLabel: (d) => t(`chat.degree.${d}`).toLowerCase() });
@@ -328,7 +338,7 @@ export function buildViewModel(message, user, env = null) {
 
   if (isGM) vm.macroErrors = (state.macros?.errors ?? []).map((e) => `${e.key}: ${e.msg}`);
 
-  vm.empty = !(vm.warnings.length || vm.waiting || vm.awaitingRegion || vm.zone || vm.challenge || vm.useApply || vm.cast || vm.derived.length || vm.macroErrors.length);
+  vm.empty = !(vm.warnings.length || vm.waiting || vm.awaitingRegion || vm.zone || vm.challenge || vm.useApply || vm.cast || vm.derived.length || vm.macroErrors.length || vm.gmApplies || vm.hints?.length);
   return vm;
 }
 

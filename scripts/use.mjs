@@ -20,6 +20,7 @@ import { whisper, esc } from "./builtin/lib.mjs";
 import { cardButton } from "./card.mjs";
 import { spellDcOf } from "./familiar.mjs";
 import { strikeLinked } from "./strike-link.mjs";
+import { needsTarget } from "./builtin/impulse-gate.mjs";
 
 const CAST = "origin:action:slug:cast-a-spell";
 const CARD_TYPES = new Set(["consumable", "equipment", "spell", "weapon", "armor", "treasure", "backpack", "shield", "ammo"]);   // ammo: активация боеприпаса (Golden-Cased Bullet) — с карточки
@@ -68,6 +69,7 @@ export function buildSnapshot(i) {
   if (i.kind === "use" && i.awaitingActions && !i.yielded) state.awaitingActions = true;
   return {
     v: 1, kind: i.kind, rule, src: i.resolved.source, confidence: i.resolved.confidence,
+    ...(i.needsTarget && { needsTarget: true }),
     ...(((i.resolved.hints?.possible?.length ?? 0) + (i.resolved.hints?.excluded?.length ?? 0)) && { hints: { possible: i.resolved.hints.possible ?? [], excluded: i.resolved.hints.excluded ?? [] } }),   // подсказки разметки (только ГМу в чате)
     slug: i.resolved.slug ?? null, sourceUuid: i.resolved.sourceUuid ?? null,
     item: i.item, actor: i.actor ?? null, token: i.token ?? null,
@@ -139,6 +141,7 @@ function onPreCreateMessage(message, data, options, userId) {
   const yielded = compat.shouldYield(resolved.rule, { slug: resolved.slug, sourceUuid: resolved.sourceUuid }) ? "pf2e-automations" : null;
   const snapshot = buildSnapshot({
     kind, resolved, consume: isConsume(message), yielded, dc, targets, now: Date.now(),
+    needsTarget: needsTarget(item, resolved.rule.onUse, { linked: !!linked, source: resolved.source }),
     // варианты pf2e: ждать кнопку варианта и без макросов — окна нет, от варианта зависят цели
     awaitingActions: (modeOf("macro") !== "off" || pf2eVariants(item)) && !message.flags?.[MOD]?.cast?.actions && asksActions(origin, item?.system?.time?.value),
     item: { uuid: origin.uuid ?? null, name: item?.name ?? origin.name ?? "", type: origin.type ?? item?.type ?? null, sourceId: resolved.sourceUuid },
@@ -187,6 +190,7 @@ export function markFlat(targets, flatFailed) {
 export function activationUse({ item, resolved, onUse, dc, targets, rollOptions = [], activation, actor, token, content, now = Date.now() }) {
   const snapshot = buildSnapshot({
     kind: "use", activation: true, dc, targets, now, rollOptions, actor, token,
+    needsTarget: needsTarget(item, onUse, { source: resolved?.source }),
     resolved: { rule: { v: resolved?.rule?.v ?? 1, onUse }, source: resolved?.source, confidence: resolved?.confidence, slug: resolved?.slug, sourceUuid: resolved?.sourceUuid },
     item: { uuid: item.uuid, name: item.name, type: item.type, sourceId: resolved?.sourceUuid ?? null }
   });

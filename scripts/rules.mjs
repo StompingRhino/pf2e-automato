@@ -472,6 +472,12 @@ export function challengeSteps(ch, degree) {
   return base ? [base, ...own] : own;
 }
 
+/** Все ещё не применённые распознанные шаги low — на самого автора: тогда кнопка «Применить (распознано)» есть и у него, не только у ведущего. */
+export const derivedSelfOnly = (use) => {
+  const d = use?.state?.derived ?? {};
+  return (d.pending ?? []).filter((k) => !(d.applied ?? []).includes(k)).every((k) => k !== "zone" && (use.rule?.onUse?.apply?.[+k.slice(1)]?.to ?? "self") === "self");
+};
+
 /** Все шаги испытания (общий базовый урон + все степени byDegree). */
 export function allChallengeSteps(ch) {
   const base = challengeDamageStep(ch);

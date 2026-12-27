@@ -237,7 +237,7 @@ const LIVE = new Set([
   "daydream-trance",       // испытание Воли — своё, при попытке прекратить транс, а не цели при использовании
   "speak-to-inner-evils"   // испытание Воли — самого автора при критическом провале цели
 ]);
-const plain = (s) => String(s ?? "").replace(/@UUID\[[^\]]*\](\{([^}]*)\})?/g, "$2").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+export const plain = (s) => String(s ?? "").replace(/@UUID\[[^\]]*\](\{([^}]*)\})?/g, "$2").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
 
 /** Чистая: спасбросок по этой способности бросают позже или другие существа (по тексту, длительности и области). */
 export function savesLater(item, on, cardText = "") {

@@ -83,6 +83,7 @@
       "visUntil": { "turn-end": "until end of turn", "next-turn-end": "until end of next turn", "attack": "until attack" },
       "stepZone": "zone: {what}",
       "applyDone": "Applied",
+      "gmApplies": "The GM applies the effect",
       "zone": "Zone",
       "zonePending": "waiting to be created",
       "zoneActive": "active",

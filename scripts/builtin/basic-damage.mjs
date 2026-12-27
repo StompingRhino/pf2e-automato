@@ -4,14 +4,14 @@
 // Нанесение — по образцу pf2e applyDamageFromMessage, но по токенам карточки; откат штатной кнопкой pf2e (маркер в rollOptions) снимает отметку.
 // plans/plan-basic-damage.md, раздел «v2».
 import { L, MOD, DEGREES, queue, flagPath, isActiveGM, callGM, afterDice } from "../util.mjs";
-import { modeOf, effectiveMode } from "../settings.mjs";
+import { modeOf } from "../settings.mjs";
 import { esc, headOf, card, combatOf } from "./lib.mjs";
 import { EXTERNAL } from "../compat.mjs";
 import { alreadyApplied } from "./shield-block.mjs";
 import { damageMultiplier } from "../saves.mjs";
 import { isCounterGate } from "../hold.mjs";
-import { ruleDamageSteps, normFormula, dealModes } from "../damage-button.mjs";
-import { allChallengeSteps } from "../rules.mjs";
+import { ruleDamageSteps, normFormula, dealModes, savesLater, plain } from "../damage-button.mjs";
+import { allChallengeSteps, markupOf } from "../rules.mjs";
 
 const WINDOW = 200;   // сообщений назад: между карточкой и уроном бывают Удары и чужие броски
 const MULT_TEXT = { 0: "×0", 0.5: "×½", 1: "×1", 2: "×2" };
@@ -49,6 +49,52 @@ export function isBasicChallenge(rule, item) {
   if (!ch) return false;
   return ch.basic === true || (ch.basic == null && !!item?.system?.defense?.save?.basic);
 }
+
+const DAMAGE_LINK = /@Damage\[((?:[^\[\]]|\[[^\]]*\])*)\]/g;
+const persistentOnly = (f) => { const tags = [...f.matchAll(/\[([a-z,\s-]+)\]/g)]; return !!tags.length && tags.every((t) => t[1].includes("persistent")); };
+
+// low: тексты (английский оригинал), при которых урон не достаётся всем целям разом по одному броску
+const WAITS_GM = [
+  /\b(?:use|spend) a single action\b/i, /\bmake a (?:spell attack|(?:melee )?strike)\b/i, /\bif you hit\b/i, /\bas long as the strike\b/i,
+  /\bper level the creature\b/i, /\bfor creatures who are more than\b/i, /\byour choice of \d/i, /\bsustain/i,
+  /\b(?:chooses?|chosen|excluded?|currently|with the ability|not displaying|living|plants?)\b/i   // выбор варианта или целей — и вне областей
+];
+// область бьёт не всех, кто в ней: оговорка о цели
+const PICKY = /\b(?:living|undead|breathing|non-?[a-z]+)[ -](?:creature|target)s?\b|\benem(?:y|ies)\b|\ball(?:y|ies)\b/i;
+const tagsOf = (f) => [...f.matchAll(/\[([a-z,\s-]+)\]/g)].map((t) => t[1].split(",").map((x) => x.trim()));
+
+/** Один текст предмета: нет исключающих признаков, ссылки @Damage типизированы и не повторяются, источник урона один. */
+function clearText(text, data, area) {
+  const words = plain(text);
+  if (WAITS_GM.some((re) => re.test(words)) || (area && PICKY.test(words))) return false;
+  if ([...text.matchAll(/@Check\[(?:type:)?([a-z-]+)/g)].some((m) => !["fortitude", "reflex", "will"].includes(m[1]))) return false;
+  const links = [...text.matchAll(DAMAGE_LINK)].map((m) => squash(m[1].split("|")[0]));
+  if (new Set(links).size !== links.length || links.some((f) => f.includes("healing") || f.includes("untyped"))) return false;
+  const direct = links.filter((f) => { const tags = tagsOf(f); return !(tags.length && tags.every((t) => t.includes("persistent"))); });
+  if (direct.some((f) => !tagsOf(f).length)) return false;   // без типа — untyped
+  return direct.length + (data ? 1 : 0) <= 1 && new Set([...text.matchAll(/@Check\[(?:type:)?(fortitude|reflex|will)\b/g)].map((m) => m[1])).size <= 1;
+}
+
+/**
+ * Можно ли в auto нанести урон самим у правила low — только по положительному признаку: урон и basic-спасбросок в данных заклинания
+ * либо @Damage и basic @Check в одном предложении; и ни одной оговорки (позже, не всем, по выбору, лечение, повторное испытание).
+ */
+export function clearBasic(rule, item, rolls, lowWhy = []) {
+  const s = item?.system, on = rule?.onUse;
+  if (!s || item.type === "feat" || !isBasicChallenge(rule, item) || on.challenge.damageByDegree || rolls?.length !== 1) return false;
+  if (lowWhy.includes("second-save") || lowWhy.includes("affliction") || savesLater(item, on)) return false;
+  const data = Object.values(s.damage ?? {});
+  if (data.some((d) => d?.type === "untyped" || d?.kinds?.includes?.("healing") || d?.kinds?.has?.("healing"))) return false;
+  const en = String(markupOf(item) ?? "");
+  if (/[а-яё]/i.test(en)) return false;   // перевод без оригинала: оговорки не прочитать
+  const area = on.targets === "area" || !!s.area || en.includes("@Template[");
+  if (![...new Set([en, String(s.description?.value ?? "")])].every((text) => clearText(text, data.length > 0, area))) return false;
+  if (item.type === "spell" && data.length && s.defense?.save?.basic) return true;
+  return en.split(/(?<=[.!?])\s+|<\/p>|<br\s*\/?>|<hr\s*\/?>|<\/li>/).some((t) => t.includes("@Damage[") && /@Check\[(?:type:)?(?:fortitude|reflex|will)\b[^\]]*\bbasic\b/.test(t));
+}
+
+/** Урон ждёт ведущего: режим button, low без однозначности или область с тех пор поставили заново (старый бросок новым целям сам не уходит). */
+export const waitsGm = (use, link) => modeOf("apply") !== "auto" || (use.confidence === "low" && !link.clear) || (!!link.region && use.state?.area?.regionUuid !== link.region);
 
 /**
  * Таблица множителей урона по степени (массив по индексу степени) или null — урона по итогам нет. basic — ×2/×1/×½/×0; иначе у не-basic
@@ -167,7 +213,7 @@ export async function onMessage(dmg) {
   const linked = await link(dmg);
   const { onMessage: hints } = await import("./damaged.mjs");   // после связи (цели испытания) и до нанесения: иначе auto обгонит подсказку
   await hints(dmg).catch((e) => console.error(`${MOD} | builtin damaged`, e));
-  if (linked && effectiveMode("apply", linked) === "auto") await settle(dmg.id);
+  if (linked) await settle(dmg.id);   // режим и low без однозначного basic отсеет run
 }
 
 async function link(dmg) {
@@ -191,8 +237,9 @@ async function link(dmg) {
     // бросок по ссылке, чью формулу наносит само правило (опасная местность, продолжительный урон), — не урон заклинания: связывать нельзя, настоящий бросок потом не связался бы
     const it = dmg.item, rank = it?.rank ?? it?.system?.level?.value ?? 1, level = it?.system?.level?.value ?? rank;
     if (rollIsRuleDamage(dmg.rolls?.[0], ruleDamageSteps(use.rule, dealModes()), { resolve: (f) => resolveFormula(f, { rank, level, actorLevel: dmg.actor?.level ?? 1 }), normalize: damageNormalizer() })) return null;
+    const clear = use.confidence === "low" && clearBasic(use.rule, it, dmg.rolls, (await import("../rules.mjs")).resolveRule(it)?.hints?.lowWhy);
     await fresh.update({ [flagPath("use", "state", "basicDamage")]: { msg: dmg.id } });
-    await dmg.update({ [`flags.${MOD}.basicDamage`]: { card: fresh.id, done: {}, table } });
+    await dmg.update({ [`flags.${MOD}.basicDamage`]: { card: fresh.id, done: {}, table, ...(clear && { clear }), region: use.state?.area?.regionUuid ?? null } });
     return use;
   });
 }
@@ -221,7 +268,9 @@ async function run(dmgId, { manual = false, redo = false } = {}) {
   const targets = await challengeTargets(cardMsg);
   const results = use.state?.challenge?.results;
   const plan = planBasicDamage(results, targets.map((t) => t.key), link.done, { manual, table: link.table });
-  if (!manual && effectiveMode("apply", use) !== "auto") {   // button: сами не наносим, но о перебросе шепчем
+  const region = use.state?.area?.regionUuid;
+  if (!link.region && region) { await dmg.update({ [`flags.${MOD}.basicDamage.region`]: region }); link.region = region; }   // область поставили после броска
+  if (!manual && waitsGm(use, link)) {   // сами не наносим, но о перебросе шепчем
     await tellChanged(dmg, use, plan.changed, link.done);
     return { ok: true, applied: [] };
   }
@@ -383,8 +432,16 @@ export async function bind(message, html) {
   const link = linkOf(message), root = html instanceof HTMLElement ? html : html?.[0];
   if (!link || !root) return;
   guardButtons(message, root);   // у всех пользователей: игрок может нажать у своего токена
-  if (!game.user?.isGM) return;
   const cardMsg = game.messages.get(link.card), use = cardMsg?.flags?.[MOD]?.use, mode = modeOf("apply");
+  if (!game.user?.isGM) {   // без итогов: кому и сколько — не говорим
+    if (use && mode !== "off" && waitsGm(use, link) && !Object.keys(link.done ?? {}).length) {
+      const el = document.createElement("div");
+      el.className = "pf2e-automato paf-bd";
+      el.innerHTML = `<div class="paf-note">${esc(L("builtin.basicDamage.waitsGm"))}</div>`;
+      root.querySelector(".message-content")?.append(el);
+    }
+    return;
+  }
   const { challengeTargets } = await import("../saves.mjs");
   const keys = cardMsg ? (await challengeTargets(cardMsg)).map((t) => t.key) : [];   // те же цели, что у run
   const plan = planBasicDamage(use?.state?.challenge?.results, keys, link.done, { manual: true, table: link.table });
