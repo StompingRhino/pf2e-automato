@@ -32,6 +32,9 @@
 .paf-dialog .form-footer button:only-child:hover:not(:disabled), .paf-dialog .form-footer .paf-primary:hover:not(:disabled) { color: #fff; background: #7a1414; border-color: #7a1414; }
 .paf-dialog .form-footer .paf-ghost { background: transparent; border-color: transparent; color: #5b5048; }
 .paf-dialog .form-footer button:disabled { opacity: .5; cursor: not-allowed; }
+/* подсказка о реакции: кнопки столбцом, высота по тексту — «Использовать: {название}» бывает длинной */
+.paf-dialog.paf-stack .form-footer { flex-direction: column; }
+.paf-dialog.paf-stack .form-footer button { flex: none; width: 100%; height: auto; min-height: 32px; padding: 6px 12px; line-height: 1.3; white-space: normal; }
 
 /* Окно призыва (scripts/summon.mjs chooseDialog): поиск и «сколько» в строку, уровень сегментами, существа — плитками.
    Плитка: портрет в золотой рамке, название Eczar, признаки — тихие метки, уровень капителью справа. Выбор — белая плитка и рамка наведения. */

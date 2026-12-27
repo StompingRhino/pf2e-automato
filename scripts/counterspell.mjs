@@ -17,6 +17,7 @@ import { spellDcOf } from "./familiar.mjs";
 import { levelDc } from "./cast.mjs";
 import { messageTargets, esc, whisper } from "./builtin/lib.mjs";
 import { card } from "./card.mjs";
+import { expire } from "./reaction-hint.mjs";
 import { blockOptions, uniqueOptions, entriesOf } from "./slots.mjs";
 
 /** Окно решения владельцу: короче страховки hold.COUNTER_STUCK_MS (она перезапускается перед каждым кандидатом). */
@@ -141,7 +142,8 @@ export function slotChoices(owner, item, expend, message) {
   const want = sp === "any" ? () => true : sp === "same" ? (s) => !!slug && s.slug === slug : sp.slug ? (s) => s.slug === sp.slug : (s) => s.traits.includes(sp.trait);
   const rankOk = !expend.rank ? () => true : expend.rank === "same" ? (r) => r === target : (r) => r >= target;
   const label = (e, s, r) => L(e.mode === "prepared" ? "events.counter.payPrepared" : "events.counter.paySlot", { spell: s.name, rank: r, entry: e.name });
-  return uniqueOptions(blockOptions(entries, label, { want, rankOk, anyRank: sp === "any" }), (o) => `${o.entry}:${o.rank}`);
+  return uniqueOptions(blockOptions(entries, label, { want, rankOk, anyRank: sp === "any" }), (o) => `${o.entry}:${o.rank}`)
+    .map((o) => ({ ...o, short: L("events.counter.short", { rank: o.rank, entry: entries.find((e) => e.id === o.entry).name }) }));   // подпись кнопки — без заклинания
 }
 
 /* ---------- кандидаты ---------- */
@@ -244,13 +246,13 @@ export async function onCreate(message) {
 }
 
 /**
- * Ветка counterspell в events.execEntry: окно владельцу (его игрок, иначе ведущий) -> spend() реакции -> карточка проверки.
+ * Ветка counterspell в events.execEntry: подсказка реакции владельцу и ведущему (events.askHint) -> spend() реакции -> карточка проверки.
  * Модификатор — плоский mod записи либо статистика владельца (counteract / spell-attack / навык); СЛ — СЛ заклинания-триггера (ГМ правит кнопкой «СЛ»).
- * counter.expend: варианты ячейки (slotChoices) считаются перед окном (нет ни одного — тихий null: кандидат прождал очередь), игрок выбирает кнопкой/строкой окна,
+ * counter.expend: варианты ячейки (slotChoices) считаются перед окном (нет ни одного — тихий null: кандидат прождал очередь), игрок выбирает кнопкой,
  * ячейка тратится внутри spend(pay) раньше реакции; контр-ранг — counter.rank ?? ранг ячейки, проверка без mod/statistic — counteraction записи потраченной ячейки (check.entry).
  * -> id карточки проверки | null (отказ, закрытое окно, реакция недоступна, нет ячейки)
  */
-export async function run({ ev, owner, item, entry, key, spend, build, ask = apply.askChoice }) {
+export async function run({ ev, owner, item, entry, key, spend, build, ask = events.askHint }) {
   const cast = ev.message, spell = cast?.item, c = entry.counter, caster = ev.other;
   const held = () => hold.isCounterHold(game.messages.get(cast?.id));   // ГМ выпустил/отменил или сработала страховка, пока ждало окно — реакцию не тратим
   if (!held()) return null;
@@ -260,8 +262,9 @@ export async function run({ ev, owner, item, entry, key, spend, build, ask = app
   const cond = triggerText(item);
   const pay = choices?.length === 1 ? ` ${L("events.counter.expends", { what: choices[0].label })}` : choices ? ` ${L("events.counter.choose")}` : "";
   const prompt = `${L("events.counter.prompt", { item: item.name, spell: spellName, caster: caster?.name ?? "", rank: targetRank })}${pay}${cond ? ` ${L("events.counter.trigger", { text: cond })}` : ""}`;
-  const buttons = choices?.length > 1 ? choices.map((o) => ({ value: o.id, label: L("events.counter.pick", { what: o.label }) })) : [{ value: "yes", label: L("events.counter.use") }];
-  const yes = await ask(apply.ownerPlayer(owner), item.name, prompt, buttons, WINDOW_MS);
+  const variants = choices?.length > 1 ? { choices: choices.map((o) => ({ name: `${item.name} (${o.short})`, arg: o.id })) } : {};
+  const hint = { itemName: item.name, popup: prompt, cast: cast.id, ...variants };
+  const yes = await ask(owner, hint, WINDOW_MS);
   const pick = choices?.length > 1 ? choices.find((o) => o.id === yes) : choices?.[0];
   let paid = null;
   const payIt = async () => {   // свежие данные: выбранной ячейки могли лишить между окном и «да» — берём ту же пару (запись, ранг), иначе отказ до траты реакции
@@ -273,7 +276,11 @@ export async function run({ ev, owner, item, entry, key, spend, build, ask = app
     paid = o;
     return { op: "slotExpended", actor: owner.uuid, entry: o.entry, rank: o.rank, slot: o.slot ?? null, spell: o.spell, prev };
   };
-  if (yes == null || (choices && !pick) || !held() || !(await (choices ? spend(payIt, held) : spend()))) return null;
+  if (yes == null) return null;
+  let ok = false;
+  try { ok = !(choices && !pick) && held() && !!(await (choices ? spend(payIt, held) : spend())); }
+  finally { if (!ok) await events.refuseHint(hint.id); }   // и при исключении: «Использовано» без траты в чате не остаётся
+  if (!ok) return null;
   const counterRank = counterRankOf(c, owner) ?? paid?.rank;
   const dc = spellDcOf(spell) ?? levelDc(caster?.level ?? 0);   // нет записи колдовства (врождённое без записи) — СЛ по уровню, ГМ поправит
   // цель карточки остаётся владельцем (права строки проверки, сокеты и скрытые итоги — как у любой проверки автора); заклинатель — получатель to:"target", его токен лежит в state.counter.caster (saves.applyByDegree)
@@ -351,7 +358,15 @@ export async function revert(castId) {
   return n;
 }
 
+/** Сотворение решено помимо подсказки (ручные кнопки, страховка, удаление) — ждущая подсказка гаснет. */
+export async function onCastSettled(message, gone = false) {
+  if (isActiveGM() && (gone || !hold.isCounterHold(message))) await expire((x) => x.h.cast === message.id);
+}
+
 export function init() {
+  const fail = (e) => console.error(`${MOD} | counterspell.hint`, e);
+  Hooks.on("updateChatMessage", (m, ch) => { if (ch?.flags?.[MOD]?.gate) onCastSettled(m).catch(fail); });
+  Hooks.on("deleteChatMessage", (m) => { if (hold.isCounterHold(m)) onCastSettled(m, true).catch(fail); });
   Hooks.on("preCreateChatMessage", onPreCreate);
   Hooks.on("createChatMessage", (m) => { onCreate(m).catch((e) => console.error(`${MOD} | counterspell`, e)); });
 }

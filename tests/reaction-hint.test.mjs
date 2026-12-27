@@ -165,7 +165,7 @@ test("окно: кнопка на вариант, «Пропустить» ГМ�
   const m = shield(w, a, { choices: [{ name: "Блок" }, { name: "Блок (Вред)", arg: "e:s:1:0" }] });
   await fire("createChatMessage", m);
   const [first, second, skip] = apps.at(-1).options.buttons;
-  assert.deepEqual([first.class, second.class], ["paf-primary", ""]);
+  assert.deepEqual([first.class, second.class, apps.at(-1).options.classes], ["", "", ["paf-dialog", "paf-stack"]], "равноправные: без выделенного, столбцом");
   assert.equal(blurred, before + 1);
   second.callback(); await tick();
   assert.deepEqual(w.sent.at(-1), ["useShieldBlock", m.id, "e:s:1:0"]);

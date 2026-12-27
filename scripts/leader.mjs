@@ -29,7 +29,7 @@ export const whenSettled = () => settledP;
 /** fn вызывается при каждом переходе в лидеры (в т.ч. первом, после ready) — подхватить работу ушедшего лидера. */
 export const onLead = (fn) => { leadCb = fn; };
 function checkLead() {
-  const now = isLeader();
+  const now = isLeader() && !!globalThis.game?.user?.isActiveGM;   // и среди вкладок, и среди ведущих: «первый ушёл, второй уже в сети»
   if (now && !wasLead) leadCb?.();
   wasLead = now;
 }

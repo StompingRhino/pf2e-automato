@@ -102,6 +102,7 @@ export const HANDLERS = {
     return { owns: uuid ? ownsActor(await fromUuid(uuid), user) : false };
   }),
   skipHint: gm("skipHint", (messageId) => skipHint(messageId), "owner", async (user, messageId) => ({ owns: ownsActor(await fromUuid(hintIn(game.messages.get(messageId))?.actor ?? ""), user) })),
+  useEventHint: gm("useEventHint", (messageId, arg) => events.useHint(messageId, arg), "owner", async (user, messageId) => ({ owns: ownsActor(await fromUuid(hintIn(game.messages.get(messageId))?.actor ?? ""), user) })),
   claimStrike: gm("claimStrike", (messageId, alt) => claimStrike(messageId, !!alt), "owner", async (user, messageId) => ({ owns: ownsActor(await fromUuid(game.messages.get(messageId)?.flags?.[MOD]?.strike?.actor ?? ""), user) })),
   releaseStrike: gm("releaseStrike", (messageId) => releaseStrike(messageId), "owner", async (user, messageId) => ({ owns: ownsActor(await fromUuid(game.messages.get(messageId)?.flags?.[MOD]?.strike?.actor ?? ""), user) })),
   useDamaged: gm("useDamaged", (hintId) => damaged.useDamaged(hintId), "owner", async (user, hintId) => ({ owns: ownsActor(await fromUuid(game.messages.get(hintId)?.flags?.[MOD]?.damaged?.actor ?? ""), user) })),
@@ -177,7 +178,7 @@ Hooks.once("ready", async () => {
   // При каждом переходе в лидеры (первый — после ready, потом — когда прежний лидер закрыт/перезагружен): подхватить его работу.
   leader.onLead(async () => {
     if (!guardActiveGM()) return;
-    for (const step of [() => zone.reconcileZones(), () => areaCleanup.sweepAreas(), () => use.resumePending({ maxAgeMinutes: S.get("resumeMinutes") }), () => affliction.sweep(), () => sustain.sweep(game.combat), () => failed.sweep(), () => hold.sweepCounter()]) {
+    for (const step of [() => zone.reconcileZones(), () => areaCleanup.sweepAreas(), () => use.resumePending({ maxAgeMinutes: S.get("resumeMinutes") }), () => affliction.sweep(), () => sustain.sweep(game.combat), () => failed.sweep(), () => hold.sweepCounter(), () => events.sweepHints()]) {
       try { await step(); }
       catch (e) { if (String(e?.message).startsWith("not implemented")) debug(e.message); else console.error(`${MOD} | ready`, e); }   // пока куски не готовы — заглушки
     }

@@ -6,6 +6,7 @@ const settings = {};
 let msgs, uuids, created, dialogs, now = 1_000_000;
 const setDeep = (o, path, v) => { const ks = path.split("."), last = ks.pop(); ks.reduce((a, k) => (a[k] ??= {}), o)[last] = v; };
 globalThis.game = {
+  users: [],
   user: { isActiveGM: true, id: "gm" },
   settings: { get: (_m, k) => settings[k] },
   i18n: { localize: (k) => k, format: (k) => k },
@@ -21,7 +22,14 @@ globalThis.fromUuidSync = (u) => uuids.get(u) ?? null;
 globalThis.foundry = { applications: { api: { DialogV2: { wait: async (c) => { dialogs.shown.push(c.content); return dialogs.pick == null ? null : { action: "ok", form: { choice: String(dialogs.pick) } }; } } } },
   data: { regionBehaviors: { RegionBehaviorType: class {} }, fields: new Proxy({}, { get: () => class {} }) }, utils: { escapeHTML: (s) => String(s), deepClone: (o) => structuredClone(o), setProperty: setDeep, getProperty: (o, p) => p.split(".").reduce((x, k) => x?.[k], o) } };
 globalThis.CONFIG = { PF2E: {}, Canvas: { polygonBackends: { move: { testCollision: () => false } } } };
-globalThis.ChatMessage = { create: async (d) => { const m = { id: `H${created.length + 1}`, ...d, async delete() { msgs.delete(this.id); } }; created.push(m); msgs.set(m.id, m); return m; }, getSpeaker: () => ({}), getWhisperRecipients: () => [] };
+// подсказка реакции (events.askHint): dialogs.pick отвечает за игрока — null = «Пропустить»
+const answerHint = async (d) => {
+  dialogs.shown.push(d.content); await dialogs.before?.();
+  const m = { ...d, id: `Q${dialogs.shown.length}`, async update() {} };
+  Object.assign(m.flags[MOD].eventHint, dialogs.pick == null ? { state: "skipped" } : { state: "used", pick: "yes" });
+  msgs.set(m.id, m); return m;
+};
+globalThis.ChatMessage = { create: async (d) => { if (d.flags?.[MOD]?.eventHint) return answerHint(d); const m = { id: `H${created.length + 1}`, ...d, async delete() { msgs.delete(this.id); } }; created.push(m); msgs.set(m.id, m); return m; }, getSpeaker: () => ({}), getWhisperRecipients: () => [] };
 
 const { MOD, useTargetOverride } = await import("../scripts/util.mjs");
 const lib = await import("../scripts/builtin/lib.mjs");

@@ -6,6 +6,7 @@ const settings = {};
 let msgs, uuids, created, dialogs, flags, now;
 const setDeep = (o, path, v) => { const ks = path.split("."), last = ks.pop(); ks.reduce((a, k) => (a[k] ??= {}), o)[last] = v; };
 globalThis.game = {
+  users: [],
   user: { isActiveGM: true, id: "gm" },
   settings: { get: (_m, k) => settings[k] },
   i18n: { localize: (k) => k, format: (k) => k },
@@ -22,7 +23,15 @@ globalThis.fromUuidSync = (u) => uuids.get(u) ?? null;
 globalThis.foundry = { applications: { api: { DialogV2: { wait: async (c) => { dialogs.shown.push(c.content); await dialogs.before?.(); return dialogs.pick == null ? null : { action: "ok", form: { choice: String(dialogs.pick) } }; } } } },
   data: { regionBehaviors: { RegionBehaviorType: class {} }, fields: new Proxy({}, { get: () => class {} }) }, utils: { escapeHTML: (s) => String(s), deepClone: (o) => structuredClone(o), setProperty: setDeep, getProperty: (o, p) => p.split(".").reduce((x, k) => x?.[k], o) } };
 globalThis.CONFIG = { PF2E: {}, Canvas: { polygonBackends: { move: { testCollision: () => false } } } };
-globalThis.ChatMessage = { create: async (d) => { const m = { id: `H${created.length + 1}`, ...d, async delete() { msgs.delete(this.id); } }; created.push(m); msgs.set(m.id, m); return m; }, getSpeaker: () => ({}), getWhisperRecipients: () => [] };
+// подсказка реакции (events.askHint): dialogs.pick отвечает за игрока — null = «Пропустить»
+let hints = [];
+const answerHint = async (d) => {
+  dialogs.shown.push(d.content); hints.push(d.flags[MOD].eventHint); await dialogs.before?.();
+  const m = { ...d, id: `Q${dialogs.shown.length}`, async update(u) { for (const [k, v] of Object.entries(u)) setDeep(m, k, v); } };
+  Object.assign(m.flags[MOD].eventHint, dialogs.pick == null ? { state: "skipped" } : { state: "used", pick: "yes" });
+  msgs.set(m.id, m); return m;
+};
+globalThis.ChatMessage = { create: async (d) => { if (d.flags?.[MOD]?.eventHint) return answerHint(d); const m = { id: `H${created.length + 1}`, ...d, async delete() { msgs.delete(this.id); } }; created.push(m); msgs.set(m.id, m); return m; }, getSpeaker: () => ({}), getWhisperRecipients: () => [] };
 
 const { MOD } = await import("../scripts/util.mjs");
 const rules = await import("../scripts/rules.mjs");
@@ -38,7 +47,7 @@ const EFF = "Compendium.pf2e.spell-effects.Item.RfCEHpMoEAZvB9IZ";
 
 beforeEach(() => {
   Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", useToolbeltTargetHelper: false, yieldToAutomations: false, resumeMinutes: 30 });
-  msgs = new Map(); uuids = new Map(); created = []; dialogs = { shown: [], pick: 0 }; flags = {}; now = 1_000_000;
+  msgs = new Map(); uuids = new Map(); created = []; hints = []; dialogs = { shown: [], pick: 0 }; flags = {}; now = 1_000_000;
   globalThis.game.combat = null;
   Date.now = () => now;
 });
@@ -188,12 +197,12 @@ test("трата после подтверждения: реакцию потр�
 });
 
 test("кандидаты: без жертвы, лежащих, союзников и дальше 60 фт; нет кандидатов — окна и траты нет", async () => {
-  const w = world(); startCombat(w.rogue);
+  const w = world(); startCombat(w.rogue); mkActor("second", { x: 4 });
   await run(dmgMsg(w));
-  const html = dialogs.shown[0];
+  const html = dialogs.shown[1];   // [0] — подсказка реакции
   assert.ok(html.includes("near"));
   for (const x of [w.victim, w.dead, w.far, w.friend]) assert.equal(html.includes(x.name), false, x.name);
-  scene.tokens.splice(scene.tokens.findIndex((t) => t.actor === w.near), 1);
+  for (const t of scene.tokens.filter((t) => t.actor === w.near || t.actor.name === "second")) scene.tokens.splice(scene.tokens.indexOf(t), 1);
   now += 10_000; globalThis.game.combat.round = 2;
   const before = asked();
   await run(dmgMsg(w, { origin: "Item.z" }));
@@ -281,8 +290,9 @@ test("кандидаты: враг с иммунитетом проверки о
   const imm = ENTRY.check.immunity;
   w.near.items = [{ type: "effect", system: { context: { origin: { actor: w.rogue.uuid } } }, flags: { [MOD]: { immunity: { slug: imm.slug } } }, _stats: {} }];
   const b = mkActor("second", { x: 4 });
+  mkActor("third", { x: 4 });
   await run(dmgMsg(w));
-  const html = dialogs.shown[0];
+  const html = dialogs.shown[1];
   assert.equal(html.includes("near"), false);
   assert.ok(html.includes("second") && b);
 });
@@ -319,4 +329,27 @@ test("валидатор: cost без шагов apply (только challenge) 
   assert.equal(validate({ v: 1, onEvent: [{ on: "damage-taken", side: "origin", cost: "reaction", challenge: ch }] }).ok, false);
   const opt = { to: "self", choose: { from: "options", options: ["a", "b"] } };
   assert.equal(validate({ v: 1, onEvent: [{ on: "damage-taken", side: "origin", cost: "reaction", apply: [opt] }] }).ok, false);
+});
+
+test("реакция с выбором: «Пропустить» — окна цели нет; одна цель — берётся без окна; отмена выбора не тратит и гасит «Использовано»", async () => {
+  const w = world(); startCombat(w.rogue);
+  dialogs.pick = null;
+  await run(dmgMsg(w));
+  assert.deepEqual([asked(), w.rogue._flags.reactionSpent], [1, undefined]);
+  dialogs.pick = 0; now += 6000;
+  await run(dmgMsg(w, { origin: "Item.one" }));
+  assert.equal(asked(), 2, "только подсказка: цель одна");
+  assert.ok(w.rogue._flags.reactionSpent);
+  delete w.rogue._flags.reactionSpent; now += 6000; mkActor("second", { x: 4 });
+  dialogs.before = async () => { dialogs.before = () => { dialogs.pick = null; }; };   // подсказку приняли, окно цели закрыли
+  await run(dmgMsg(w, { origin: "Item.two" }));
+  assert.deepEqual([asked(), w.rogue._flags.reactionSpent], [4, undefined]);
+  assert.equal(msgs.get("Q3").flags[MOD].eventHint.state, "expired");
+  assert.equal(hints.at(-1).free, false);
+});
+
+test("free доезжает до подсказки", async () => {
+  const w = world(ENTRY, { legendary: true }); startCombat(w.rogue);
+  await run(dmgMsg(w));
+  assert.equal(hints[0].free, true);
 });

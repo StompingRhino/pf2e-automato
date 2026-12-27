@@ -1,7 +1,7 @@
 // 0.5g3: onEvent — правило на предмете актёра (черта, эффект, снаряжение) срабатывает по событию: бросок, урон, ход, эффект, сотворение. plan.md §1.1b.
 // Исполняет только активный ГМ. Шаги идут через apply.applyOps на сообщении-двойнике (в чат не пишется): снимок use и запись ops живут в нём,
 // а в самом сообщении события — только свой флаг `events` (журнал для переброса). Испытание (challenge) получает свою карточку со снимком use — дальше всё как у onUse.
-import { MOD, L, DEGREES, flagPath, guardActiveGM, queue, debug, afterDice } from "./util.mjs";
+import { MOD, L, DEGREES, flagPath, isActiveGM, guardActiveGM, queue, debug, afterDice } from "./util.mjs";
 import { modeOf, rev } from "./settings.mjs";
 import * as compat from "./compat.mjs";
 import * as rules from "./rules.mjs";
@@ -9,6 +9,7 @@ import * as apply from "./apply.mjs";
 import { testPredicate } from "./predicate.mjs";
 import { useKindOf, buildSnapshot } from "./use.mjs";
 import { card } from "./card.mjs";
+import { defineHint, hintButtons, closePrompt } from "./reaction-hint.mjs";
 import { messageTargets, esc, combatOf, whisper, useOnce, ownerQueue } from "./builtin/lib.mjs";
 import * as sustain from "./sustain.mjs";
 import { familiarsOf, familiarToken, familiarDown, spellDcOf } from "./familiar.mjs";
@@ -231,6 +232,94 @@ const remember = (key) => { if (fired.size > 2000) fired.clear(); fired.add(key)
 
 const safeDoc = async (uuid) => { try { return uuid ? await fromUuid(uuid) : null; } catch { return null; } };
 
+/* ---------- подсказка реакции (событие и контрзаклинание) ---------- */
+
+const HINT_MS = 120_000;
+const asking = new Map();   // id подсказки, чей ответ ждёт эта вкладка -> разбудить ждущего (хуки update/deleteChatMessage)
+const wakeHint = (m) => asking.get(m.id)?.();
+
+defineHint("eventHint", {
+  popup: (m) => m.flags[MOD].eventHint.popup,
+  use: "useEventHint",
+  costs: (h) => !h.free,
+  queue: (h) => `event-hint:${h.actor}`   // своя: ответ не должен стоять за ownerQueue (в ней ждут решения damaged)
+});
+
+/**
+ * Карточка реакции (+ окно, reaction-hint.mjs) ведущему и владельцам; ждёт, пока её решат. hint: { itemName, popup, choices?: [{name, arg}], free?, cast? }.
+ * -> arg выбранного варианта ("yes", если вариант один) | null (пропуск, гашение, срок ms, карточка удалена). hint.id — id карточки (для refuseHint).
+ * Таймер один, на срок: цепочки коротких таймеров в скрытой вкладке тормозятся.
+ */
+export async function askHint(owner, hint, ms = HINT_MS) {
+  const h = { actor: owner.uuid, state: "pending", ms, ...hint };
+  const msg = await ChatMessage.create({
+    content: card(esc(h.popup), hintButtons(h), { title: esc(h.itemName), icon: "fa-bolt" }),
+    whisper: game.users.filter((u) => u.isGM || owner.testUserPermission?.(u, "OWNER")).map((u) => u.id),
+    speaker: ChatMessage.getSpeaker?.({ actor: owner }), flags: { [MOD]: { eventHint: h } }
+  });
+  if (!msg) return null;
+  hint.id = msg.id;
+  let wake, timer;
+  asking.set(msg.id, () => wake?.());
+  try {
+    for (const end = Date.now() + ms; ;) {
+      const woken = new Promise((r) => { wake = r; });
+      const m = game.messages.get(msg.id), now = m?.flags?.[MOD]?.eventHint;
+      if (now?.state !== "pending") return now?.state === "used" ? now.pick : null;
+      if (Date.now() >= end) { await closePrompt(m, "expired"); continue; }   // ответ мог опередить: перечитываем
+      clearTimeout(timer);
+      timer = setTimeout(wake, end - Date.now());
+      await woken;
+    }
+  } finally { clearTimeout(timer); asking.delete(msg.id); }
+}
+
+/** Ответ дан, а траты не вышло (или выбор цели отменён): в чате не «Использовано». */
+export async function refuseHint(messageId) {
+  const m = game.messages.get(messageId);
+  if (m?.flags?.[MOD]?.eventHint?.state === "used") await m.update({ [flagPath("eventHint", "state")]: "expired" });
+}
+
+/** Ждёт ли кто-то ответа: эта вкладка либо другой ведущий в сети, чей срок ещё не вышел (подсказка — его сообщение). */
+const awaited = (m, h) => asking.has(m.id) || (!!m.author?.isGM && m.author.active && m.author.id !== game.user.id && Date.now() - (m.timestamp ?? 0) < h.ms);
+
+async function releaseHeld(castId) {
+  const cast = castId && game.messages.get(castId);
+  if (cast && hold.isCounterHold(cast) && !hold.hostOf(cast)) await hold.resolveManual(castId, "release");
+}
+
+/** Сокет useEventHint: решение пишется в карточку, трату и шаги делает ждущий в askHint. Повторное нажатие — ничего. */
+export async function useHint(messageId, arg) {
+  const actor = game.messages.get(messageId)?.flags?.[MOD]?.eventHint?.actor;
+  let lost = null;
+  const res = await queue(`event-hint:${actor}`, async () => {
+    const m = game.messages.get(messageId), h = m?.flags?.[MOD]?.eventHint;
+    if (h?.state !== "pending") return { ok: true, skipped: true };
+    if (!awaited(m, h)) {
+      lost = h;
+      await m.update({ [flagPath("eventHint", "state")]: "expired" });
+      return { ok: false, reason: "lost", error: L("events.reaction.lost") };
+    }
+    const pick = h.choices ? h.choices.find((c) => c.arg === arg)?.arg : "yes";
+    if (!pick) return { ok: false, reason: "gone" };
+    await m.update({ [flagPath("eventHint", "state")]: "used", [flagPath("eventHint", "pick")]: pick });
+    return { ok: true };
+  });
+  if (lost) await releaseHeld(lost.cast);   // вне очереди: выпуск прогоняет диспетчеры, а те могут открыть новую подсказку того же актёра
+  return res;
+}
+
+/** Новый ведущий: ответа на эти подсказки уже никто не ждёт (перезагрузка) — гасим и выпускаем удержанное ими сотворение. */
+export async function sweepHints() {
+  if (!isActiveGM()) return;
+  for (const m of [...game.messages.contents]) {
+    const h = m.flags?.[MOD]?.eventHint;
+    if (h?.state !== "pending" || awaited(m, h)) continue;
+    await closePrompt(m, "expired");
+    await releaseHeld(h.cast);
+  }
+}
+
 /**
  * Одна запись onEvent для владельца. ev: { id (сообщение/событие), message?, options:Set, degree?, total?, actor, other, otherToken? }.
  * -> журнал { key, recs:[{tk, ops}], host? } | null (уже исполнялось / нечего).
@@ -280,7 +369,7 @@ async function execEntry(ev, owner, { item, rule }, { i, entry }, sink, free) {
     targets: other ? [{ key: tk, uuid: otherToken?.uuid ?? other.uuid, name: otherToken?.name ?? other.name, pc: !!other.hasPlayerOwner }] : []
   });
 
-  // реакция: тратится только после подтверждения (первый шаг choose либо окно да/нет) и повторной проверки; откат записи возвращает флаг (op reactionSpent)
+  // реакция: тратится только после подтверждения (подсказка, затем выбор шага choose) и повторной проверки; откат записи возвращает флаг (op reactionSpent)
   const picks = { opts: new Set(), actor: null, effect: null };
   let spent = !entry.cost, halt = false;
   // pay (контрзаклинание с ячейкой) -> операция slotExpended | null: ячейка тратится раньше реакции (pf2e сам предупредит при неудаче, а потерянная реакция хуже потерянной ячейки);
@@ -321,24 +410,26 @@ async function execEntry(ev, owner, { item, rule }, { i, entry }, sink, free) {
     // picks — общий на запись выбор шагов choose: шаги идут по одному (свой applyOps), а выбор нужен следующим
     const ctx = { scope: "apply", centre: ev.centre ?? null, skipPick: entry.cost ? { uuids: [other?.uuid], alive: true, immune: entry.check?.immunity ? (a) => hasImmunity(a, entry.check.immunity, owner.uuid) : null } : null, originActor: owner, originToken: ownerToken, originItem: item, rollOptions: [...ev.options], holdMessage: entry.hold ? ev.message : null, notes: !entry.challenge, degree: ev.degree, total: ev.total, picks, ...(other && { target: otherToken ?? other }) };
     const { mine, theirs } = splitSteps(entry);
-    if (entry.cost && !mine.some((s) => s.choose)) {   // выбора нет — подтверждение окном да/нет
-      const chooser = apply.chooserOf(ev.message, owner) ?? (ev.message?.author ? null : apply.ownerPlayer(owner));
-      const yes = await apply.askChoice(chooser, item.name, L(free ? "events.reaction.promptFree" : "events.reaction.prompt", { item: item.name }), [{ value: "yes", label: L(free ? "events.reaction.useFree" : "events.reaction.use") }]);
-      if (yes == null || !(await spend())) halt = true;
-    }
-    const run = async (tkey, steps, offset) => {
-      for (const [j, step] of steps.entries()) {   // по одному шагу: у каждого свой stepKey, а значит свой meta.key
-        if (halt) return;
-        // способность фамильяра: закрытое окно выбора существа обрывает запись (второго окна WF01 нет)
-        const pc = steps[j - 1]?.choose;
-        if (ev.familiar && pc && pc.from !== "options" && !(pc.from === "conditions" ? picks.effect : picks.actor)) return;   // и пустой выбор эффекта обрывает запись
-        const ops = await apply.applyOps(twin, tkey, [step], { ...ctx, stepKey: `${i}.${offset + j}`, next: steps[j + 1] });
-        if (ops.length) res.recs.push({ tk: tkey, ops });
-        if (!spent && step.choose && !(picks.actor && await spend())) halt = true;   // окно закрыто или реакцию успели потратить: остальное не исполняется
-      }
-    };
-    await run("self", mine, 0);
-    if (other && theirs.length) await run(tk, theirs, mine.length);
+    // реакция: сначала «Использовать / Пропустить», потом выбор цели (если он есть); тратится после выбора
+    const hint = entry.cost ? { itemName: item.name, popup: L(free ? "events.reaction.promptFree" : "events.reaction.prompt", { item: item.name }), free } : null;
+    const pick = mine.findIndex((s) => s.choose && s.choose.from !== "options" && s.choose.from !== "conditions");
+    try {
+      if (hint && pick >= 0 && !apply.chooseList(mine[pick].choose, { selfActor: owner, targetDoc: ctx.target, originToken: ownerToken, ctx, next: mine[pick + 1] }).length) halt = true;   // выбирать не из кого — не спрашиваем
+      else if (hint && ((await askHint(owner, hint)) == null || (pick < 0 && !(await spend())))) halt = true;
+      const run = async (tkey, steps, offset) => {
+        for (const [j, step] of steps.entries()) {   // по одному шагу: у каждого свой stepKey, а значит свой meta.key
+          if (halt) return;
+          // способность фамильяра: закрытое окно выбора существа обрывает запись (второго окна WF01 нет)
+          const pc = steps[j - 1]?.choose;
+          if (ev.familiar && pc && pc.from !== "options" && !(pc.from === "conditions" ? picks.effect : picks.actor)) return;   // и пустой выбор эффекта обрывает запись
+          const ops = await apply.applyOps(twin, tkey, [step], { ...ctx, stepKey: `${i}.${offset + j}`, next: steps[j + 1] });
+          if (ops.length) res.recs.push({ tk: tkey, ops });
+          if (!spent && step.choose && !(picks.actor && await spend())) halt = true;   // окно закрыто или реакцию успели потратить: остальное не исполняется
+        }
+      };
+      await run("self", mine, 0);
+      if (other && theirs.length) await run(tk, theirs, mine.length);
+    } finally { if (hint && !spent) await refuseHint(hint.id); }   // и при исключении: «Использовано» без траты в чате не остаётся
     // use: обычная карточка предмета (область, спасброски, «Урон», эффекты); у неё нет state.event — события урона у задетых соседей не гасятся (цепь взрывов)
     // страховка от цикла: событие от сообщения этого же предмета (урон от собственного взрыва) его не использует. Цели карточки — источник урона (у смерти не сам мертвец), у хода — владелец
     if (entry.use && spent && !halt && ev.message?.flags?.pf2e?.origin?.uuid !== item.uuid) {
@@ -873,6 +964,8 @@ export function init() {
   hold.replayers.add(onMessage);
   sustain.sustained.add((e) => onSustain(e));
   Hooks.on("createChatMessage", (m) => { onMessage(m).catch((e) => console.error(`${MOD} | events`, e)); });
+  Hooks.on("updateChatMessage", wakeHint);
+  Hooks.on("deleteChatMessage", wakeHint);
   Hooks.on("deleteChatMessage", (m) => { try { onDeleteMessage(m); } catch (e) { console.error(`${MOD} | events.onDelete`, e); } });
   Hooks.on("updateChatMessage", (m, ch) => { onUpdateMessage(m, ch).catch((e) => console.error(`${MOD} | events.update`, e)); });
   const onNear = (on) => (c, e) => nearTurn(on, c, e).catch((err) => console.error(`${MOD} | near ${on}`, err));

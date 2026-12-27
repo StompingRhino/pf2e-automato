@@ -123,6 +123,7 @@ a.inline-check.paf-check-text > i { display: none; }
 .paf-card .paf-note p { margin: 0 0 0.4em; }
 .paf-card .paf-note p:last-child { margin-bottom: 0; }
 .paf-card .paf-card-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5em, 1fr)); gap: 6px; padding: 0 10px 10px; }
+.paf-card .paf-card-actions:has([data-af-reaction]) { grid-template-columns: 1fr; }   /* как в окне: название способности в полкнопки не помещается */
 .paf-card .paf-card-actions .paf-dc-input {
   grid-column: 1 / -1; order: -1; width: 100%; height: 30px; margin: 0; padding: 0 8px; box-sizing: border-box;
   font: inherit; color: #2a2420; background: #fff; border: 1px solid #baa991; border-radius: 3px;

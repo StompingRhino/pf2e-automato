@@ -31,9 +31,10 @@ export function hintIn(message) {
 
 const choicesOf = (h) => h.choices ?? [{ name: h.itemName }];
 const useLabel = (c) => L("reactions.use", { name: c.name });
+const useClass = (h) => (choicesOf(h).length > 1 ? "" : "paf-primary");   // равноправные варианты не выделяются (DESIGN.md)
 
 /** Пара кнопок карточки: «Использовать: …» на каждый вариант и «Пропустить». */
-export const hintButtons = (h) => choicesOf(h).map((c, i) => cardButton(`data-af-reaction="use"${c.arg ? ` data-af-arg="${esc(c.arg)}"` : ""}`, esc(useLabel(c)), i ? "" : "paf-primary")).join("")
+export const hintButtons = (h) => choicesOf(h).map((c) => cardButton(`data-af-reaction="use"${c.arg ? ` data-af-arg="${esc(c.arg)}"` : ""}`, esc(useLabel(c)), useClass(h))).join("")
   + cardButton('data-af-reaction="skip"', L("reactions.skip"), "paf-ghost");
 
 /** Нажатие из чата или окна. -> true: решение принято. */
@@ -140,12 +141,12 @@ function showWindow(message) {
   const { DialogV2 } = foundry.applications.api;
   const app = new DialogV2({
     window: { title: L("chat.reaction.windowTitle"), minimizable: false },
-    classes: ["paf-dialog"],
+    classes: ["paf-dialog", "paf-stack"],
     position: { width: 340, left: Math.max(0, innerWidth - 340 - 320), top: Math.max(0, innerHeight - 190 - 120 * windows.size) },   // не накладывать друг на друга
     modal: false,
     content: `<p>${esc(text)}</p>`,
     buttons: [
-      ...choicesOf(x.h).map((c, i) => ({ action: `use-${i}`, label: useLabel(c), class: i ? "" : "paf-primary", callback: () => { decide(message, "use", c.arg); } })),
+      ...choicesOf(x.h).map((c, i) => ({ action: `use-${i}`, label: useLabel(c), class: useClass(x.h), callback: () => { decide(message, "use", c.arg); } })),
       { action: "skip", label: L("reactions.skip"), class: "paf-ghost", default: true, callback: () => { if (skipDecides(message, game.user)) decide(message, "skip"); } }
     ]
   });

@@ -11,12 +11,11 @@
       "counter": {
         "prompt": "\"{item}\": counter \"{spell}\" ({caster}, rank {rank})? Spends the reaction.",
         "trigger": "Ability condition: {text}",
-        "use": "Counter the spell",
         "expends": "Will expend: {what}.",
         "choose": "Choose what to expend.",
-        "pick": "{what}",
         "payPrepared": "prepared spell \"{spell}\" (rank {rank}, {entry})",
         "paySlot": "rank {rank} spell slot ({entry})",
+        "short": "rank {rank}, {entry}",
         "noSlot": "\"{item}\": no suitable spell slot is left, the reaction was not spent.",
         "noEntry": "\"{name}\" cannot counter spells: the actor has no spellcasting entry, and the counteract check is taken from it. Add a spellcasting entry or set a flat modifier (mod) in the rule.",
         "rerollYes": "\"{item}\": after the reroll (result {total}) \"{spell}\" is now countered, but the cast was already resolved otherwise. Press Cancel on the cast card.",
@@ -29,7 +28,7 @@
         "resultYes": "\"{item}\": {detail}\"{spell}\" is countered.",
         "resultNo": "\"{item}\": {detail}\"{spell}\" is not countered."
       },
-      "reaction": { "prompt": "\"{item}\": use the reaction?", "use": "Use the reaction", "promptFree": "\"{item}\": apply (no reaction spent)?", "useFree": "Apply" },
+      "reaction": { "lost": "The moment has passed: nothing is waiting for this answer.", "prompt": "\"{item}\": use the reaction?", "promptFree": "\"{item}\": apply (no reaction spent)?" },
       "linger": "\"{item}\": {target} attempts a check; the DC is set by the highest-level creature of the composition: allies in its area or its targets, {n} creature(s) (for compositions aimed at enemies, e.g. Dirge of Doom, allies count). The GM may change the DC."
     },
     "hold": {

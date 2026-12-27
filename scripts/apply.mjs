@@ -591,6 +591,17 @@ const DAMAGE_ONLY = new Set(DAMAGE_TYPES.filter((t) => t !== "poison" && t !== "
 /** Чистая: невосприимчив ли получатель к чертам источника (иммунитеты pf2e — по типу, напр. "mental"); damage — шаг урона (persistent), иначе иммунитет к чистому типу урона не в счёт. */
 export const immuneToTraits = (immunities = [], traits = [], damage = false) => immunities.some((i) => traits.includes(i.type ?? i) && (damage || !DAMAGE_ONLY.has(i.type ?? i)));
 
+/** Кандидаты шага choose по существам (и проверка реакции «есть ли из кого выбирать» до подсказки, events.execEntry). */
+export function chooseList(c, { selfActor, targetDoc = null, originToken, ctx, next = null }) {
+  const centre = c.of === "target" ? targetDoc : ctx.centre ?? originToken;   // of:"target" — расстояние от цели броска/карточки; ctx.centre — токен фамильяра (side:"familiar")
+  const skip = ctx.skipPick;   // запись-реакция: без жертвы события и без лежащих на 0 ОЗ
+  const any = c.from === "creatures";   // любое существо: автор — кандидат сам; центр отсчёта (сам фамильяр) никогда
+  return alliesIn(selfActor, centre, c.range ?? null, any ? "any" : c.from === "enemies" ? "isEnemyOf" : "isAllyOf", any || !!c.withSelf)
+    .filter((a) => !(ctx.centre && a.uuid === centre?.actor?.uuid) && (!c.where || whenPasses(c.where, new Set(a.getRollOptions?.() ?? []))))
+    .filter((a) => !(next?.choose?.from === "conditions") || (prolongable(a).length && !immuneToTraits(a.attributes?.immunities, ["curse"])))   // за выбором существа идёт выбор состояния: только те, у кого есть что продлевать; WF11 — проклятие, иммунные к curse не кандидаты
+    .filter((a) => !skip || (!skip.uuids.includes(a.uuid) && !(skip.alive && (a.hitPoints?.value ?? a.system?.attributes?.hp?.value) <= 0) && !skip.immune?.(a)));
+}
+
 /** Выбор в окнах ChoiceSet делает автор сообщения, если это онлайн-владелец актёра-источника или другой ГМ-аккаунт; иначе — текущий ГМ (sharedDialog). */
 export function chooserOf(message, originActor) {
   const u = message?.author, me = globalThis.game?.user?.id;
@@ -721,15 +732,10 @@ export async function applyOps(message, tokenKey, steps, ctx = {}) {
           const many = eff && prolongable(picks.actor).find((x) => x.effect.id === eff.id);
           if (many?.count > 1) notify("builtin.prolongAll", { name: eff.name, names: many.names });   // продление идёт по сроку эффекта, не по состоянию: «одно состояние на выбор» здесь невыразимо
         } else {
-          const centre = c.of === "target" ? targetDoc : ctx.centre ?? originToken;   // of:"target" — расстояние от цели броска/карточки; ctx.centre — токен фамильяра (side:"familiar")
-          const skip = ctx.skipPick;   // запись-реакция: без жертвы события и без лежащих на 0 ОЗ
-          const any = c.from === "creatures";   // любое существо: автор — кандидат сам; центр отсчёта (сам фамильяр) никогда
-          const list = alliesIn(selfActor, centre, c.range ?? null, any ? "any" : c.from === "enemies" ? "isEnemyOf" : "isAllyOf", any || !!c.withSelf)
-            .filter((a) => !(ctx.centre && a.uuid === centre?.actor?.uuid) && (!c.where || whenPasses(c.where, new Set(a.getRollOptions?.() ?? []))))
-            .filter((a) => !(nextStepOf(i)?.choose?.from === "conditions") || (prolongable(a).length && !immuneToTraits(a.attributes?.immunities, ["curse"])))   // за выбором существа идёт выбор состояния: только те, у кого есть что продлевать; WF11 — проклятие, иммунные к curse не кандидаты
-            .filter((a) => !skip || (!skip.uuids.includes(a.uuid) && !(skip.alive && (a.hitPoints?.value ?? a.system?.attributes?.hp?.value) <= 0) && !skip.immune?.(a)));
+          const skip = ctx.skipPick, list = chooseList(c, { selfActor, targetDoc, originToken, ctx, next: nextStepOf(i) });
           if (!list.length) { if (!ctx.centre) notify("apply.noCandidates", { name: title }); continue; }   // способность фамильяра (ctx.centre) молчит
-          const uuid = await askChoice(ectx.chooser, title, c.prompt ?? L(`apply.prompt.${c.from}`), list.map((a) => ({ value: a.uuid, label: a.token?.name ?? a.name })));
+          const uuid = skip && list.length === 1 ? list[0].uuid   // реакция уже подтверждена подсказкой: из одного не выбирают
+            : await askChoice(ectx.chooser, title, c.prompt ?? L(`apply.prompt.${c.from}`), list.map((a) => ({ value: a.uuid, label: a.token?.name ?? a.name })));
           chosen = list.find((a) => a.uuid === uuid) ?? null;
           value = chosen?.uuid ?? null;
         }

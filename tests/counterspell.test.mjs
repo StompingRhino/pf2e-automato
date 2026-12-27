@@ -23,7 +23,16 @@ globalThis.foundry = { data: { regionBehaviors: { RegionBehaviorType: class {} }
 globalThis.CONFIG = { PF2E: {}, Canvas: { polygonBackends: { move: { testCollision: () => false } } } };
 const updates = [];
 const mkDoc = (m) => Object.assign(m, { async update(d) { updates.push(d); for (const [k, v] of Object.entries(d)) { if (k.startsWith("flags.") && v && typeof v === "object" && !Array.isArray(v)) for (const [k2, v2] of Object.entries(v)) setDeep(m, `${k}.${k2}`, v2); else setDeep(m, k, v); } }, async delete() { msgs.delete(this.id); } });
-globalThis.ChatMessage = { create: async (d) => { const m = mkDoc({ id: `H${created.length + 1}`, ...d }); created.push(m); msgs.set(m.id, m); return m; }, getSpeaker: () => ({}), getWhisperRecipients: () => [] };
+// подсказка реакции (events.askHint): reply() отвечает за игрока — null = «Пропустить»
+let reply = () => "yes", hints = [];
+const answerHint = (d) => {
+  const m = mkDoc({ id: `Q${hints.length + 1}`, ...d }), h = m.flags["pf2e-automato"].eventHint;
+  hints.push(m); msgs.set(m.id, m);
+  const a = reply();
+  Object.assign(h, a == null ? { state: "skipped" } : { state: "used", pick: a });
+  return m;
+};
+globalThis.ChatMessage = { create: async (d) => { if (d.flags?.["pf2e-automato"]?.eventHint) return answerHint(d); const m = mkDoc({ id: `H${created.length + 1}`, ...d }); created.push(m); msgs.set(m.id, m); return m; }, getSpeaker: () => ({}), getWhisperRecipients: () => [] };
 
 const { MOD } = await import("../scripts/util.mjs");
 const rules = await import("../scripts/rules.mjs");
@@ -42,7 +51,8 @@ const validate = rules.validateRule;
 
 beforeEach(() => {
   Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", "mode.damageGate": "auto", "mode.zone": "auto", useToolbeltTargetHelper: false, yieldToAutomations: false, resumeMinutes: 30 });
-  msgs = new Map(); uuids = new Map(); created = []; updates.length = 0; users = { activeGM: { id: "gm" } };
+  msgs = new Map(); uuids = new Map(); created = []; updates.length = 0; users = Object.assign([], { activeGM: { id: "gm" } });
+  reply = () => "yes"; hints = [];
   hold.replayers.clear();
 });
 
@@ -576,6 +586,21 @@ test("runEntry: запись counter при выключенных провер�
 
 const build = (owner, item) => (r) => ({ kind: "use", rule: r, state: {}, targets: [], item: { name: item.name }, actor: owner.uuid });
 
+test("run: трата отказала или упала — подсказка «Использовано» гаснет", async () => {
+  const owner = mkAct("Actor.o", { level: 8 }), tOwner = mkTk("o", owner, 0, 0), caster = mkAct("Actor.c"), tc = mkTk("c", caster, 300, 0);
+  const cast = castMsg("RX", caster, tc, { rank: 5 });
+  cast.flags[MOD].gate = { hold: "counter" };
+  const item = { name: "Контрзаклинание", system: {} }, entry = { counter: { mod: 11 } };
+  const go = async (spend) => {
+    const m = { id: "HX", flags: { [MOD]: { eventHint: { state: "used" } } }, update: async (u) => { m.flags[MOD].eventHint.state = Object.values(u)[0]; } };
+    msgs.set("HX", m);
+    const res = await cs.run({ ev: { message: cast, other: caster, ownerToken: tOwner }, owner, item, entry, key: "RX:k:0", spend, build: build(owner, item), ask: async (_o, h) => { h.id = "HX"; return "yes"; } }).catch((e) => e.message);
+    return [res, m.flags[MOD].eventHint.state];
+  };
+  assert.deepEqual(await go(async () => false), [null, "expired"]);
+  assert.deepEqual(await go(async () => { throw new Error("сбой"); }), ["сбой", "expired"]);
+});
+
 test("run: окно -> spend -> карточка проверки (mod, СЛ заклинания, контр-ранг {half}, ранг сотворения, ключ окна); отказ и сбой траты — null", async () => {
   const owner = mkAct("Actor.o", { level: 8, alliance: "party" }), tOwner = mkTk("o", owner, 0, 0), caster = mkAct("Actor.c"), tc = mkTk("c", caster, 300, 0);
   const cast = castMsg("RN", caster, tc, { rank: 5 });
@@ -588,9 +613,10 @@ test("run: окно -> spend -> карточка проверки (mod, СЛ з�
   assert.equal(await go(async () => null, async () => { spent++; return true; }), null, "окно закрыто");
   assert.equal(await go(async () => "yes", async () => false), null, "реакцию успели потратить");
   assert.equal(spent, 0);
-  const id = await go(async (_u, title, prompt, choices, ms) => { asked = { title, prompt, ms }; return "yes"; }, async () => { spent++; return true; });
+  const id = await go(async (_o, hint, ms) => { asked = { prompt: hint.popup, ms, cast: hint.cast }; return "yes"; }, async () => { spent++; return true; });
   assert.equal(spent, 1);
   assert.equal(asked.ms, cs.WINDOW_MS);
+  assert.equal(asked.cast, "RN", "подсказка знает своё сотворение: по нему гаснет");
   assert.match(asked.prompt, /counter\.prompt.*counter\.trigger/, "условие способности — текстом из описания");
   const use = msgs.get(id).flags[MOD].use;
   assert.equal(use.state.event, "RN:k:0");
@@ -838,7 +864,7 @@ test("lang: events.counter.* и hold.counterCancelledBy парны в ru и en, 
   const j = (l) => JSON.parse(readFileSync(new URL(`../lang/${l}/events.json`, import.meta.url), "utf8")).PF2E_AUTOMATO;
   const [ru, en] = [j("ru"), j("en")], vars = (s) => [...String(s).matchAll(/\{(\w+)\}/g)].map((x) => x[1]).sort().join();
   assert.deepEqual(Object.keys(ru.events.counter).sort(), Object.keys(en.events.counter).sort());
-  assert.deepEqual(Object.keys(ru.events.counter).sort(), ["choose", "expends", "host", "noEntry", "noSlot", "payPrepared", "paySlot", "pick", "prompt", "rerollLate", "rerollNo", "rerollYes", "resultDc", "resultDetail", "resultNo", "resultYes", "revertDamage", "trigger", "use"]);
+  assert.deepEqual(Object.keys(ru.events.counter).sort(), ["choose", "expends", "host", "noEntry", "noSlot", "payPrepared", "paySlot", "prompt", "rerollLate", "rerollNo", "rerollYes", "resultDc", "resultDetail", "resultNo", "resultYes", "revertDamage", "short", "trigger"]);
   for (const k of Object.keys(ru.events.counter)) assert.equal(vars(ru.events.counter[k]), vars(en.events.counter[k]), `подстановки counter.${k}`);
   assert.equal(vars(ru.hold.counterCancelledBy), vars(en.hold.counterCancelledBy));
   assert.equal(vars(ru.hold.counterCancelledBy), "actor,item");
@@ -1060,10 +1086,10 @@ test("частота: два окна параллельно — 1/день не
   const found = ev.eventItems(owner)[0], entry = found.rule.onEvent[0];
   const mkEv = (id, casterId) => { const c = mkAct(`Actor.${casterId}`, { alliance: "party" }), t = mkTk(casterId, c, 0, 0), m = castMsg(id, c, t, { rank: 2 }); m.flags[MOD].gate = { hold: "counter" }; return { id, message: m, other: c, otherToken: t, ownerToken: tokenOfOwner(), options: new Set() }; };
   const tokenOfOwner = () => SC.tokens.find((t) => t.actor === owner);
-  setSocket({ executeAsUser: async () => null });
+  reply = () => null;
   assert.equal(await ev.runEntry(mkEv("Q0", "c0"), owner, found, { i: 0, entry }, []), null, "отказ в окне");
   assert.equal(item.system.frequency.value, 1, "частота при отказе цела");
-  setSocket({ executeAsUser: async () => "yes" });
+  reply = () => "yes";
   const [la, lb] = [[], []];
   await Promise.all([ev.runEntry(mkEv("Q1", "ca"), owner, found, { i: 0, entry }, la), ev.runEntry(mkEv("Q2", "cb"), owner, found, { i: 0, entry }, lb)]);
   assert.equal(item.system.frequency.value, 0);
@@ -1119,7 +1145,7 @@ test("частота: два «да» подряд при асинхронном
   const found = ev.eventItems(owner)[0], entry = found.rule.onEvent[0];
   const tokenOfOwner = () => SC.tokens.find((t) => t.actor === owner);
   const mkEv = (id, casterId) => { const c = mkAct(`Actor.${casterId}`, { alliance: "party" }), t = mkTk(casterId, c, 0, 0), m = castMsg(id, c, t, { rank: 2 }); m.flags[MOD].gate = { hold: "counter" }; return { id, message: m, other: c, otherToken: t, ownerToken: tokenOfOwner(), options: new Set() }; };
-  setSocket({ executeAsUser: async () => "yes" });
+  reply = () => "yes";
   const [la, lb] = [[], []];
   await Promise.all([ev.runEntry(mkEv("QA", "cc"), owner, found, { i: 0, entry }, la), ev.runEntry(mkEv("QB", "cd"), owner, found, { i: 0, entry }, lb)]);
   assert.deepEqual([item.system.frequency.value, item.upd], [0, 1], "списано один раз");
@@ -1364,9 +1390,9 @@ test("run с expend: одна ячейка — строка «будет пот�
   const tOwner = mkTk("w", owner, 0, 0), found = ev.eventItems(owner)[0], entry = found.rule.onEvent[0];
   const go = (cast, ask, { ent = entry, own = owner, spend = async (pay) => !!(await pay()) } = {}) => cs.run({ ev: { message: cast, other: caster, ownerToken: tOwner, otherToken: tc }, owner: own, item, entry: ent, key: `${cast.id}:k:0`, spend, build: build(own, item), ask });
   let asked;
-  const id1 = await go(slotCast("X1", caster, tc, 5), async (_u, _t, prompt, choices) => { asked = { prompt, choices }; return "yes"; });
+  const id1 = await go(slotCast("X1", caster, tc, 5), async (_o, hint) => { asked = { prompt: hint.popup, choices: hint.choices }; return "yes"; });
   assert.match(asked.prompt, /counter\.expends/);
-  assert.deepEqual(asked.choices.map((c) => c.value), ["yes"], "один вариант — одна кнопка");
+  assert.equal(asked.choices, undefined, "один вариант — одна кнопка");
   assert.deepEqual(A.consumed, [["fb", 5, 0]], "потрачено подготовленное 5-го ранга: запись, ранг, слот");
   const use1 = msgs.get(id1).flags[MOD].use;
   assert.equal(use1.state.counter.counterRank, 5, "контр-ранг — ранг потраченной ячейки");
@@ -1375,8 +1401,9 @@ test("run с expend: одна ячейка — строка «будет пот�
   // два варианта по (запись, ранг): кнопка на вариант
   A.consumed.length = 0; A.system.slots.slot5.prepared[0].expended = false;
   const asked2 = [];
-  const two = await go(slotCast("X2", caster, tc, 3), async (_u, _t, prompt, choices) => { asked2.push({ prompt, choices }); return "A:fb:5:0"; }, { ent: { counter: { expend: { spell: "same", rank: "min" } } } });
-  assert.deepEqual(asked2[0].choices.map((c) => c.value), ["A:fb:3:0", "A:fb:5:0"]);
+  const two = await go(slotCast("X2", caster, tc, 3), async (_o, hint) => { asked2.push({ prompt: hint.popup, choices: hint.choices }); return "A:fb:5:0"; }, { ent: { counter: { expend: { spell: "same", rank: "min" } } } });
+  assert.deepEqual(asked2[0].choices.map((c) => c.arg), ["A:fb:3:0", "A:fb:5:0"]);
+  assert.match(asked2[0].choices[0].name, /counter\.short/, "в подписи кнопки — круг и запись, без заклинания");
   assert.match(asked2[0].prompt, /counter\.choose/);
   assert.deepEqual(A.consumed, [["fb", 5, 0]], "потрачен выбранный вариант");
   assert.equal(msgs.get(two).flags[MOD].use.state.counter.counterRank, 5);
@@ -1442,7 +1469,7 @@ function runSetup(entries, counter, { freq = null } = {}) {
 test("runEntry с expend: трата записывается в журнал slotExpended (prev), карточка проверки создана; отказ, потеря удержания после траты и сбой после траты возвращают ячейку", async () => {
   const S = mkEntry("S", { slots: { 3: { max: 2, value: 2 } }, spells: [FB()] });
   const { owner, item, found, entry, mkEv } = runSetup([S], { expend: { spell: "same" } });
-  setSocket({ executeAsUser: async () => "yes" });
+  reply = () => "yes";
   const log = [], e1 = mkEv("R1");
   await ev.runEntry(e1, owner, found, { i: 0, entry }, log);
   assert.equal(S.system.slots.slot3.value, 1);
@@ -1490,7 +1517,7 @@ test("очередь: окно не держит ownerQueue (решение dama
   const S = mkEntry("S", { slots: { 3: { max: 1, value: 1 } }, spells: [FB()] });
   const { owner, found, entry, mkEv } = runSetup([S], { expend: { spell: "same" } });
   let asked = 0, release;
-  setSocket({ executeAsUser: async () => { asked++; return "yes"; } });
+  reply = () => { asked++; return "yes"; };
   const busy = ownerQueue(owner.uuid, () => new Promise((r) => { release = r; }));
   const run = ev.runEntry(mkEv("QQ1"), owner, found, { i: 0, entry }, []);
   await new Promise((r) => setTimeout(r, 20));
@@ -1505,7 +1532,7 @@ test("удержание выпущено во время записи реак�
   const S = mkEntry("S", { slots: { 3: { max: 1, value: 1 } }, spells: [FB()] });
   let e1;
   const { owner, item, found, entry, mkEv } = runSetup([S], { expend: { spell: "same" } }, { freq: async (d, it) => { it.system.frequency.value = d["system.frequency.value"]; e1.message.flags[MOD].gate = { hold: false }; } });
-  setSocket({ executeAsUser: async () => "yes" });
+  reply = () => "yes";
   e1 = mkEv("RL1");
   const log = [];
   assert.equal(await ev.runEntry(e1, owner, found, { i: 0, entry }, log), null);
