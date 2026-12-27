@@ -367,7 +367,7 @@ async () => {
     await c.startCombat(); await wait(1200);
     return { A, W: A, G, AL, tA, tG, tAl, spell, dc, c, uuid };
   };
-  /** Сотворение (d20 = 10) с целями aim; region — "emanation" (10 фт от Само) или {burst:[x,y]} (радиус 10 фт): область ставится по карточке. Ждём done(); «Применить», если само не выдалось. -> карточка */
+  /** Сотворение (d20 = 10) с целями aim; region — {burst:[x,y]} (радиус 10 фт): область ставится по карточке. Ждём done(); «Применить», если само не выдалось. -> карточка */
   const anCast = async (e, s, { aim = [], region = null, done = () => true, answers = [] } = {}) => {
     await e.aim(s.tA, ...aim); await e.fix(10);
     const t0 = e.since(), mine = (x) => x.flags?.pf2e?.origin?.uuid === s.spell.uuid && x.flags?.[MOD]?.use;
@@ -377,10 +377,8 @@ async () => {
       if (!m) throw new Error("нет карточки сотворения с use");
       if (region) {
         await waitFor(() => e.use(m)?.state?.awaitingRegion || e.use(m)?.state?.done, 8000);
-        const d = e.T(s.tA)._source;
-        const shape = region === "emanation" ? { type: "emanation", hole: false, gridBased: true, radius: 200, base: { type: "token", x: d.x, y: d.y, width: d.width, height: d.height, shape: d.shape } }
-          : { type: "circle", hole: false, x: region.burst[0], y: region.burst[1], radius: 200 };
-        await e.scene.createEmbeddedDocuments("Region", [{ name: `${PFX}область`, color: "#00aa55", shapes: [shape], behaviors: [], flags: { pf2e: { messageId: m.id, areaShape: region === "emanation" ? "emanation" : "burst" } } }]);
+        const shape = { type: "circle", hole: false, x: region.burst[0], y: region.burst[1], radius: 200 };   // эманацию ауры ставит модуль
+        await e.scene.createEmbeddedDocuments("Region", [{ name: `${PFX}область`, color: "#00aa55", shapes: [shape], behaviors: [], flags: { pf2e: { messageId: m.id, areaShape: "burst" } } }]);
         await waitFor(() => (e.use(m)?.state?.area?.keys?.length ?? 0) >= 1, 10000);
       }
       if (!(await waitFor(() => done(), 4000))) await e.applyAll(game.messages.get(m.id));
@@ -401,7 +399,7 @@ async () => {
     const s = await anSetup(e, "garden", { ally: true, gx: 1200 });
     const MARK = PA + "GardnHealedMark1", LING = SE + "JhxAUu3JEyERedMd";
     t.ok(await turnTo(s.c, s.A), "ход Само");
-    await anCast(e, s, { region: "emanation", done: () => anNow(s.AL, MARK).length > 0 });
+    await anCast(e, s, { done: () => anNow(s.AL, MARK).length > 0 });
     t.ok(s.AL.hitPoints.value > 1 && s.AL.hitPoints.value <= 5, `союзник вылечен 1d4: hp ${s.AL.hitPoints.value} (было 1)`);
     t.ok(anNow(s.AL, MARK).length === 1 && !anNow(s.AL, LING).length, "метка есть, бонуса пока нет");
     t.ok(!!(await waitFor(() => anchors(s.A).length === 1, 6000)), `один якорь: ${anchors(s.A).map((i) => i.name)}`);
@@ -411,7 +409,7 @@ async () => {
     t.ok(!!(await waitFor(() => anNow(s.AL, LING).length === 1, 6000)), "после конца — эффект +1 круг. к спасброскам от эмоций (10 мин)");
     // повтор при действующем бонусе: лечения и метки нет
     const hp = s.AL.hitPoints.value;
-    await anCast(e, s, { region: "emanation", done: () => true });
+    await anCast(e, s, { done: () => true });
     await wait(3000);
     t.ok(s.AL.hitPoints.value === hp && !anNow(s.AL, MARK).length, `повтор при бонусе: hp ${hp} -> ${s.AL.hitPoints.value}, метки ${anNow(s.AL, MARK).length}`);
   });
@@ -521,7 +519,7 @@ async () => {
     const s = await anSetup(e, "garden", { ally: true, gx: 1200 });
     const MARK = PA + "GardnHealedMark1", LING = SE + "JhxAUu3JEyERedMd";
     t.ok(await turnTo(s.c, s.A), "ход Само");
-    await anCast(e, s, { region: "emanation", done: () => anNow(s.AL, MARK).length > 0 });
+    await anCast(e, s, { done: () => anNow(s.AL, MARK).length > 0 });
     t.ok(!!(await waitFor(() => anchors(s.A).length === 1, 6000)), "якорь после сотворения");
     await s.AL.update({ "system.attributes.hp.value": 1 });
     t.ok(await toR2(e, s), `раунд 2, ход Само: r${s.c.round}`);

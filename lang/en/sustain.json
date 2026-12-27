@@ -26,6 +26,7 @@
       "support": "Sustain",
       "dismiss": "Dismiss",
       "pulse": "<p><strong>{spell}</strong>: sustain pulse.</p>",
+      "auraNoToken": "<p>{spell}: the caster has no token on this scene, so the area was not placed. Place the token and cast the spell again.</p>",
       "pulseNoArea": "<p>{spell}: no area to template — place the pulse template manually.</p>",
       "gone": "This sustained spell has already ended.",
       "pick": "<p><b>{name}</b> is sustaining several spells: press “Sustain” on the card of the right one.</p>",

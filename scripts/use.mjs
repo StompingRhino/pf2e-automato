@@ -310,7 +310,7 @@ export function init() {
   Hooks.on("deleteRegion", onDeleteRegion);
   sustain.sustained.add((e) => onPulse(e).catch((err) => console.error(`${MOD} | use.pulse`, err)));
   sustain.sustained.add((e) => onReshape(e).catch((err) => console.error(`${MOD} | use.reshape`, err)));
-  Hooks.on("deleteItem", (i) => pulseSeen.delete(i.uuid));
+  Hooks.on("deleteItem", (i) => { pulseSeen.delete(i.uuid); tolerate("dropAura", () => dropAura(i)); });
   Hooks.on("userConnected", () => { if (guardActiveGM()) tolerate("resume", () => resumePending()); });
 }
 
@@ -441,8 +441,52 @@ function execUse(messageId, skipIfDone) {
 
     // область — только из createRegion; consume-снимок с областью сам испытание не запускает
     if ((onUse?.challenge || onUse?.check) && !area && modeOf("challenge") === "auto") await saves.runChallenge(message);
+    if (area && !low) await placeAura(message, useOf(message));   // до done: сбой оставит карточку дозапускаемой
     await setState(message, { done: true });
   });
+}
+
+/* ---------- аура: область ставит модуль (pf2e у заклинания с чертой «аура» кнопки размещения не даёт) ---------- */
+
+/** Чистая: область заклинания ставит модуль — аура-эманация, которую есть кому убрать (якорь Поддержания; без срока — area-cleanup). Аура на срок без Поддержания — нет. */
+export const placesAura = (item) => {
+  const s = item?.system;
+  return s?.area?.type === "emanation" && !!s.area.value && !!s.traits?.value?.includes("aura") && (!!s.duration?.sustained || !areaCleanup.hasDuration(s.duration));
+};
+
+/** Чистая: данные региона эманации вокруг токена — как placeRegionFromItem pf2e, плюс привязка к токену и ключ якоря Поддержания. */
+export function auraRegionData(item, token, { messageId, key, origin = {}, color }) {
+  const a = item.system.area, src = token._source, grid = token.parent.grid;
+  const { x, y, width, height, shape } = src;
+  return {
+    name: item.name, color, levels: src.level ? [src.level] : [], highlightMode: "coverage", displayMeasurements: true, visibility: 2,   // CONST.REGION_VISIBILITY.ALWAYS
+    shapes: [{ type: "emanation", radius: (a.value / grid.distance) * grid.size, base: { type: "token", x, y, width, height, shape } }],
+    attachment: { token: token.id },
+    flags: { pf2e: { messageId, origin: { name: item.name, slug: item.slug, traits: [...item.system.traits.value], ...origin }, areaShape: "emanation" }, [MOD]: { aura: key } }
+  };
+}
+
+const auraRegions = (key) => (game.scenes?.contents ?? []).flatMap((s) => s.regions?.contents ?? []).filter((r) => r.flags?.[MOD]?.aura === key);
+
+/** Сотворение ауры или импульс без живой области: регион ставится сам, дальше обычный путь createRegion -> runRegion. */
+async function placeAura(message, use) {
+  if (!use || use.state?.area || use.state?.zone || (use.state?.pulse && !use.state.awaitingRegion) || modeOf("effect") === "off") return;
+  const item = message.item ?? (use.item?.uuid ? await fromUuid(use.item.uuid).catch(() => null) : null);   // message.item — с кругом сотворения
+  const key = use.state?.sustainKey ?? sustain.anchorKey(message.id);
+  if (!placesAura(item) || auraRegions(key).length) return;
+  const token = use.token ? await fromUuid(use.token).catch(() => null) : null;
+  if (!token) {   // ставить не вокруг чего, а кнопок лечения/размещения на карточке нет — не молчим
+    const actor = use.actor ? await fromUuid(use.actor).catch(() => null) : null;
+    if (actor && !use.state?.pulse) whisper(actor, L("sustain.auraNoToken", { spell: esc(item.name) }), "sustain", {}, "", "gm").catch(() => {});
+    return;
+  }
+  await token.parent.createEmbeddedDocuments("Region", [auraRegionData(item, token, { messageId: message.id, key, color: message.author?.color?.toString(), origin: message.flags?.pf2e?.origin })]);
+}
+
+/** Якорь Поддержания исчез (конец, пропуск, удалено сообщение сотворения) — область ауры убирается вместе с заклинанием. */
+export async function dropAura(anchor) {
+  const key = anchor?.flags?.[MOD]?.meta?.source === "sustain" ? anchor.flags[MOD].meta.key : null;
+  if (key && guardActiveGM()) for (const r of auraRegions(key)) await zone.deleteRegionOnce(r, "closed");
 }
 
 /** Регион из карточки/каста = акт использования зоны/испытания (§3.B-4, §3.C-3), независимо от kind источника. */
@@ -489,7 +533,7 @@ export async function runRegion(region, message) {
 
     const excl = excludesAuthor(onUse, region);
     const tokens = (region.parent?.tokens?.contents ?? [])
-      .filter((t) => t.testInsideRegion(region) && t.flags?.["pf2e-automato"]?.summoned?.kind !== "object")   // дерево-объект не цель области (hazard держал бы урон)
+      .filter((t) => t.actor && t.testInsideRegion(region) && t.flags?.["pf2e-automato"]?.summoned?.kind !== "object")   // токен удалённого актёра сорвал бы шаги остальным; дерево-объект не цель области (hazard держал бы урон)
       .filter((t) => !(excl && (use.token ? t.uuid === use.token : t.actor?.uuid === use.actor)))
       .map((t) => ({ key: t.id, uuid: t.uuid, name: t.name, pc: !!t.actor?.hasPlayerOwner }));
     const u = areaUpdate(use, region.uuid, tokens), point = areaPoint(null, region);
@@ -529,6 +573,7 @@ const areaText = (spell) => { const a = spell?.system?.area; return a?.type && a
  * Слушатель sustain.sustained: первое Поддержание раунда -> новая карточка использования с урезанной копией правила.
  * same + живой регион сотворения -> runRegion(регион, карточка). Региона нет (burst снят) либо new: awaitingRegion выставляем здесь и кладём в content @Template
  * (как cast.mjs для активации) — игрок ставит шаблон из карточки, pf2e пишет region.flags.pf2e.messageId, onCreateRegion -> runRegion;
+ * Аура-эманация — исключение: её область ставит placeAura, ссылки в карточке нет.
  * resumeRegion («Дозапустить») подхватит последний регион этой карточки, если хук пропущен. same без живого региона ведёт себя как new.
  */
 export async function onPulse({ anchor, actor, pos }) {
@@ -548,7 +593,7 @@ export async function onPulse({ anchor, actor, pos }) {
     if (game.messages.find((m) => m.flags?.[MOD]?.use?.state?.pulse?.key === key)) return;
     const o = cast?.flags?.pf2e?.origin;
     const castRank = o?.castRank ?? spell?.rank;
-    const castRegion = mode === "same" ? regionOf(cu?.state?.area?.regionUuid) : null;
+    const castRegion = mode === "same" ? regionOf(cu?.state?.area?.regionUuid) ?? auraRegions(base)[0] ?? null : null;
     const waiting = rule.onUse.targets === "area" && !castRegion;
     const snap = buildSnapshot({
       kind: "use", now: Date.now(), actor: actor.uuid, token: cu?.token ?? anchor.system?.context?.origin?.token ?? null,
@@ -558,9 +603,10 @@ export async function onPulse({ anchor, actor, pos }) {
       item: cu?.item ?? { uuid: spell?.uuid ?? d.src, name: spell?.name ?? "", type: "spell", sourceId: found?.sourceUuid ?? null }
     });
     Object.assign(snap.state, { pulse: { key, anchor: anchor.uuid }, sustainKey: base, ...(waiting && { awaitingRegion: true }) });
-    const tpl = waiting ? areaText(spell) : "";
+    const auto = waiting && placesAura(spell) && !!snap.token;   // область поставит placeAura — ссылка была бы вторым путём
+    const tpl = waiting && !auto ? areaText(spell) : "";
     // ponytail: шаблон — по system.area заклинания; у Widen и подобного (область из текста) его нет — ГМу шёпот «поставьте вручную»
-    if (waiting && !tpl) whisper(actor, L("sustain.pulseNoArea", { spell: esc(snap.item.name) }), "sustain", {}, "", "gm").catch(() => {});
+    if (waiting && !auto && !tpl) whisper(actor, L("sustain.pulseNoArea", { spell: esc(snap.item.name) }), "sustain", {}, "", "gm").catch(() => {});
     const msg = await ChatMessage.create({
       speaker: ChatMessage.getSpeaker?.({ actor }),
       content: L("sustain.pulse", { spell: esc(snap.item.name) }) + tpl,

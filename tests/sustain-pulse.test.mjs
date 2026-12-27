@@ -8,7 +8,7 @@ import * as sustain from "../scripts/sustain.mjs";
 import { applyOps } from "../scripts/apply.mjs";
 
 globalThis.foundry = { data: { regionBehaviors: { RegionBehaviorType: class {} }, fields: new Proxy({}, { get: () => class {} }) }, utils: {} };   // zone.mjs берёт базовые классы при импорте
-const { onPulse, pulseRule, runRegion, runUse, useKindOf } = await import("../scripts/use.mjs");
+const { onPulse, pulseRule, runRegion, runUse, useKindOf, placesAura, dropAura } = await import("../scripts/use.mjs");
 
 const KEY = sustain.anchorKey("M1");
 const settings = {};
@@ -283,5 +283,61 @@ test("вне боя: Поддержание сразу после сотворе
     const anchor = sustain.anchorsOf(author)[0];
     await onPulse({ anchor, actor: author, pos: { combat: null, round: null } });
     assert.equal(cards().length, 0);
+  } finally { teardown(); }
+});
+
+test("аура (Garden of Healing): область ставит модуль — при сотворении одна, импульс берёт её же, конец якоря убирает; не аура — не ставит", async () => {
+  const { anchor, author, tokA } = await scene({ region: false });
+  const aura = { ...spell, system: { ...spell.system, area: { type: "emanation", value: 10 }, traits: { value: ["aura", "healing"] } } };
+  const regions = new Map(), made = [];
+  const sc = { grid: { size: 100, distance: 5 }, tokens: { contents: [tokA] }, regions: { get contents() { return [...regions.values()]; }, has: (id) => regions.has(id) },
+    async createEmbeddedDocuments(type, [d]) {
+      assert.equal(type, "Region");
+      const r = { ...structuredClone(d), id: `r${made.length}`, uuid: `R${made.length}`, parent: sc, behaviors: [], async delete() { regions.delete(this.id); registry.delete(this.uuid); } };
+      regions.set(r.id, r); registry.set(r.uuid, r); made.push(r); return [r];
+    } };
+  sc.tokens.contents.push({ id: "tX", uuid: "Tok.x", name: "X", actor: null, testInsideRegion: () => true });   // актёр удалён — не цель
+  Object.assign(tokA, { parent: sc, _source: { x: 200, y: 300, width: 1, height: 1, shape: 4, level: "L" } });
+  game.scenes = { contents: [sc], get: () => null };
+  game.actors = [];
+  settings["mode.effect"] = "auto";
+  const garden = (x) => ({ state: {}, rule: { v: 1, onUse: { targets: "area", excludeSelf: false, pulse: "same", apply: [{ to: "target", condition: { slug: "frightened", value: 1 } }] } }, ...x });
+  try {
+    castMsg(garden());   // spell — не аура
+    await runUse("M1"); assert.equal(made.length, 0);
+    registry.set("Item.s", aura);
+    castMsg(garden());
+    await runUse("M1"); await runUse("M1");
+    assert.equal(made.length, 1);
+    const r = made[0];
+    assert.deepEqual([r.shapes[0].radius, r.shapes[0].base.x, r.attachment.token, r.flags.pf2e.messageId, r.flags[MOD].aura], [200, 200, "tA", "M1", KEY]);
+    await onPulse({ anchor, actor: author, pos: { combat: "c1", round: 2 } });
+    const u = cards()[0].flags[MOD].use;
+    assert.equal(u.state.awaitingRegion, undefined);
+    assert.deepEqual(msgs.get(cards()[0].id).flags[MOD].use.state.area, { regionUuid: r.uuid, keys: ["tA"] });
+    await runUse(cards()[0].id);
+    assert.equal(made.length, 1);   // второй области импульс не ставит
+    await dropAura({ flags: {} }); assert.equal(regions.size, 1);
+    await dropAura(anchor); assert.equal(regions.size, 0);
+    // область убрали руками: импульс ставит новую сам, ссылки @Template в карточке нет
+    castMsg(garden({ state: { area: { regionUuid: "R0", keys: ["tA"] } } }));
+    await onPulse({ anchor, actor: author, pos: { combat: "c1", round: 3 } });
+    const card = cards()[1];
+    assert.doesNotMatch(card.content, /@Template/);
+    await runUse(card.id);
+    assert.deepEqual([made.length, made[1].flags[MOD].aura, made[1].flags.pf2e.messageId], [2, KEY, card.id]);
+    await dropAura(anchor); assert.equal(regions.size, 0);
+    // сбой создания — карточка остаётся незавершённой (дозапуск), а не «готово» без лечения
+    const create = sc.createEmbeddedDocuments; sc.createEmbeddedDocuments = async () => { throw new Error("db"); };
+    const failed = castMsg(garden());
+    await assert.rejects(runUse("M1")); assert.equal(failed.flags[MOD].use.state.done, undefined);
+    sc.createEmbeddedDocuments = create;
+    // фишки нет — шёпот ГМу
+    const n = sent.length; castMsg(garden({ token: null }));
+    await runUse("M1"); await tick();
+    assert.equal(made.length, 2); assert.equal(sent.length, n + 1); assert.deepEqual(sent.at(-1).whisper, ["gm"]);
+    // аура на срок без Поддержания: убрать область было бы некому
+    const dur = (duration) => placesAura({ system: { ...aura.system, duration } });
+    assert.deepEqual([dur({ sustained: true, value: "1 minute" }), dur({ value: "1 minute" }), dur({ value: "" })], [true, false, true]);
   } finally { teardown(); }
 });
