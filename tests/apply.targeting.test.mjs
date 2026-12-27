@@ -63,3 +63,14 @@ test("wantsSnapshot: проверка roll:system без apply — снимок 
   assert.equal(wantsSnapshot("use", { onUse: { check: { roll: "system" }, apply: [] } }), false);
   assert.equal(wantsSnapshot("use", { onUse: { check: { statistic: "x" }, apply: [] } }), true);
 });
+
+test("askChoice: значение-объект, прошедшее через сокет (JSON), возвращается своим вариантом; закрытое окно — null", async () => {
+  const { askChoice } = await import("../scripts/apply.mjs");
+  const { setSocket } = await import("../scripts/util.mjs");
+  const choices = [{ value: { type: "fire", n: 1 }, label: "A" }, { value: { type: "cold", n: 2 }, label: "B" }];
+  setSocket({ executeAsUser: async (_n, _u, d) => JSON.parse(JSON.stringify(d.choices[1].value)) });
+  assert.equal(await askChoice({ id: "u" }, "t", "", choices), choices[1].value);
+  setSocket({ executeAsUser: async () => null });
+  assert.equal(await askChoice({ id: "u" }, "t", "", choices), null);
+  setSocket(null);
+});

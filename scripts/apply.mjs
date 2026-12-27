@@ -536,7 +536,8 @@ const PICK_MS = 120000;
 /** Окно выбора одного из choices [{value, label}]: у игрока-автора (user) или общее окно ведущего. -> value | null (закрыто, тайм-аут PICK_MS — очередь актёра ждёт ответа). */
 export async function askChoice(user, title, prompt, choices, ms = PICK_MS) {
   const ask = user
-    ? socket.executeAsUser("pickChoice", user.id, { title, prompt, ms, choices: choices.map((c) => ({ value: c.value, label: c.label })) })
+    ? Promise.resolve(socket.executeAsUser("pickChoice", user.id, { title, prompt, ms, choices: choices.map((c) => ({ value: c.value, label: c.label })) }))
+      .then((v) => choices.find((c) => JSON.stringify(c.value) === JSON.stringify(v))?.value ?? null)   // значение-объект (Dragon Form) приходит копией: берём своё
     : sharedDialog({ title, content: choiceHtml(prompt, choices), ms, buttons: [{ action: "ok", label: L("apply.choose") }] })
       .then((r) => (r?.form ? choices[Number(r.form.choice)]?.value ?? null : null));
   let timer;
