@@ -591,10 +591,12 @@ const DAMAGE_ONLY = new Set(DAMAGE_TYPES.filter((t) => t !== "poison" && t !== "
 /** Чистая: невосприимчив ли получатель к чертам источника (иммунитеты pf2e — по типу, напр. "mental"); damage — шаг урона (persistent), иначе иммунитет к чистому типу урона не в счёт. */
 export const immuneToTraits = (immunities = [], traits = [], damage = false) => immunities.some((i) => traits.includes(i.type ?? i) && (damage || !DAMAGE_ONLY.has(i.type ?? i)));
 
-/** Выбор в окнах ChoiceSet делает автор сообщения, если это игрок онлайн и владелец актёра-источника; иначе — ГМ (окно pf2e). */
+/** Выбор в окнах ChoiceSet делает автор сообщения, если это онлайн-владелец актёра-источника или другой ГМ-аккаунт; иначе — текущий ГМ (sharedDialog). */
 export function chooserOf(message, originActor) {
-  const u = message?.author;
-  return u && !u.isGM && u.active && u.id !== globalThis.game?.user?.id && originActor?.testUserPermission?.(u, "OWNER") ? u : null;
+  const u = message?.author, me = globalThis.game?.user?.id;
+  if (!u || !u.active || u.id === me) return null;
+  if (u.isGM) return me ? u : null;
+  return originActor?.testUserPermission?.(u, "OWNER") ? u : null;
 }
 
 const actorOf = (doc) => doc?.actor ?? doc ?? null;   // TokenDocument -> синтетический актёр

@@ -39,14 +39,21 @@ test("каталог: Запрещающая защита — эффект со�
   assert.equal(validateRule(cat.bySlug["forbidding-ward"]).errors?.length ?? 0, 0);
 });
 
-test("chooserOf: окно выбора — у автора-игрока онлайн и владельца источника, иначе у ГМа", async () => {
+test("chooserOf: окно выбора — у автора-игрока онлайн и владельца источника или другого ГМ-аккаунта, иначе у текущего ГМа", async () => {
   const { chooserOf } = await import("../scripts/apply.mjs");
   const pl = { id: "pl", isGM: false, active: true };
+  const gm = { id: "g", isGM: true, active: true };
   const actor = { testUserPermission: (u) => u === pl };
   assert.equal(chooserOf({ author: pl }, actor), pl);
   assert.equal(chooserOf({ author: { ...pl, active: false } }, actor), null);
-  assert.equal(chooserOf({ author: { id: "g", isGM: true, active: true } }, actor), null);
+  assert.equal(chooserOf({ author: gm }, actor), null);
   assert.equal(chooserOf({ author: { id: "x", isGM: false, active: true } }, actor), null);
+  const prevGame = globalThis.game;
+  try {
+    globalThis.game = { user: { id: "ai-gm", isGM: true } };
+    assert.equal(chooserOf({ author: gm }, actor), gm);
+    assert.equal(chooserOf({ author: { id: "ai-gm", isGM: true, active: true } }, actor), null);
+  } finally { globalThis.game = prevGame; }
 });
 
 test("каталог byName: Танец клинков — способность NPC без slug и источника; не перебивает предмет со slug", async () => {
