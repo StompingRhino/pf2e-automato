@@ -54,6 +54,19 @@
       {{/if}}
     </section>
   {{/if}}
+  {{#if optional.length}}
+    <section class="paf-turn-foot">
+      <p class="paf-turn-k">{{localize "PF2E_AUTOMATO.turn.tab.optional"}}</p>
+      {{#each optional}}
+        <div class="paf-turn-head">
+          <button type="button" class="paf-turn-title" data-turn="log" data-id="{{messageId}}" data-tooltip="PF2E_AUTOMATO.turn.tab.inLog">{{title}}&nbsp;<i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></button>
+          <span class="action-glyph" aria-hidden="true">A</span>
+        </div>
+        <div class="paf-turn-meta">{{{line}}}</div>
+        {{#each buttons}}<button type="button" {{#if cls}}class="{{cls}}"{{/if}} data-turn="prompt" data-id="{{../id}}" data-arg="{{arg}}" {{#if ../off}}disabled{{/if}}>{{label}}</button>{{/each}}
+      {{/each}}
+    </section>
+  {{/if}}
   {{#if later.length}}
     <section class="paf-turn-foot">
       {{#each later}}<button type="button" class="paf-turn-line" data-turn="pick" data-id="{{id}}"><i class="fa-solid fa-clock" aria-hidden="true"></i><span>{{localize "PF2E_AUTOMATO.turn.tab.later"}}: <b>{{title}}</b>{{#if ../named}} · {{actorName}}{{/if}}</span></button>{{/each}}

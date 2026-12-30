@@ -9,6 +9,7 @@ import { effectSource, whisper, esc, combatOf } from "./builtin/lib.mjs";
 import { cardButton } from "./card.mjs";
 import { S, modeOf } from "./settings.mjs";
 import { removeBound, orphaned, pickHere } from "./apply.mjs";
+import { actGate, until } from "./turn-prompts.mjs";
 
 /** Слушатели Поддержания ({anchor, actor, pos}): events.mjs запускает способность фамильяра. count() зовёт их без ожидания — окно выбора не держит очередь якоря. */
 export const sustained = new Set();
@@ -261,6 +262,20 @@ async function count(anchor) {
   return "fresh";
 }
 
+/** Sustain, выложенный из чата после напоминания этого хода и никому не засчитанный (разбор выключен или якорей несколько).
+ * Одно сообщение — один якорь (отметка sustainUsed). */
+function priorSustain(actor, key) {
+  if (!posOfActor(actor).combat) return null;
+  const feed = game.messages?.contents ?? [], at = feed.findLastIndex((m) => m.flags?.[MOD]?.sustain?.key === key);
+  if (at < 0) return null;
+  return feed.slice(at + 1).find((m) => !m.flags?.[MOD]?.sustainUsed && (m.flags?.pf2e?.origin?.actor ?? m.actor?.uuid) === actor.uuid && isSustainMessage(m)) ?? null;
+}
+
+/** preCreateChatMessage: Sustain, который выкладывает сам модуль, уже засчитан — другому якорю он не достанется. */
+export function markOwn(message) {
+  if (posting && isSustainMessage(message)) message.updateSource({ [flagPath("sustainUsed")]: true });
+}
+
 /** Кнопка «Поддержать» / «Прекратить» шёпота (через gm()-путь, проверка владельца в main.mjs). Поддержание само выкладывает Sustain pf2e. */
 export function run(actorUuid, key, how = "support") {
   return queue(`sustain:${key}`, async () => {
@@ -270,6 +285,8 @@ export function run(actorUuid, key, how = "support") {
     const r = await count(anchor);
     if (r === "expired") return { ok: true, ended: "expired" };
     if (r !== "fresh") return { ok: true, result: r };   // повтор в раунде: срок не продлевается, Sustain в чат второй раз не выкладываем
+    const prior = priorSustain(actor, key);
+    if (prior) { await prior.update({ [flagPath("sustainUsed")]: true }); return { ok: true, result: r }; }
     const sustainAction = game.pf2e?.actions?.get?.("sustain");
     posting++;
     const src = dataOf(anchor)?.src ? globalThis.fromUuidSync?.(dataOf(anchor).src) ?? null : null;   // трекер действий: это Поддержание этого предмета (иначе действие не спишется)
@@ -287,7 +304,7 @@ export async function onMessage(message) {
   const actor = (o?.actor ? await fromUuid(o.actor).catch(() => null) : null) ?? message.actor;
   const anchors = anchorsOf(actor);
   if (!anchors.length) return;
-  await message.update({ [flagPath("sustainSeen")]: true });
+  await message.update({ [flagPath("sustainSeen")]: true, ...(anchors.length === 1 && { [flagPath("sustainUsed")]: true }) });
   if (anchors.length > 1) return void await whisper(actor, L("sustain.pick", { name: esc(actor.name) }), "sustain", {}, "", "gm");
   const key = metaOf(anchors[0]).key;
   await queue(`sustain:${key}`, () => count(anchors[0]));
@@ -295,17 +312,35 @@ export async function onMessage(message) {
 
 /* ---------- кнопки в чате ---------- */
 
+const sustaining = new Set();
+
+/** «Поддержать» / «Прекратить»: кнопка шёпота и вкладка «Ход». «Прекратить» — не действие, его ничто не запрещает.
+ * Исключения не ловит: по ним вкладка возвращает кнопку на карточку. */
+export async function sustainAct(message, how, { ev } = {}) {
+  const h = message.flags?.[MOD]?.sustain;
+  if (!h?.key || !h.actor || sustaining.has(message.id)) return;
+  sustaining.add(message.id);
+  try {
+    const actor = await fromUuid(h.actor);
+    if (how === "support" && !actGate(actor, ev, { mind: true, turn: true })) return;
+    const res = await callGM("sustainRun", h.actor, h.key, how);
+    if (res?.reason === "error") throw new Error(res.error);
+    if (!res?.ok) return void globalThis.ui?.notifications?.warn(L("chat.failed", { reason: res?.reason }));
+    const r = res.result;
+    if (r?.skipped) return void globalThis.ui?.notifications?.warn(L("sustain.gone"));
+    if (r?.ended) await until(() => !findAnchor(actor, h.key));
+    else if (r?.result === "fresh" && posOfActor(actor).combat) await until(() => { const a = findAnchor(actor, h.key); return !a || sameTurn(dataOf(a)?.last, posOfActor(actor)); });
+  } finally { sustaining.delete(message.id); }
+}
+
 function bind(message, html) {
   const h = message.flags?.[MOD]?.sustain, root = html instanceof HTMLElement ? html : html?.[0];
   if (!h?.key || !h.actor || !root?.querySelectorAll) return;
   for (const btn of root.querySelectorAll("[data-af-sustain]")) {
-    btn.addEventListener("click", async () => {
+    btn.addEventListener("click", async (ev) => {
       btn.disabled = true;
-      try {
-        const res = await callGM("sustainRun", h.actor, h.key, btn.dataset.afSustain);
-        if (!res?.ok) globalThis.ui?.notifications?.warn(L("chat.failed", { reason: res?.reason }));
-        else if (res.result?.skipped) globalThis.ui?.notifications?.warn(L("sustain.gone"));
-      } catch (e) { console.error(`${MOD} | sustain`, e); }
+      try { await sustainAct(message, btn.dataset.afSustain, { ev }); }
+      catch (e) { console.error(`${MOD} | sustain`, e); globalThis.ui?.notifications?.error(L("chat.failed", { reason: e.message })); }
       finally { btn.disabled = false; }
     });
   }
@@ -334,6 +369,7 @@ function bindReshape(message, html) {
 
 export function init() {
   Hooks.on("preCreateChatMessage", (m) => (trackerDuplicate(m) ? false : undefined));   // хук идёт у того, чей трекер создаёт шёпот
+  Hooks.on("preCreateChatMessage", markOwn);
   Hooks.on("renderChatMessageHTML", bind);
   Hooks.on("renderChatMessageHTML", bindReshape);
   Hooks.on("deleteItem", (item, options) => { onDeleteItem(item, options).catch((e) => console.error(`${MOD} | sustain.delete`, e)); });

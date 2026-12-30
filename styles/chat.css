@@ -274,6 +274,7 @@ body.paf-turn-on #chat-notifications .message.paf-turn-task { display: none !imp
 .paf-turn .paf-turn-line { display: flex; align-items: center; justify-content: flex-start; gap: 8px; margin: 0; padding: 7px 0; border: 0; border-top: 1px solid var(--paf-line); border-radius: 0; text-align: left; font-size: 12.5px; font-weight: 400; color: var(--paf-mute); }
 .paf-turn-line i { width: 14px; flex: none; text-align: center; opacity: .7; }
 .paf-turn .paf-turn-foot { margin-top: 16px; }   /* после .paf-turn-line: вес тот же, а у строки margin: 0 */
+.paf-turn .paf-turn-foot > .paf-turn-head ~ .paf-turn-head { margin-top: 14px; }
 
 .chat-message .paf-rc-off { opacity: .6; cursor: help; text-decoration: line-through; }
 .chat-message .paf-recharge[aria-disabled=true] { opacity: .5; cursor: not-allowed; }

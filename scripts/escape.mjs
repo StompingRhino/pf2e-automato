@@ -3,6 +3,7 @@
 import { MOD, L, queue, callGM, DEGREES } from "./util.mjs";
 import { esc, whisperDC, cardButton } from "./builtin/lib.mjs";
 import { settledDegree } from "./hold.mjs";
+import { actGate, until } from "./turn-prompts.mjs";
 
 /* ---------- Чистая часть (node-тесты) ---------- */
 
@@ -52,34 +53,41 @@ export function applyEscape(actorUuid, itemUuids, degree) {
   });
 }
 
-async function escapeRoll(h, stat, dcInput) {
-  const actor = await fromUuid(h.actor), dc = h.dc ?? (Number.isFinite(dcInput) ? dcInput : null);
-  if (!actor) return;
-  if (!h.items.some((u) => actor.items.has(u.split(".").pop()))) return ui.notifications.info(L("turn.escapeGone", { name: actor.name }));   // уже снято: действие не тратим
-  if (dc == null) return ui.notifications.warn(L("turn.needEscapeDC"));
-  const res = await game.pf2e.actions.get("escape").use({ actors: [actor], statistic: stat, difficultyClass: dc });
-  const first = escapeDegree(res?.[0]);
-  if (first == null) return;   // бросок отменён
-  const degree = await settledDegree(res[0].message, first);   // удержан ради переброса (hold.mjs) — ждём итог
-  const r = await callGM("applyEscape", h.actor, h.items, degree);
-  if (!r?.ok || r.result?.ok === false) return ui.notifications.warn(L("chat.failed", { reason: r?.result?.error ?? r?.reason }));
-  if (r.result?.gone) ui.notifications.info(L("turn.escapeGone", { name: actor.name }));   // снято, пока шёл бросок
-  else if (r.result?.freed) ui.notifications.info(L("turn.escaped", { name: actor.name }));
-}
-
 const rolling = new Set();   // сообщения с броском в полёте: попыток может быть много, но не двойным кликом
+
+/** Попытка освободиться: кнопка шёпота и вкладка «Ход». Исключения не ловит: по ним вкладка возвращает кнопку на карточку. */
+export async function escapeAct(message, stat, { ev, dc: input } = {}) {
+  const h = message.flags?.[MOD]?.escape;
+  if (!h || rolling.has(message.id)) return;
+  rolling.add(message.id);
+  try {
+    const actor = await fromUuid(h.actor), dc = h.dc ?? (Number.isFinite(input) ? input : null);
+    if (!actor) return;
+    const held = () => h.items.some((u) => actor.items.has(u.split(".").pop()));
+    if (!held()) return void ui.notifications.info(L("turn.escapeGone", { name: actor.name }));   // уже снято: действие не тратим
+    if (!actGate(actor, ev, { turn: true })) return;
+    if (dc == null) return void ui.notifications.warn(L("turn.needEscapeDC"));
+    const res = await game.pf2e.actions.get("escape").use({ actors: [actor], statistic: stat, difficultyClass: dc });
+    const first = escapeDegree(res?.[0]);
+    if (first == null) return;   // бросок отменён
+    const degree = await settledDegree(res[0].message, first);   // удержан ради переброса (hold.mjs) — ждём итог
+    const r = await callGM("applyEscape", h.actor, h.items, degree);
+    if (r?.reason === "error") throw new Error(r.error);
+    if (!r?.ok || r.result?.ok === false) return void ui.notifications.warn(L("chat.failed", { reason: r?.result?.error ?? r?.reason }));
+    if (r.result?.gone) ui.notifications.info(L("turn.escapeGone", { name: actor.name }));   // снято, пока шёл бросок
+    else if (r.result?.freed) { ui.notifications.info(L("turn.escaped", { name: actor.name })); await until(() => !held()); }
+  } finally { rolling.delete(message.id); }
+}
 
 function bind(message, html) {
   const h = message.flags?.[MOD]?.escape, root = html instanceof HTMLElement ? html : html?.[0];
   if (!h || !root) return;
   for (const btn of root.querySelectorAll("[data-af-escape]")) {
-    btn.addEventListener("click", async () => {
-      if (rolling.has(message.id)) return;
-      rolling.add(message.id);
+    btn.addEventListener("click", async (ev) => {
       btn.disabled = true;
-      try { await escapeRoll(h, btn.dataset.afEscape, root.querySelector("[data-af-escape-dc]")?.valueAsNumber); }
-      catch (e) { console.error(`${MOD} | escape`, e); }
-      finally { rolling.delete(message.id); btn.disabled = false; }
+      try { await escapeAct(message, btn.dataset.afEscape, { ev, dc: root.querySelector("[data-af-escape-dc]")?.valueAsNumber }); }
+      catch (e) { console.error(`${MOD} | escape`, e); ui.notifications.error(L("chat.failed", { reason: e.message })); }
+      finally { btn.disabled = false; }
     });
   }
 }

@@ -176,6 +176,7 @@ defineHint("failed", {
   asks: true,
   other: (h) => h.rollerToken,
   use: "useFailed", skip: "skipFailed", costs: (h) => !!h.reaction,
+  notAction: (h) => !h.reaction && !["action", "free", "reaction"].includes(globalThis.fromUuidSync?.(h.item)?.system?.actionType?.value),
   close: (message, state) => queue(`failed:${hintOf(message).message}`, async () => {
     const fresh = game.messages.get(message.id), h = hintOf(fresh);
     if (h?.state === "pending") { await closeHint(fresh, state); await settle(h.message); }

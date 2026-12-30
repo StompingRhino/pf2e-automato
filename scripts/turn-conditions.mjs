@@ -7,6 +7,7 @@ import { modeOf } from "./settings.mjs";
 import { esc, whisperDC, cardButton } from "./builtin/lib.mjs";
 import { settledDegree } from "./hold.mjs";
 import { floorOf } from "./condition-hold.mjs";
+import { actGate, until } from "./turn-prompts.mjs";
 
 const WB = "xdy-pf2e-workbench", WB_KEY = "decreaseFrightenedConditionEachTurn", PA = "pf2e-automations";
 
@@ -91,39 +92,47 @@ export function applyRetch(actorUuid, degree) {
     const actor = await fromUuid(actorUuid);
     const inst = actor?.itemTypes.condition.filter((c) => c.slug === "sickened").map((c) => ({ id: c.id, value: c.value ?? 1, locked: !!c.isLocked, floor: floorOf(actor, "sickened", c.id) ?? 0 })) ?? [];
     if (!inst.length) return { ok: true, skipped: true };
-    for (const { id, to } of retchPlan(inst, degree)) await game.pf2e.ConditionManager.updateConditionValue(id, actor, to);
-    return { ok: true };
+    const plan = retchPlan(inst, degree);
+    for (const { id, to } of plan) await game.pf2e.ConditionManager.updateConditionValue(id, actor, to);
+    return { ok: true, changed: !!plan.length };
   });
 }
 
-/** Бросок у владельца (кнопка в шёпоте), применение — у ГМа. */
-async function retch(h, dcInput) {
-  const actor = await fromUuid(h.actor), dc = h.dc ?? (Number.isFinite(dcInput) ? dcInput : null);
-  if (!actor?.saves?.fortitude) return;
-  if (dc == null) return ui.notifications.warn(L("turn.needDC"));
-  let msg = null;
-  const r = await actor.saves.fortitude.roll({ dc: { value: dc }, extraRollOptions: ["action:retch"], skipDialog: false, callback: (_r, _o, m) => { msg = m; } });
-  const first = r?.degreeOfSuccess ?? r?.options?.degreeOfSuccess ?? (r ? degreeFromTotal(r.total, dc, r.dice?.[0]?.total ?? null) : null);
-  if (first == null) return;   // бросок отменён
-  const degree = await settledDegree(msg, first);   // удержан ради переброса (hold.mjs) — ждём итог
-  const res = await callGM("applyRetch", h.actor, degree);
-  if (!res?.ok || res.result?.ok === false) ui.notifications.warn(L("chat.failed", { reason: res?.result?.error ?? res?.reason }));
-}
-
 const retching = new Set();   // id сообщений с броском в полёте: избавляться можно несколько раз за ход, но не двойным кликом
+
+/** «Избавиться»: кнопка шёпота и вкладка «Ход». Бросок у владельца, применение — у ГМа.
+ * Исключения не ловит: по ним вкладка возвращает кнопку на карточку. */
+export async function retchAct(message, { ev, dc: input } = {}) {
+  const h = message.flags?.[MOD]?.retch;
+  if (!h || retching.has(message.id)) return;
+  retching.add(message.id);
+  try {
+    const actor = await fromUuid(h.actor), dc = h.dc ?? (Number.isFinite(input) ? input : null);
+    if (!actor?.saves?.fortitude || !actGate(actor, ev, { turn: true })) return;
+    const value = () => actor.getCondition?.("sickened")?.value ?? 0, before = value();
+    if (!before) return void ui.notifications.info(L("turn.escapeGone", { name: actor.name }));
+    if (dc == null) return void ui.notifications.warn(L("turn.needDC"));
+    let msg = null;
+    const r = await actor.saves.fortitude.roll({ dc: { value: dc }, extraRollOptions: ["action:retch"], skipDialog: false, callback: (_r, _o, m) => { msg = m; } });
+    const first = r?.degreeOfSuccess ?? r?.options?.degreeOfSuccess ?? (r ? degreeFromTotal(r.total, dc, r.dice?.[0]?.total ?? null) : null);
+    if (first == null) return;   // бросок отменён
+    const degree = await settledDegree(msg, first);   // удержан ради переброса (hold.mjs) — ждём итог
+    const res = await callGM("applyRetch", h.actor, degree);
+    if (res?.reason === "error") throw new Error(res.error);
+    if (!res?.ok || res.result?.ok === false) return void ui.notifications.warn(L("chat.failed", { reason: res?.result?.error ?? res?.reason }));
+    if (res.result?.changed) await until(() => value() !== before);
+  } finally { retching.delete(message.id); }
+}
 
 function bind(message, html) {
   const h = message.flags?.[MOD]?.retch, root = html instanceof HTMLElement ? html : html?.[0];
   const btn = root?.querySelector?.("[data-af-retch]");
   if (!h || !btn) return;
-  btn.addEventListener("click", async () => {
-    if (retching.has(message.id)) return;
-    retching.add(message.id);
+  btn.addEventListener("click", async (ev) => {
     btn.disabled = true;
-    try { await retch(h, root.querySelector("[data-af-retch-dc]")?.valueAsNumber); }
-    catch (e) { console.error(`${MOD} | retch`, e); }
+    try { await retchAct(message, { ev, dc: root.querySelector("[data-af-retch-dc]")?.valueAsNumber }); }
+    catch (e) { console.error(`${MOD} | retch`, e); ui.notifications.error(L("chat.failed", { reason: e.message })); }
     finally {   // сообщение могло перерисоваться (всплывающий чат) — включаем все копии кнопки
-      retching.delete(message.id);
       document.querySelectorAll(`[data-message-id="${message.id}"] [data-af-retch]`).forEach((b) => { b.disabled = false; });
       btn.disabled = false;
     }

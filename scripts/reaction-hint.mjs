@@ -9,12 +9,14 @@
 //   spec.costs(h): false — трата реакции подсказку не гасит; spec.reopen — вернулась из решённой в pending: окно снова
 //   spec.accepts(message) — флаг общий с другими сообщениями
 //   spec.asks — текст карточки это вопрос: после решения он уходит, остаётся строка итога
+//   spec.notAction(h): true — нажатие не действие (пассивный переброс): недееспособность его не запрещает
 //   spec.other(h) — uuid второго участника (h.targetName — его имя): у игрока скрытое имя заменяется при показе
 // По концу хода здесь закрываются окна и гаснут reaction и strike; damaged и failed гасят свои подсказки сами.
 // Данные: itemName (название с листа) или choices: [{ name, arg }] — по кнопке на каждый вариант.
 import { MOD, L, queue, callGM, isActiveGM } from "./util.mjs";
 import { S } from "./settings.mjs";
 import { cardButton } from "./card.mjs";
+import { actGate, cantAct } from "./turn-prompts.mjs";
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
@@ -59,9 +61,10 @@ export const hintButtons = (h) => choicesOf(h).map((c) => cardButton(`data-af-re
   + cardButton('data-af-reaction="skip"', L("reactions.skip"), "paf-ghost");
 
 /** Нажатие из чата или окна. -> true: решение принято. */
-export async function decide(message, verb, arg) {
+export async function decide(message, verb, arg, ev) {
   const x = hintIn(message);
   if (!x) return false;
+  if (verb === "use" && !x.spec.notAction?.(x.h) && !actGate(globalThis.fromUuidSync?.(x.actor), ev)) return false;
   const h = x.spec[verb] ?? "skipHint";
   try {
     const res = typeof h === "function" ? await h(message) : await callGM(h, message.id, ...(arg ? [arg] : []));
@@ -121,7 +124,7 @@ export async function onSpent(actor, changes) {
 /* ---------- чат ---------- */
 
 /** Решённая подсказка: кнопок решения больше нет — на их месте строка итога. asked — карточка-вопрос: убрать и его ({ name } — о чём был). */
-function settleButtons(btns, state, asked = null) {
+export function settleButtons(btns, state, asked = null) {
   const box = btns[0].closest(".paf-card-actions") ?? btns[0].parentElement;
   if (!box) return;
   const p = document.createElement("p");
@@ -148,9 +151,9 @@ export function bind(message, html) {
     return;
   }
   if (x.state !== "pending") return void settleButtons(btns, x.state, x.spec.asks ? { name: x.h.itemName } : null);
-  for (const btn of btns) btn.addEventListener("click", async () => {
+  for (const btn of btns) btn.addEventListener("click", async (ev) => {
     btns.forEach((b) => { b.disabled = true; });
-    if (!(await decide(message, btn.dataset.afReaction, btn.dataset.afArg))) btns.forEach((b) => { b.disabled = false; });
+    if (!(await decide(message, btn.dataset.afReaction, btn.dataset.afArg, ev))) btns.forEach((b) => { b.disabled = false; });
   });
 }
 
@@ -171,11 +174,13 @@ const windows = new Map();   // id шёпота -> {app, timer, actor, sig}
 const sigOf = (h) => `${h.attack}|${h.before}>${h.after}`;
 const resolved = new Set();   // id подсказок, которые эта вкладка видела решёнными
 
-function showWindow(message) {
+export function showWindow(message) {
   const text = reactionWindowText(message, game.user);
   if (!text || windows.has(message.id)) return;
   if (document.body?.classList?.contains("paf-turn-on")) return;   // вкладка «Ход» на экране — решение уже там
   const id = message.id, x = hintIn(message);
+  // недееспособному окна нет: Alt из DialogV2 не доходит (SubmitEvent) — обход только кнопкой карточки
+  if (!x.spec.notAction?.(x.h) && cantAct(globalThis.fromUuidSync?.(x.actor))) return;
   const { DialogV2 } = foundry.applications.api;
   const app = new DialogV2({
     window: { title: L("reactions.windowTitle"), minimizable: false },

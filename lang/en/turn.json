@@ -1,8 +1,8 @@
 {
   "PF2E_AUTOMATO": {
     "turn": {
-      "sickened": "{name}: sickened {value}, DC {dc}. Retching is 1 action, Fortitude: success -1, critical success -2.",
-      "sickenedHidden": "{name}: sickened {value}. Retching is 1 action, Fortitude: success -1, critical success -2.",
+      "sickened": "{name}: sickened <span class=\"paf-value\">{value}</span>, DC {dc}. Retching is 1 action, Fortitude: success -1, critical success -2.",
+      "sickenedHidden": "{name}: sickened <span class=\"paf-value\">{value}</span>. Retching is 1 action, Fortitude: success -1, critical success -2.",
       "retch": "Retch (reduce sickened)",
       "escape": "{name}: {what}. Escaping is 1 action, a check against DC {dc}: success or critical success frees.",
       "escapeHidden": "{name}: {what}. Escaping is 1 action, a check: success or critical success frees.",
@@ -12,7 +12,10 @@
       "escaped": "{name} breaks free",
       "dc": "DC",
       "needDC": "Enter the DC of the sickened source",
+      "cantAct": "{name}: {what} — can't act. Alt-click to do it anyway.",
+      "notYourTurn": "Only on {name}'s turn. Alt-click to do it anyway.",
       "tab": {
+        "optional": "Optional",
         "title": "Turn",
         "later": "Later",
         "empty": "Nothing is required of you right now.",
