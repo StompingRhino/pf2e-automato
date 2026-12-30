@@ -113,6 +113,14 @@ export const combatOf = (combats, actor) => {
   return mine.find((c) => c.active && c.scene) ?? mine.find((c) => c.started && c.scene) ?? mine[0] ?? null;
 };
 
+/** Чей ход считать ходом актёра: призванный модулем приспешник вне трекера действует в ход призвавшего (pf2e не пускает minion в бой). */
+export const turnActor = (actor, combats = globalThis.game?.combats ?? []) => {
+  if (!actor || [...combats].some((c) => c.combatants.some((x) => x.actor?.uuid === actor.uuid))) return actor;
+  const by = (actor.token ?? actor.getActiveTokens?.(false, true)?.[0])?.flags?.[MOD]?.summoned?.by;
+  const master = by ? globalThis.fromUuidSync?.(by) : null;
+  return master?.actor ?? master ?? actor;
+};
+
 /** Чистая: эффект боя «повис» — боя нет или актёра в нём нет. combats — коллекция с get(id). */
 export const isStale = (combatId, actorUuid, combats) => {
   const c = combatId ? combats.get(combatId) : null;

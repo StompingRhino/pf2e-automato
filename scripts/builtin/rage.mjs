@@ -12,6 +12,8 @@ import { L, MOD, queue } from "../util.mjs";
 import { addEffect, cardButton, esc, paHas, whisper } from "./lib.mjs";
 import { RAGE_SLUG, isRage, raging, breaksRage as breaksRageAny, quickTempered } from "./limit-text.mjs";
 import { isUseCard, rageExtras } from "./impulse-gate.mjs";
+import { combatOf } from "./lib.mjs";
+import { actGate, until } from "../turn-prompts.mjs";
 
 export { RAGE_SLUG, isRage, quickTempered };
 export const KEY = "rage-immunity";
@@ -26,6 +28,25 @@ export const blockedBy = ({ raging, fatigued }) => (raging ? "raging" : fatigued
 export const breaksRage = (c) => USE_TYPES.has(c.type) && breaksRageAny(c);
 
 const blocked = (actor) => blockedBy({ raging: raging(actor), fatigued: !!actor.hasCondition?.("fatigued") });
+
+/** Можно ли сейчас по «Вспыльчивости»: не в ярости, не утомлён, не нагружен и без тяжёлой брони (кроме invulnerable rager). */
+export const canQuick = (actor) => !blocked(actor) && quickTempered({ encumbered: !!actor.hasCondition?.("encumbered"), heavy: actor.wornArmor?.category === "heavy", invulnerable: actor.items.some((i) => i.slug === "invulnerable-rager") });
+
+const combatantOf = (combat, actor) => [...(combat?.combatants ?? [])].find((c) => c.actor?.uuid === actor.uuid);
+
+/** Инициатива брошена в бою h.combat, а первый свой ход после неё ещё не начался (roundOfLastTurn pf2e ставит в начале хода). */
+export function rageOpen(h, actor) {
+  const c = combatantOf([...(globalThis.game?.combats ?? [])].find((x) => x.id === h.combat), actor);
+  return !!c && (c.roundOfLastTurn ?? null) === (h.since ?? null);
+}
+
+/** Карточка «Вспыльчивости», выложенная после шёпота | undefined. */
+export function rageCard(message, h, feed) {
+  const i = feed.findIndex((m) => m.id === message.id);
+  // карточка self-effect pf2e несёт не origin, а context.item (id предмета)
+  const own = (m) => m.flags?.pf2e?.origin?.uuid === h.uuid || (!!m.flags?.pf2e?.context?.item && h.uuid?.endsWith(`.Item.${m.flags.pf2e.context.item}`));
+  return i < 0 ? undefined : feed.slice(i + 1).find(own);
+}
 
 /** deleteItem у активного ведущего. Повторная ярость заново запускает минуту: старый иммунитет заменяется. */
 export async function onDelete(item) {
@@ -76,9 +97,10 @@ export async function onMessage(message) {
   if (!actor || paHas("rage")) return;
   if (ctx?.type === "initiative") {
     const qt = actor.itemTypes?.action.find((i) => i.slug === "quick-tempered");
-    if (!qt || blocked(actor)) return;
-    if (!quickTempered({ encumbered: !!actor.hasCondition?.("encumbered"), heavy: actor.wornArmor?.category === "heavy", invulnerable: actor.items.some((i) => i.slug === "invulnerable-rager") })) return;
-    return void await whisper(actor, L("builtin.rage.quick", { name: esc(actor.name) }), "rage", {}, cardButton(`data-af-rage="${qt.uuid}"`, L("builtin.rage.button")));
+    if (!qt || !canQuick(actor)) return;
+    const combat = globalThis.game?.combats ? combatOf(game.combats, actor) : null;
+    const rage = { actor: actor.uuid, uuid: qt.uuid, combat: combat?.id ?? null, since: combatantOf(combat, actor)?.roundOfLastTurn ?? null };
+    return void await whisper(actor, L("builtin.rage.quick", { name: esc(actor.name) }), "rage", { rage }, cardButton(`data-af-rage="${qt.uuid}"`, L("builtin.rage.button")));
   }
   if (!raging(actor) || isUseCard(message)) return;   // карточку использования уже блокирует impulse-gate
   const item = message.item, opts = ctx?.options ?? [];
@@ -87,11 +109,29 @@ export async function onMessage(message) {
   if (breaksRage({ type: ctx?.type, traits, slug, ...rageExtras(actor) })) await whisper(actor, L("builtin.rage.concentrate", { name: esc(actor.name), what: esc(item?.name ?? game.i18n.localize(game.pf2e?.actions?.get(slug)?.name ?? slug ?? "")) }), "rage");
 }
 
-/** Кнопка «Впасть в ярость» в шёпоте: у нажавшего — действие «Вспыльчивость» pf2e (карточка self-effect с кнопкой pf2e «Применить эффект»). */
+const entering = new Set();
+
+/** «Впасть в ярость» (шёпот и вкладка «Ход»): у нажавшего — действие «Вспыльчивость» pf2e (карточка self-effect с кнопкой pf2e «Применить эффект»).
+ * Требования блокирует сама карточка (impulse-gate); здесь — недееспособность и начавшийся ход. -> true, если действие запущено. Исключения не ловит. */
+export async function rageAct(message, { ev, uuid } = {}) {
+  const h = message.flags?.[MOD]?.rage, item = h?.uuid ?? uuid;
+  if (!item || entering.has(message.id)) return false;
+  entering.add(message.id);
+  try {
+    const actor = h ? await fromUuid(h.actor) : message.actor;
+    if (!actGate(actor, ev)) return false;
+    if (h?.combat && !ev?.altKey && !rageOpen(h, actor)) { ui.notifications.warn(L("turn.rageLate", { name: actor.name })); return false; }
+    await game.pf2e.rollItemMacro(item);
+    if (h) await until(() => rageCard(message, h, game.messages.contents), 2000);
+    return true;
+  } finally { entering.delete(message.id); }
+}
+
 export function bind(message, html) {
   const root = html instanceof HTMLElement ? html : html?.[0];
-  root?.querySelectorAll?.("[data-af-rage]").forEach((b) => b.addEventListener("click", async () => {
+  root?.querySelectorAll?.("[data-af-rage]").forEach((b) => b.addEventListener("click", async (ev) => {
     b.disabled = true;
-    await game.pf2e.rollItemMacro(b.dataset.afRage);
+    try { b.disabled = await rageAct(message, { ev, uuid: b.dataset.afRage }); }
+    catch (e) { b.disabled = false; console.error(`${MOD} | rage`, e); ui.notifications.error(L("chat.failed", { reason: e.message })); }
   }));
 }

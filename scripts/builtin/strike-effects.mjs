@@ -3,8 +3,10 @@
 // Удара, без штрафа за серию атак). Обычные тратят действие существа, а потратит ли его ведущий, модуль не знает — шёпот с кнопкой.
 import { L, MOD, DEGREES, callGM } from "../util.mjs";
 import { isHeldReroll } from "../hold.mjs";
-import { esc, findFeat, whisper, cardButton, paHas } from "./lib.mjs";
+import { esc, findFeat, whisper, cardButton, paHas, turnActor } from "./lib.mjs";
 import { unchecked } from "./maneuver-gate.mjs";
+import { actGate } from "../turn-prompts.mjs";
+import { posOfActor, sameTurn } from "../sustain.mjs";
 
 // База (CONFIG.PF2E.attackEffects pf2e): grab / knockdown / push / trip, «improved-» — бесплатное действие. Варианты с расстоянием и «или притянуть»
 // (push-10-feet, push-or-pull, improved-push-20-feet) — те же. Группа pf2e-automations, которой уступаем, у improved-push и trip её нет.
@@ -48,21 +50,51 @@ export async function onMessage(message) {
     if (f.pa && paHas(f.pa)) continue;
     if (f.free) await perform(actor, f.action, target);
     else await whisper(actor, L("builtin.follow.hint", { name: esc(actor.name), strike: esc(item.name), act: L(`builtin.follow.act.${f.action}`), target: esc(target.name) }),
-      "follow-up", { strike: { actor: actor.uuid, target: target.uuid, action: f.action, item: item.name } }, cardButton("data-af-follow", L(`builtin.follow.act.${f.action}`)));
+      "follow-up", { strike: { actor: actor.uuid, target: target.uuid, action: f.action, item: item.name, turn: posOfActor(turnActor(actor)) } }, cardButton("data-af-follow", L(`builtin.follow.act.${f.action}`)));
   }
 }
 
-/** Кнопка шёпота (ведущий или владелец актёра): действие по цели; карточка гаснет, второго нажатия нет. */
+/** Сообщение — следующее действие атаковавшего после шёпота. Урон того же Удара идёт между попаданием и манёвром; спасбросок и полученный урон — не действия. */
+function actedAfter(m, h) {
+  const pf = m.flags?.pf2e, type = pf?.context?.type;
+  if (m.flags?.[MOD]?.builtin || !(pf?.context || pf?.origin) || type === "saving-throw" || type === "damage-taken") return false;
+  return (m.actor?.uuid ?? pf.origin?.actor) === h.actor && !(type === "damage-roll" && m.item?.name === h.item);
+}
+
+/** Манёвр по Удару ещё уместен: тот же ход (pos) и после шёпота у актёра не было другого действия. */
+export function followOpen(message, h, feed, pos) {
+  const i = feed.findIndex((m) => m.id === message.id);
+  return i >= 0 && (!h.turn?.combat || sameTurn(h.turn, pos)) && !feed.slice(i + 1).some((m) => actedAfter(m, h));
+}
+
+const following = new Set();
+const markUsed = (message, used) => (game.user.isGM ? message.setFlag(MOD, "strike.used", used) : callGM("markStrikeUsed", message.id, used));
+
+/** Кнопка шёпота и вкладки «Ход» (ведущий или владелец актёра): действие по цели; второго нажатия нет. Исключения не ловит. */
+export async function followAct(message, { ev } = {}) {
+  const data = message.flags?.[MOD]?.strike;
+  if (!data || data.used || following.has(message.id)) return;
+  following.add(message.id);
+  try {
+    const actor = await fromUuid(data.actor), target = await fromUuid(data.target);
+    if (!actor?.isOwner || !target) return void ui.notifications.warn(L("builtin.reactive.cannot"));
+    if (!actGate(actor, ev, { turn: true })) return;
+    if (!ev?.altKey && !followOpen(message, data, game.messages.contents, posOfActor(turnActor(actor)))) return void ui.notifications.warn(L("turn.followLate", { name: actor.name }));
+    await markUsed(message, true);
+    try { await perform(actor, data.action, target); }
+    catch (e) { await markUsed(message, false); throw e; }   // сбой: кнопка возвращается
+  } finally { following.delete(message.id); }
+}
+
 export function bind(message, html) {
   const data = message.flags?.[MOD]?.strike, root = html instanceof HTMLElement ? html : html?.[0];
   const btn = root?.querySelector?.("[data-af-follow]");
   if (!data || !btn) return;
   if (data.used) { btn.disabled = true; return; }
-  btn.addEventListener("click", async () => {
-    const actor = await fromUuid(data.actor), target = await fromUuid(data.target);
-    if (!actor?.isOwner || !target) return void ui.notifications.warn(L("builtin.reactive.cannot"));
+  btn.addEventListener("click", async (ev) => {
     btn.disabled = true;
-    await (game.user.isGM ? message.setFlag(MOD, "strike.used", true) : callGM("markStrikeUsed", message.id));
-    await perform(actor, data.action, target);
+    try { await followAct(message, { ev }); }
+    catch (e) { console.error(`${MOD} | follow`, e); ui.notifications.error(L("chat.failed", { reason: e.message })); }
+    finally { btn.disabled = false; }
   });
 }

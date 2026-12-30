@@ -6,7 +6,7 @@ import { testPartial } from "./predicate.mjs";
 import { S } from "./settings.mjs";
 import { toolbeltMessageTargets, workbenchAutoDamage, workbenchSpellDamage, EXTERNAL } from "./compat.mjs";
 import { isCard, rollsOf } from "./damage-button.mjs";
-import { combatOf } from "./builtin/lib.mjs";
+import { combatOf, turnActor } from "./builtin/lib.mjs";
 import { AUTO_DAMAGE, isLive, running } from "./builtin/strikes.mjs";
 import { buildViewModel, defaultEnv, stepText, shownSteps, condText, effectName } from "./chat.mjs";
 import { textOfMods } from "./inline-effect.mjs";
@@ -17,7 +17,9 @@ import { isCounterGate, isHeld, isCancelled } from "./hold.mjs";
 import { cantAct, inOwnTurn, promptOf, superseded } from "./turn-prompts.mjs";
 import { retchPossible } from "./turn-conditions.mjs";
 import { escapeLabel } from "./escape.mjs";
-import { findAnchor, sameTurn, posOfActor } from "./sustain.mjs";
+import { findAnchor, sameTurn, posOfActor, reshapeMoment } from "./sustain.mjs";
+import { canQuick, rageOpen, rageCard } from "./builtin/rage.mjs";
+import { followOpen } from "./builtin/strike-effects.mjs";
 import { floorOf } from "./condition-hold.mjs";
 import { challengeSteps, resolveFormula } from "./rules.mjs";
 import { damageMultiplier } from "./saves.mjs";
@@ -36,7 +38,7 @@ export const turnEnv = () => Object.assign(Object.create(defaultEnv()), {
   turnKey: turnKeyOf,
   actorDoc: (uuid) => { const d = docOf(uuid); return d?.actor ?? d; },
   inOwnTurn,
-  pos: posOfActor,
+  pos: (actor) => posOfActor(turnActor(actor)),   // приспешник — в ход призвавшего
   itemDoc: docOf,
   workbench: () => workbenchAutoDamage(),
   workbenchSpell: (message) => workbenchSpellDamage(message),
@@ -359,22 +361,22 @@ function hintTask(message, user, env) {
   }];
 }
 
-// ---- свой ход: необязательные действия (тошнота, Освобождение, Поддержание) ----
+// ---- свой ход: необязательные действия (тошнота, Освобождение, Поддержание и изменение выбора, Вспыльчивость, манёвр после Удара) ----
 
-/** Есть ли ещё, что делать по этому шёпоту -> { title, buttons } | null. */
+/** Есть ли ещё, что делать по этому шёпоту -> { title, glyph, buttons, log? (id сообщения для «Показать в чате») } | null. */
 const PROMPTS = {
   retch(h, actor, env) {
     const c = actor.getCondition?.("sickened");
     const list = actor.itemTypes?.condition?.filter((x) => x.slug === "sickened").map((x) => ({ value: x.value ?? 1, locked: !!x.isLocked, floor: floorOf(actor, "sickened", x.id) ?? 0 })) ?? [];
     if (env.mode("sickened") === "off" || h.dc == null || !c || !retchPossible(list)) return null;
-    return { title: c.name, value: c.value, buttons: [{ arg: "retch", label: env.t("turn.retch") }] };
+    return { title: c.name, glyph: "A", value: c.value, buttons: [{ arg: "retch", label: env.t("turn.retch") }] };
   },
   escape(h, actor, env, content) {
     const item = h.items?.map((u) => actor.items.get(u.split(".").pop())).find(Boolean);
     if (h.dc == null || !item) return null;
     const stats = [...content.matchAll(/data-af-escape="(\w+)"/g)].map((m) => m[1]);
     return {
-      title: escapeLabel(item, env.itemDoc?.(item.flags?.[MOD]?.meta?.origin)),
+      title: escapeLabel(item, env.itemDoc?.(item.flags?.[MOD]?.meta?.origin)), glyph: "A",
       buttons: stats.map((s) => ({ arg: s, label: env.t(`turn.escapeStat.${s}`) }))
     };
   },
@@ -382,9 +384,23 @@ const PROMPTS = {
     const anchor = findAnchor(actor, h.key), data = anchor?.flags?.[MOD]?.sustain;
     if (!anchor || anchor.isExpired || sameTurn(data?.last, env.pos(actor))) return null;
     return {
-      title: env.itemDoc?.(data?.src)?.name ?? anchor.name,
+      title: env.itemDoc?.(data?.src)?.name ?? anchor.name, glyph: "A",
       buttons: [{ arg: "support", label: env.t("sustain.support") }, { arg: "dismiss", label: env.t("sustain.dismiss"), cls: "paf-turn-link" }]
     };
+  },
+  reshape(h, actor, env) {
+    const anchor = findAnchor(actor, h.key);
+    if (!anchor || anchor.isExpired || h.reshaped || reshapeMoment(h.pos, env.pos(actor), anchor.flags?.[MOD]?.sustain?.last)) return null;
+    return { title: h.title || anchor.name, buttons: [{ arg: "reshape", label: env.t("sustain.reshape.button") }] };
+  },
+  rage(h, actor, env, content, message) {
+    if (!rageOpen(h, actor) || !canQuick(actor)) return null;
+    const card = rageCard(message, h, env.feed());
+    return { title: env.itemDoc?.(h.uuid)?.name ?? env.t("builtin.rage.button"), glyph: "F", log: card?.id, buttons: card ? [] : [{ arg: "rage", label: env.t("builtin.rage.button") }] };
+  },
+  follow(h, actor, env, content, message) {
+    if (h.used || !h.turn?.combat || !followOpen(message, h, env.feed(), env.pos(actor))) return null;
+    return { title: h.item, glyph: "A", buttons: [{ arg: "follow", label: env.t(`builtin.follow.act.${h.action}`) }] };
   }
 };
 
@@ -392,14 +408,16 @@ function promptTask(message, user, env) {
   const p = promptOf(message);
   if (!p || broken.has(message.id) || !message.whisper?.includes(user.id) || !env.isActorOwner(p.actor, user)) return [];
   const actor = env.actorDoc?.(p.actor);
-  if (!actor || !env.inOwnTurn(actor) || cantAct(actor, { mind: p.kind === "sustain" }) || superseded(message, user, env.feed())) return [];
+  // Вспыльчивость — от инициативы до первого своего хода, остальное — только в свой ход
+  if (!actor || (p.kind !== "rage" && !env.inOwnTurn(actor)) || cantAct(actor, { mind: p.kind === "sustain" || p.kind === "reshape" }) || superseded(message, user, env.feed())) return [];
   const content = String(message.content ?? "");
-  const found = PROMPTS[p.kind](message.flags[MOD][p.kind], actor, env, content);
+  const found = PROMPTS[p.kind](p.data, actor, env, content, message);
   if (!found) return [];
   let line = /<div class="paf-note">([\s\S]*?)<\/div>/.exec(content)?.[1] ?? "";   // текст — тот, что видит этот игрок: СЛ из флага не берём (метаигра)
   if (found.value != null) line = line.replace(/(<span class="paf-value">)\d+/, `$1${found.value}`);   // значение могло упасть после шёпота
   return [{
-    ...found, id: `${message.id}:prompt`, type: "prompt", kind: p.kind, messageId: message.id, reaction: false, at: message.timestamp ?? 0,
+    ...found, id: `${message.id}:prompt`, type: "prompt", kind: p.kind, messageId: message.id, reaction: p.kind === "rage",   // окно от инициативы, может выпасть на чужой ход
+    at: message.timestamp ?? 0,
     actorUuid: p.actor, actorName: actor.name, line
   }];
 }
@@ -494,13 +512,16 @@ const CONSUME = `.card-buttons ${SEL.consume}`;
 export const CARD_STEPS = [
   "[data-paf-choose-actions]", CONSUME, SEL.spellTemplate, ".paf-area-box button", SEL.spellAttack, SEL.spellDamage,
   ".paf-damage-box button:not([data-paf-persistent])", ".paf-maneuver-box button",
-  ".pf2e-automato button[data-action='apply-use']", ".pf2e-automato button[data-action='apply-derived']"
+  ".pf2e-automato button[data-action='apply-use']", ".pf2e-automato button[data-action='apply-derived']", "[data-af-summon]"
 ];
 const CARD_CONTENT = /data-action="(?:spell-(?:attack|damage|template)|consume)|data-damage-roll|data-effect-area|@Damage\[|@Template\[/;
 
+/** Кнопка призыва своей карточки (summon.mjs) — даёт turn-tab.init: статический импорт потянул бы сюда весь призыв. */
+export const summoning = { left: () => 0, active: () => false, failed: () => false };
+
 const hasSteps = (m) => {
   const f = m?.flags?.[MOD], use = f?.use;
-  return CARD_CONTENT.test(String(m?.content ?? "")) || !!f?.castTargets || !!use?.rule?.onUse?.apply?.length || !!use?.state?.derived?.pending?.length;
+  return CARD_CONTENT.test(String(m?.content ?? "")) || !!f?.castTargets || !!use?.rule?.onUse?.apply?.length || !!use?.state?.derived?.pending?.length || summoning.left(m) > 0;
 };
 
 /** Карточка использования, за которой вкладка следит: есть кнопки шагов или чего-то ждать (спасброски целей). */
@@ -662,7 +683,8 @@ export function collectTasks(messages, user, env = null, picked = null) {
   const rank = (t) => (t.reaction ? 0 : t.type === "strike" || t.type === "card" ? 2 : 1);
   tasks.sort((a, b) => rank(a) - rank(b) || (rank(a) === 2 ? b.at - a.at : a.at - b.at));
   const named = new Set(tasks.map((t) => t.actorUuid)).size > 1;
-  const later = tasks.filter((t) => t.type !== "prompt"), optional = tasks.filter((t) => t.type === "prompt");
+  const isOptional = (t) => t.type === "prompt" && !t.reaction;
+  const later = tasks.filter((t) => !isOptional(t)), optional = tasks.filter(isOptional);
   const i = Math.max(0, later.findIndex((t) => t.id === picked));
   const [now = null] = later.splice(i, 1);
   return { now, later, ...(optional.length && { optional }), others: foldOthers(others, env), ...(named && { named }) };

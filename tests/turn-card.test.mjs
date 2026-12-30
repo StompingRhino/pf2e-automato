@@ -10,7 +10,7 @@ globalThis.document = { createElement: () => ({ addEventListener() {} }) };
 let docs = {};
 globalThis.fromUuidSync = (u) => docs[u] ?? null;
 globalThis.game = { user: { id: "p", isGM: false }, i18n: { lang: "ru", localize: (k) => k, format: (k) => k }, messages: { get: () => null, contents: [] }, settings: { get: () => false }, users: [], modules: { get: () => null }, combats: [] };
-const { cardOpen, consumed, stepsOf, cardCss, isStepCard, tasksOf, collectTasks, lastResult, broken, stale, CARD_STEPS } = await import("../scripts/turn-model.mjs");
+const { cardOpen, consumed, stepsOf, cardCss, isStepCard, tasksOf, collectTasks, lastResult, broken, stale, CARD_STEPS, summoning } = await import("../scripts/turn-model.mjs");
 const turnTab = await import("../scripts/turn-tab.mjs");
 const { workbenchSpellDamage } = await import("../scripts/compat.mjs");
 const { attackOf } = await import("../scripts/events.mjs");
@@ -273,6 +273,29 @@ test("нажатие: след — успех; отказ и окно — отм
   await turnTab.press({ messageId: m.id }, { ...step, action: "spell-attack" });
   assert.equal(broken.has(m.id), true);
   logs.clear();
+});
+
+test("призыв: шаг карточки, пока есть кого призывать; выбор клетки, долгий и отменённый, — не сбой", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  client(); reset();
+  let left = 2, active = false;
+  Object.assign(summoning, { left: () => left, active: () => active });
+  try {
+    const m = card({ content: "<p>Призыв</p>" });
+    assert.equal(isStepCard(m), true);
+    left = 0;
+    assert.equal(isStepCard(m), false);
+    left = 2;
+    const clicks = [], button = { dataset: {}, dispatchEvent: (e) => { clicks.push(e); active = true; } };
+    logs.set(m.id, { querySelectorAll: () => [button], querySelector: () => null });
+    const step = { sel: "[data-af-summon]", n: 0, action: null };
+    for (let i = 0; i < 2; i++) await run(t, turnTab.press({ messageId: m.id }, step, { altKey: true }), 60_000, (at) => { if (at === 30_000) active = false; });
+    assert.deepEqual([clicks.length, clicks[0].altKey, broken.has(m.id)], [2, true, false]);
+    // призыв упал после окна выбора — кнопка возвращается на карточку с первого нажатия
+    summoning.failed = () => true;
+    await run(t, turnTab.press({ messageId: m.id }, step), 60_000, (at) => { if (at === 2000) active = false; });
+    assert.equal(broken.has(m.id), true);
+  } finally { Object.assign(summoning, { left: () => 0, active: () => false, failed: () => false }); logs.clear(); }
 });
 
 test("только спасбросок: кандидат, строки ожидания; после итогов задачи нет", () => {

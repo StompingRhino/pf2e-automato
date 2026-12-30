@@ -129,3 +129,34 @@ test("валидатор: condition.standing — только true и тольк
   assert.equal(mk({ slug: "prone", standing: true }).ok, false);
   assert.equal(mk({ slug: "unconscious", standing: false }).ok, false);
 });
+
+test("кнопка призыва: падение внутри выбора — ошибка и статус «failed» для вкладки; законный отказ — без статуса", async () => {
+  const { init, placing } = await import("../scripts/summon.mjs");
+  const rules = await import("../scripts/rules.mjs");
+  const src = "Compendium.pf2e.spells-srd.Item.x";
+  rules.initOverlays(null, null, { v: 1, bySource: { [src]: { traits: ["fey"] } } });
+  const hooks = {}, errors = [];
+  let click;
+  const btn = { addEventListener: (_e, fn) => { click = fn; } };
+  globalThis.Hooks = { on: (name, fn) => (hooks[name] ??= []).push(fn) };
+  globalThis.HTMLElement = class {};
+  globalThis.document = { createElement: () => ({ firstElementChild: btn }) };
+  globalThis.foundry = { utils: { escapeHTML: (s) => s } };
+  globalThis.ui = { notifications: { warn: () => {}, error: (x) => errors.push(x) } };
+  globalThis.game = { i18n: { localize: (k) => k, format: (k) => k }, scenes: { contents: [] } };
+  init();
+  const item = { type: "spell", sourceId: src, _stats: { compendiumSource: src }, flags: {}, system: {}, name: "Призыв" };
+  const message = { id: "m1", item, actor: { uuid: "Actor.a", isOwner: true, getActiveTokens: () => [] }, flags: { pf2e: { origin: {} } } };
+  hooks.renderChatMessageHTML[0](message, [{ querySelector: (s) => (s === ".chat-card" ? { after() {} } : null) }]);
+  const error = console.error;
+  console.error = () => {};
+  try { await click({}); } finally { console.error = error; }   // canvas нет — onClick падает
+  assert.deepEqual([placing.get("m1"), errors.length, btn.disabled], ["failed", 1, false]);
+  globalThis.canvas = { scene: {} };
+  message.actor.getFlag = () => null;
+  game.scenes.contents = [{ tokens: { contents: Array.from({ length: LIMIT }, () => ({ flags: { "pf2e-automato": { summoned: { by: "Actor.a" } } }, actor: {} })) } }];
+  await click({});   // лимит приспешников — предупреждение, не сбой
+  assert.equal(placing.has("m1"), false);
+  for (const k of ["Hooks", "HTMLElement", "document", "foundry", "ui", "game", "canvas"]) delete globalThis[k];
+  rules.initOverlays(null, null, null);
+});

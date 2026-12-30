@@ -681,12 +681,7 @@ export function reshapeChoices(options, current, own = new Set()) {
   return { choices: options.filter((o) => o.value !== current || own.has(o.value)), show: options.length >= 2 || (options.length === 1 && own.has(options[0].value)) };
 }
 
-/** Чистая: можно ли менять сейчас. Вне боя (hpos.combat == null) — всегда; в бою — в раунде Поддержания, в ход автора. -> null | "needSustain" | "wrongTurn" */
-export function reshapeMoment(hpos, cur, last, ownTurn = true) {
-  if (!hpos?.combat) return null;
-  if (!sustain.sameTurn(hpos, cur) || !sustain.sameTurn(last, cur)) return "needSustain";
-  return ownTurn ? null : "wrongTurn";
-}
+export { reshapeMoment } from "./sustain.mjs";
 
 /** Всё, что нужно шёпоту и исполнению: правило, варианты по рангу сотворения, действующий вариант. null — у якоря нет reshape. */
 async function reshapeCtx(anchor, actor) {
@@ -740,7 +735,7 @@ export function reshapeRun(actorUuid, key, whisperId, value, { userId = null, al
     if (!c) return deny("gone");
     if (!alt) {
       const cur = sustain.posOfActor(actor), combat = cur.combat ? game.combats.get(cur.combat) : null;
-      const why = reshapeMoment(h.pos, cur, anchor.flags[MOD].sustain.last, !combat?.combatant || combat.combatant.actor?.uuid === actor.uuid);
+      const why = sustain.reshapeMoment(h.pos, cur, anchor.flags[MOD].sustain.last, !combat?.combatant || combat.combatant.actor?.uuid === actor.uuid);
       if (why) return deny(why);
     }
     if (!c.choices.some((x) => x.value === value)) return deny("badChoice");

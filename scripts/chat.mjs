@@ -598,7 +598,7 @@ async function dispatch(d, id) {
     case "roll-save": return rollTask(id, d.token);
     case "turn-tab": return void ui.pafTurn?.activate();
     case "aim": {
-      const use = game.messages.get(id)?.flags?.[MOD]?.use, force = game.user.isGM && !!game.keyboard?.isModifierActive?.("Alt");
+      const use = game.messages.get(id)?.flags?.[MOD]?.use, force = !!game.keyboard?.isModifierActive?.("Alt");
       const all = [...game.user.targets].map((x) => ({ uuid: x.document.uuid }));
       const near = force ? all : markFar(all, use?.token ? fromUuidSync(use.token)?.object : null, use?.range ?? null).filter((x) => !x.far);
       if (near.length < all.length) ui.notifications.warn(L("chat.aimWarn.far"));

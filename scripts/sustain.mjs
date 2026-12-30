@@ -24,6 +24,12 @@ export const anchorSlug = (spellSlug) => `sustain-${spellSlug || "spell"}`;
 export const posOf = (combat) => (combat && combat.round > 0 ? { combat: combat.id, round: combat.round } : { combat: null, round: null });
 /** Последнее поддержание (или сотворение) именно в этом бою и раунде. Другой бой = не поддержано. */
 export const sameTurn = (last, pos) => !!pos?.combat && last?.combat === pos.combat && last.round === pos.round;
+/** «Изменить выбор» доступен в ход заклинателя, в котором заклинание поддержано; вне боя — всегда. hpos — ход кнопки, cur — сейчас. -> null | "needSustain" | "wrongTurn". */
+export function reshapeMoment(hpos, cur, last, ownTurn = true) {
+  if (!hpos?.combat) return null;
+  if (!sameTurn(hpos, cur) || !sameTurn(last, cur)) return "needSustain";
+  return ownTurn ? null : "wrongTurn";
+}
 /** Конец хода автора в pos: поддержание этого раунда не было — пропуск. */
 export const missedAt = (last, pos) => !sameTurn(last, pos);
 /** Смена раунда до pos.round: ход автора в предыдущем раунде уже прошёл, поддержание было не раньше него. */
@@ -346,7 +352,27 @@ function bind(message, html) {
   }
 }
 
-/** Кнопка «Изменить выбор» шёпота (use.onReshape): выбор — в окне нажавшего (вне очередей), затем ГМ-лидер исполняет reshapeRun. Alt у ГМа обходит момент Поддержания. */
+const reshaping = new Set();
+
+/** «Изменить выбор» (шёпот use.onReshape и вкладка «Ход»): выбор — в окне нажавшего (вне очередей), затем ГМ-лидер исполняет reshapeRun. Alt обходит момент Поддержания.
+ * Закрытое окно — не действие и не сбой. Исключения не ловит (как sustainAct). */
+export async function reshapeAct(message, { ev } = {}) {
+  const h = message.flags?.[MOD]?.sustainReshape;
+  if (!h?.key || !h.actor || h.reshaped || reshaping.has(message.id)) return;
+  reshaping.add(message.id);
+  try {
+    if (!actGate(await fromUuid(h.actor), ev, { mind: true, turn: true })) return;
+    const choices = h.choices ?? [];
+    const value = choices.length === 1 ? choices[0].value : await pickHere({ title: h.title ?? "", prompt: L("sustain.reshape.prompt"), choices, ms: 120000 });
+    if (value == null) return;   // окно закрыто — ничего не меняем, кнопка остаётся
+    const res = await callGM("sustainReshape", h.actor, h.key, message.id, value, !!ev?.altKey);
+    if (res?.reason === "error") throw new Error(res.error);
+    if (!res?.ok) globalThis.ui?.notifications?.warn(L("chat.failed", { reason: res?.reason }));
+    else if (res.result?.denied) globalThis.ui?.notifications?.warn(L(`sustain.reshape.${res.result.denied}`));
+    else await until(() => game.messages.get(message.id)?.flags?.[MOD]?.sustainReshape?.reshaped);
+  } finally { reshaping.delete(message.id); }
+}
+
 function bindReshape(message, html) {
   const h = message.flags?.[MOD]?.sustainReshape, root = html instanceof HTMLElement ? html : html?.[0];
   if (!h?.key || !h.actor || !root?.querySelectorAll) return;
@@ -354,14 +380,8 @@ function bindReshape(message, html) {
     if (h.reshaped) { btn.disabled = true; btn.title = L("sustain.reshape.done"); continue; }
     btn.addEventListener("click", async (ev) => {
       btn.disabled = true;
-      try {
-        const choices = h.choices ?? [];
-        const value = choices.length === 1 ? choices[0].value : await pickHere({ title: h.title ?? "", prompt: L("sustain.reshape.prompt"), choices, ms: 120000 });
-        if (value == null) return;   // окно закрыто — ничего не меняем, кнопка остаётся
-        const res = await callGM("sustainReshape", h.actor, h.key, message.id, value, !!(game.user?.isGM && ev.altKey));
-        if (!res?.ok) globalThis.ui?.notifications?.warn(L("chat.failed", { reason: res?.reason }));
-        else if (res.result?.denied) globalThis.ui?.notifications?.warn(L(`sustain.reshape.${res.result.denied}`));
-      } catch (e) { console.error(`${MOD} | sustain reshape`, e); }
+      try { await reshapeAct(message, { ev }); }
+      catch (e) { console.error(`${MOD} | sustain reshape`, e); }
       finally { btn.disabled = false; }
     });
   }

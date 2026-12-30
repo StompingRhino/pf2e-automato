@@ -6,12 +6,14 @@ import { decide, hintIn, settleButtons } from "./reaction-hint.mjs";
 import { promptOf, superseded } from "./turn-prompts.mjs";
 import { retchAct } from "./turn-conditions.mjs";
 import { escapeAct } from "./escape.mjs";
-import { sustainAct } from "./sustain.mjs";
+import { sustainAct, reshapeAct } from "./sustain.mjs";
+import { rageAct } from "./builtin/rage.mjs";
+import { followAct } from "./builtin/strike-effects.mjs";
 import { parseMarker, rollOfRow } from "./saves.mjs";
 import { toolbeltMessageTargets } from "./compat.mjs";
 import { isCard } from "./damage-button.mjs";
 import { collectTasks, tasksOf, turnEnv, lastResult, tbRowOf, tbBroken, strikeState, strikeCardOpen, damagedAttack, rerollPoints, isAttack, isStrikeCard, broken, STRIKE_BUTTONS,
-  cardOpen, cardCss, consumed, isStepCard, logEl, turnKeyOf, CARD_STEPS, stale } from "./turn-model.mjs";
+  cardOpen, cardCss, consumed, isStepCard, logEl, turnKeyOf, CARD_STEPS, stale, summoning } from "./turn-model.mjs";
 
 export const TAB = "pafTurn";
 const busy = new Set();   // id задач, чьё действие ещё идёт
@@ -39,7 +41,7 @@ function badge() {
 }
 
 /** Контекст шаблона вкладки. */
-function context() {
+export function context() {
   const env = turnEnv(), { now, later, optional = [], others, named } = collectTasks(game.messages.contents, game.user, env, picked);
   const all = now ? [now, ...later] : [];
   shown = new Set(all.map((t) => t.id));
@@ -53,11 +55,12 @@ function context() {
   }
   if (now?.type === "strike") Object.assign(now, { isStrike: true, off: busy.has(now.id), single: now.buttons.length === 1, inLog: !!logEl(now.messageId), rerollLabel: now.reroll ? L("turn.tab.reroll", { n: now.reroll }) : null });
   if (now?.type === "card") Object.assign(now, { isCard: true, off: busy.has(now.id), inLog: !!now.steps, rerollLabel: now.reroll ? L("turn.tab.reroll", { n: now.reroll }) : null,
-    steps: (now.steps ?? []).map((s, _i, list) => ({ label: s.label, arg: stepArg(s), single: list.length === 1 })) });
-  if (now && !now.isStrike && !now.isCard) Object.assign(now, { isSave: now.type === "save", off: noGm || busy.has(now.id), single: now.choices?.length === 1, choices: now.choices?.map((c) => ({ arg: c.arg, label: now.choices.length === 1 ? L(`turn.tab.verb.${now.verb}`) : c.name })) });
+    steps: (now.steps ?? []).map((s, _i, list) => ({ label: s.label, arg: stepArg(s), single: list.length === 1, off: busy.has(now.id) || (noGm && s.sel === "[data-af-summon]") })) });   // призыв создаёт ведущий
+  if (now?.type === "prompt") Object.assign(now, { isPrompt: true, off: busy.has(now.id), single: now.buttons.length === 1 });   // в «Сейчас» — только Вспыльчивость, ведущий ей не нужен
+  if (now && !now.isStrike && !now.isCard && !now.isPrompt) Object.assign(now, { isSave: now.type === "save", off: noGm || busy.has(now.id), single: now.choices?.length === 1, choices: now.choices?.map((c) => ({ arg: c.arg, label: now.choices.length === 1 ? L(`turn.tab.verb.${now.verb}`) : c.name })) });
   // «Кто — что»: имя выделяем
   const waiting = others.map((s) => { const i = s.indexOf(" — "); return i < 0 ? { who: s } : { who: s.slice(0, i), what: s.slice(i) }; });
-  for (const t of optional) t.off = noGm || busy.has(t.id);
+  for (const t of optional) t.off = (noGm && t.kind !== "rage") || busy.has(t.id);   // Вспыльчивость — действие самого игрока
   return { noGm, now, later, optional, waiting, named, empty: !now && !optional.length && !others.length, result: resultContext(env, now) };
 }
 
@@ -113,17 +116,21 @@ export async function press(task, step, ev = {}) {
       const { altKey, shiftKey, ctrlKey, metaKey } = ev;   // обход Alt и пр. работают и из вкладки
       button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, altKey, shiftKey, ctrlKey, metaKey }));
       // не меньше 500 мс: pf2e молча глотает клики по кнопкам карточек чаще этого
-      for (let idle = 0; ; ) {
+      for (let idle = 0, placed = false; ; ) {
         await new Promise((r) => setTimeout(r, 500));
-        if (result) break;
+        // идёт выбор клетки призыва: долгий выбор и отмена — не сбой; при нескольких существах ждём все клетки
+        if (summoning.active(message.id)) { placed = seen = true; idle = 0; continue; }
+        if (result || placed) break;
         if (openWindows().some((w) => !before.has(w)) || globalThis.canvas?.regions?.preview?.children?.length) { seen = true; idle = 0; }
         else if ((idle += 500) >= (seen || refused ? 5000 : 15_000)) break;
       }
       await marking;
     } finally { pressing = null; for (const [name, id] of hooks) Hooks.off(name, id); for (const [k, fn] of original) notes[k] = fn; }
     // любое открытое окно (в т. ч. открытое до нажатия окно числа действий) — не сбой
-    if (result || refused || seen || openWindows().some(isDialog)) return void empty.delete(message.id);
-    if (!empty.delete(message.id)) return void empty.add(message.id);
+    if (!summoning.failed(message.id)) {   // упавший призыв — сбой сразу, какие бы следы ни были
+      if (result || refused || seen || openWindows().some(isDialog)) return void empty.delete(message.id);
+      if (!empty.delete(message.id)) return void empty.add(message.id);
+    }
   }
   broken.add(message.id);
   ui.notifications.warn(L("turn.tab.stepBroken"));
@@ -217,9 +224,9 @@ export async function runPrompt(task, arg, ev) {
   const message = game.messages.get(task.messageId);
   if (!message) return;
   try {
-    if (task.kind === "retch") await retchAct(message, { ev });
-    else if (task.kind === "escape") await escapeAct(message, arg, { ev });
-    else await sustainAct(message, arg, { ev });
+    if (task.kind === "escape") await escapeAct(message, arg, { ev });
+    else if (task.kind === "sustain") await sustainAct(message, arg, { ev });
+    else await { retch: retchAct, reshape: reshapeAct, rage: rageAct, follow: followAct }[task.kind](message, { ev });
   } catch (e) {
     console.error(`${MOD} | turn ${task.kind}`, e);
     ui.notifications.error(L("chat.failed", { reason: e.message }));
@@ -365,6 +372,7 @@ function rerenderCards(actorUuid = null, except = null) {
 let attackOf = null;   // events.attackOf
 export function init(deps) {
   attackOf = deps.attackOf;
+  Object.assign(summoning, deps.summon);
   Hooks.on("pf2e-automato.turnSince", () => { rerender(); rerenderStrikes(); rerenderCards(); rerenderPrompts(); ui[TAB]?.render(); });
   const { HandlebarsApplicationMixin } = foundry.applications.api, { AbstractSidebarTab, Sidebar } = foundry.applications.sidebar;
   CONFIG.ui[TAB] = class TurnTab extends HandlebarsApplicationMixin(AbstractSidebarTab) {
@@ -422,6 +430,9 @@ export function ready() {
   Hooks.on("updateActor", (a) => rerenderPrompts(a.uuid));
   const strikes = (m) => { if (["attack-roll", "damage-roll"].includes(m.flags?.pf2e?.context?.type)) rerenderStrikes(m.actor?.uuid); };
   for (const h of ["createChatMessage", "updateChatMessage", "deleteChatMessage"]) Hooks.on(h, strikes);
+  // следующее действие гасит манёвр после Удара, карточка «Вспыльчивости» меняет её задачу
+  for (const h of ["createChatMessage", "deleteChatMessage"]) Hooks.on(h, (m) => { if (m.actor?.uuid && (m.flags?.pf2e?.context || m.flags?.pf2e?.origin)) rerenderPrompts(m.actor.uuid); });
+  Hooks.on("updateCombatant", (c) => { rerenderPrompts(c.actor?.uuid); refresh(); });   // начало хода (roundOfLastTurn) пишется позже смены хода
   for (const c of game.combats) if (c.started) started.add(c.id);
   const refresh = foundry.utils.debounce(() => ui[TAB]?.render(), 100);
   for (const h of ["createChatMessage", "deleteChatMessage", "updateActor", "userConnected", "changeSidebarTab"]) Hooks.on(h, refresh);

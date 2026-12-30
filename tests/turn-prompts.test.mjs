@@ -1,10 +1,10 @@
-// Вкладка «Ход», этап 3а: тошнота, Освобождение, Поддержание; запрет недееспособным; старые шёпоты; sustainUsed; сбой.
+// Вкладка «Ход», этап 3: тошнота, Освобождение, Поддержание, изменение выбора, Вспыльчивость, манёвр после Удара; запрет недееспособным; старые шёпоты; sustainUsed; сбой.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
 globalThis.foundry = {
   data: { regionBehaviors: { RegionBehaviorType: class {} }, fields: new Proxy({}, { get: () => class {} }) },
-  utils: { getProperty: (o, p) => p.split(".").reduce((a, k) => a?.[k], o) }
+  utils: { getProperty: (o, p) => p.split(".").reduce((a, k) => a?.[k], o), escapeHTML: (s) => String(s) }
 };
 globalThis.CONFIG = { PF2E: {} };
 globalThis.HTMLElement = class {};
@@ -37,10 +37,17 @@ const { setSocket } = await import("../scripts/util.mjs");
 const turnConditions = await import("../scripts/turn-conditions.mjs");
 const escape = await import("../scripts/escape.mjs");
 const sustain = await import("../scripts/sustain.mjs");
-setSocket({ executeAsUser: async (name, _gm, ...args) => ({ ok: true, result: await ({ applyRetch: turnConditions.applyRetch, applyEscape: escape.applyEscape, sustainRun: sustain.run })[name](...args) }) });
+const reshapes = [];
+setSocket({ executeAsUser: async (name, _gm, ...args) => ({ ok: true, result: await ({
+  applyRetch: turnConditions.applyRetch, applyEscape: escape.applyEscape, sustainRun: sustain.run,
+  sustainReshape: (...a) => { reshapes.push(a); feed.find((m) => m.id === a[2]).flags[MOD].sustainReshape.reshaped = true; return { reshaped: true }; },
+  markStrikeUsed: (id, used) => { feed.find((m) => m.id === id).flags[MOD].strike.used = used; }
+})[name](...args) }) });
+const rage = await import("../scripts/builtin/rage.mjs");
+const strike = await import("../scripts/builtin/strike-effects.mjs");
 const { tasksOf, collectTasks, broken } = await import("../scripts/turn-model.mjs");
 const { cantAct, superseded } = await import("../scripts/turn-prompts.mjs");
-const { onRender, runPrompt } = await import("../scripts/turn-tab.mjs");
+const { onRender, runPrompt, context } = await import("../scripts/turn-tab.mjs");
 const reaction = await import("../scripts/reaction-hint.mjs");
 for (const m of ["reactions", "builtin/failed"]) await import(`../scripts/${m}.mjs`);
 
@@ -53,7 +60,7 @@ function mkActor(id, states = []) {
     get canAct() { return !this.hasCondition("paralyzed", "stunned", "unconscious") && !this.isDead; },
     hasCondition(...s) { return s.some((x) => this.states.has(x)); },
     getCondition: (slug) => list.find((i) => i.slug === slug) ?? null,
-    itemTypes: { get condition() { return list.filter((i) => i.type === "condition"); } },
+    itemTypes: { get condition() { return list.filter((i) => i.type === "condition"); }, get effect() { return list.filter((i) => i.type === "effect"); } },
     items: Object.assign(list, { get: (i) => list.find((x) => x.id === i), has: (i) => list.some((x) => x.id === i) }),
     drop: (i) => { const at = list.findIndex((x) => x.id === i); if (at >= 0) list.splice(at, 1); },
     deleteEmbeddedDocuments: async (_t, ids) => { for (const i of ids) actor.drop(i); },
@@ -360,4 +367,225 @@ test("сбой действия из вкладки → broken: задачи н�
   try { await runPrompt(tasks(m)[0], "retch", {}); } finally { console.error = error; }
   assert.equal(broken.has(m.id), true);
   assert.deepEqual(tasks(m), []);
+});
+
+/* ---------- этап 3б: изменение выбора, Вспыльчивость, манёвр после Удара ---------- */
+
+const reshapeMsg = (actor, over = {}) => {
+  anchor(actor, "M:sustain", { combat: "c1", round: 2 });
+  return whisper({ sustainReshape: { actor: actor.uuid, key: "M:sustain", pos: { combat: "c1", round: 2 }, title: "Форма", choices: [{ value: "a", label: "a" }, { value: "b", label: "b" }], ...over } });
+};
+const qtUuid = "Actor.a.Item.qt";
+const rageMsg = (actor, over = {}) => {
+  return whisper({ builtin: "rage", rage: { actor: actor.uuid, uuid: qtUuid, combat: "c1", since: null, ...over } });
+};
+const followMsg = (actor, over = {}) => whisper({ builtin: "follow-up", strike: { actor: actor.uuid, target: "Actor.t", action: "grapple", item: "Челюсти", turn: { combat: "c1", round: 2 }, ...over } });
+const post = (actor, pf2e, extra = {}) => { const m = { id: `p${++n}`, actor, flags: { pf2e }, ...extra }; feed.push(m); return m; };
+const kinds = (m, user, e) => tasks(m, user, e).map((t) => [t.kind, t.buttons.map((b) => b.arg)]);
+
+test("изменить выбор: задача в свой ход; выбрано, якорь удалён, не поддержано, чужой ход — задачи нет", () => {
+  let a = setup(), m = reshapeMsg(a);
+  assert.deepEqual(kinds(m), [["reshape", ["reshape"]]]);
+  assert.deepEqual(tasks(m, gm), []);
+  m.flags[MOD].sustainReshape.reshaped = true;
+  assert.deepEqual(tasks(m), []);
+  a = setup(); m = reshapeMsg(a); a.drop("a-M:sustain");
+  assert.deepEqual(tasks(m), []);
+  a = setup(); m = reshapeMsg(a); a.items[0].flags[MOD].sustain.last = { combat: "c1", round: 1 };
+  assert.deepEqual(tasks(m), []);
+  a = setup(); m = reshapeMsg(a); turnOf(mkActor("b"));
+  assert.deepEqual(tasks(m), []);
+  a = setup(); m = reshapeMsg(a); a.states.add("paralyzed");
+  assert.equal(tasks(m).length, 1);
+});
+
+test("изменить выбор: закрытое окно оставляет задачу; выбор уходит ведущему с Alt игрока", async () => {
+  const a = setup(), m = reshapeMsg(a);
+  reshapes.length = 0;
+  let answer = null;
+  foundry.applications = { api: { DialogV2: { wait: async () => answer } } };
+  await runPrompt(tasks(m)[0], "reshape", {});
+  assert.deepEqual([reshapes.length, tasks(m).length, broken.has(m.id)], [0, 1, false]);
+  answer = 1;
+  turnOf(mkActor("b"));
+  await sustain.reshapeAct(m);
+  assert.equal(reshapes.length, 0);
+  await sustain.reshapeAct(m, { ev: { altKey: true } });
+  assert.deepEqual(reshapes[0].slice(3), ["b", true]);
+});
+
+test("Вспыльчивость: до боя и до первого своего хода; нагружен, тяжёлая броня, в ярости, бой удалён — задачи нет", () => {
+  const a = setup(), m = rageMsg(a);
+  turnOf(mkActor("b"), { started: false, round: 0 });
+  combat.combatants = [{ actor: a }];
+  assert.deepEqual(kinds(m), [["rage", ["rage"]]]);
+  combat.combatants = [{ actor: a, roundOfLastTurn: 1 }];
+  assert.deepEqual(tasks(m), []);
+  combat.combatants = [{ actor: a }];
+  for (const s of ["encumbered", "fatigued"]) { a.states.add(s); assert.deepEqual(tasks(m), [], s); a.states.clear(); }
+  a.wornArmor = { category: "heavy" };
+  assert.deepEqual(tasks(m), []);
+  a.wornArmor = null;
+  a.items.push({ id: "r", type: "effect", slug: "effect-rage" });
+  assert.deepEqual(tasks(m), []);
+  a.drop("r");
+  combat = null;
+  assert.deepEqual(tasks(m), []);
+});
+
+test("Вспыльчивость: шёпот при инициативе несёт бой; после кнопки — «Показать в чате»; поздно — предупреждение и Alt", async () => {
+  const a = setup();
+  a.items.push({ id: "qt", type: "action", slug: "quick-tempered", uuid: qtUuid });
+  a.itemTypes = { action: a.items, effect: [], condition: [] };
+  let sent;
+  const create = ChatMessage.create;
+  ChatMessage.create = async (d) => (sent = d);
+  await rage.onMessage({ actor: a, flags: { pf2e: { context: { type: "initiative" } } } });
+  ChatMessage.create = create;
+  assert.deepEqual(sent.flags[MOD].rage, { actor: a.uuid, uuid: qtUuid, combat: "c1", since: null });
+
+  const m = rageMsg(a);
+  let cards = 0;
+  game.pf2e.rollItemMacro = async () => { cards++; post(a, { context: { type: "self-effect", item: "qt" } }); };   // как карточка pf2e: без origin
+  combat.combatants = [{ actor: a, roundOfLastTurn: 2 }];
+  assert.equal(await rage.rageAct(m), false);
+  assert.match(warns.at(-1), /rageLate/);
+  a.states.add("paralyzed");
+  assert.equal(await rage.rageAct(m), false);
+  assert.equal(cards, 0);
+  a.states.clear();
+  assert.equal(await rage.rageAct(m, { ev: { altKey: true } }), true);
+  assert.equal(cards, 1);
+  combat.combatants = [{ actor: a }];
+  const [t] = tasks(m);
+  assert.deepEqual([t.buttons, t.log], [[], feed.at(-1).id]);
+});
+
+test("манёвр после Удара: переживает урон того же Удара, гаснет от следующего действия и со сменой хода", () => {
+  const a = setup(), m = followMsg(a);
+  assert.deepEqual(kinds(m), [["follow", ["follow"]]]);
+  post(a, { context: { type: "damage-roll" } }, { item: { name: "Челюсти" } });
+  post(a, { context: { type: "saving-throw" } });
+  post(a, {}, {});
+  post(mkActor("t"), { context: { type: "skill-check" } });
+  assert.equal(tasks(m).length, 1);
+  post(a, { context: { type: "attack-roll" } });
+  assert.deepEqual(tasks(m), []);
+  const fresh = followMsg(a);
+  assert.equal(tasks(fresh).length, 1);
+  assert.deepEqual(tasks(fresh, me, env({ pos: () => ({ combat: "c1", round: 3 }) })), []);
+  assert.deepEqual(tasks(followMsg(a, { used: true })), []);
+  assert.deepEqual(tasks(followMsg(a, { turn: undefined })), []);
+});
+
+test("манёвр после Удара: старый шёпот мёртв; поздно и оглушённому — предупреждение, Alt проходит; сбой возвращает кнопку", async () => {
+  const a = setup(), t = mkActor("t");
+  a.isOwner = true;
+  const old = followMsg(a), m = followMsg(a);
+  assert.equal(superseded(old, me, feed), true);
+  assert.equal(superseded(m, me, feed), false);
+  post(a, { context: { type: "attack-roll" } });
+  await strike.followAct(m);
+  assert.deepEqual([rolls.length, m.flags[MOD].strike.used], [0, undefined]);
+  assert.match(warns.at(-1), /followLate/);
+  a.states.add("stunned");
+  await strike.followAct(m);
+  assert.equal(rolls.length, 0);
+  await strike.followAct(m, { ev: { altKey: true } });
+  assert.deepEqual([rolls, m.flags[MOD].strike.used], [["grapple"], true]);
+  const bad = followMsg(a), get = game.pf2e.actions.get;
+  a.states.clear();
+  game.pf2e.actions.get = () => ({ use: async () => { throw new Error("boom"); } });
+  await assert.rejects(strike.followAct(bad, { ev: { altKey: true } }));
+  game.pf2e.actions.get = get;
+  assert.equal(bad.flags[MOD].strike.used, false);
+});
+
+/** Рендер двух шёпотов одного действия: что скрыто у старого и у нового. */
+function hidden(old, fresh) {
+  const o = card(), f = card();
+  onRender(old, o.root, env()); onRender(fresh, f.root, env());
+  return [o.box.hidden, f.box.hidden, f.box.moved];
+}
+const quiet = async (fn) => { const error = console.error; console.error = () => {}; try { await fn(); } finally { console.error = error; } };
+
+test("изменить выбор и Вспыльчивость: старый шёпот без кнопок, у нового они во вкладке", () => {
+  let a = setup();
+  let old = reshapeMsg(a), fresh = whisper({ sustainReshape: { ...old.flags[MOD].sustainReshape } });
+  assert.deepEqual(hidden(old, fresh), [true, false, true]);
+  assert.deepEqual([superseded(old, gm, feed), superseded(fresh, gm, feed)], [true, false]);
+  a = setup(); old = rageMsg(a); fresh = rageMsg(a);
+  assert.deepEqual(hidden(old, fresh), [true, false, true]);
+  assert.deepEqual([tasks(old).length, tasks(fresh).length], [0, 1]);
+});
+
+test("Вспыльчивость — в «Сейчас» и на чужом ходу, работает без ведущего; вступление в идущий бой", async () => {
+  const a = setup(), m = rageMsg(a, { since: 1 });
+  turnOf(mkActor("b"));
+  combat.combatants = [{ actor: a, roundOfLastTurn: 1 }];
+  const found = collectTasks(feed, me, env());
+  assert.deepEqual([found.now?.kind, found.optional], ["rage", undefined]);
+  combat.combatants = [{ actor: a, roundOfLastTurn: 2 }];
+  assert.deepEqual(tasks(m), []);
+
+  let sent;
+  const create = ChatMessage.create;
+  a.items.push({ id: "qt", type: "action", slug: "quick-tempered", uuid: qtUuid });
+  a.itemTypes = { action: a.items, effect: [], condition: [] };
+  combat.combatants = [{ actor: a, roundOfLastTurn: 1 }];
+  ChatMessage.create = async (d) => (sent = d);
+  await rage.onMessage({ actor: a, flags: { pf2e: { context: { type: "initiative" } } } });
+  ChatMessage.create = create;
+  assert.equal(sent.flags[MOD].rage.since, 1);
+});
+
+test("без ведущего в сети: Вспыльчивость нажимается, «Необязательные» — нет", () => {
+  const a = setup();
+  sick(a); retchMsg(a); rageMsg(a);
+  const was = game.users.activeGM, real = { settings: game.settings, combats: combat };
+  game.users.activeGM = null;
+  game.settings = { get: (_m, k) => (k === "turnSince" ? 100 : true) };
+  a.isOwner = true;
+  globalThis.fromUuidSync = (u) => docs.get(u) ?? null;
+  a.testUserPermission = () => true;
+  try {
+    const ctx = context();
+    assert.deepEqual([ctx.noGm, ctx.now?.kind, ctx.now?.off, ctx.optional.map((t) => t.off)], [true, "rage", false, [true]]);
+  } finally { game.users.activeGM = was; game.settings = real.settings; globalThis.fromUuidSync = () => null; }
+});
+
+test("сбой изменения выбора и Вспыльчивости из вкладки → broken", async () => {
+  let a = setup(), m = reshapeMsg(a);
+  foundry.applications = { api: { DialogV2: { wait: async () => { throw new Error("boom"); } } } };
+  await quiet(() => runPrompt(tasks(m)[0], "reshape", {}));
+  assert.deepEqual([broken.has(m.id), tasks(m).length], [true, 0]);
+  a = setup(); m = rageMsg(a);
+  game.pf2e.rollItemMacro = async () => { throw new Error("boom"); };
+  await quiet(() => runPrompt(tasks(m)[0], "rage", {}));
+  assert.deepEqual([broken.has(m.id), tasks(m).length], [true, 0]);
+});
+
+test("манёвр после Удара: полученный урон и шёпоты модуля — не действия", () => {
+  const a = setup(), m = followMsg(a);
+  post(a, { context: { type: "damage-taken" } });
+  post(a, { origin: { actor: a.uuid } }, {}).flags[MOD] = { builtin: "follow-up" };
+  assert.equal(tasks(m).length, 1);
+  post(a, { origin: { actor: a.uuid } });
+  assert.deepEqual(tasks(m), []);
+});
+
+test("манёвр призванного приспешника (вне трекера): задача в ход призвавшего, не в чужой", async () => {
+  const a = setup(), z = mkActor("z");   // z создан после turnOf — в трекере его нет, как у pf2e с minion
+  z.token = { flags: { [MOD]: { summoned: { by: a.uuid } } } };
+  const sync = globalThis.fromUuidSync;
+  globalThis.fromUuidSync = (u) => docs.get(u) ?? null;
+  try {
+    const { inOwnTurn } = await import("../scripts/turn-prompts.mjs"), { turnActor } = await import("../scripts/builtin/lib.mjs");
+    const real = env({ inOwnTurn, pos: (x) => sustain.posOfActor(turnActor(x)) });   // настоящие проверки хода, не заглушки
+    const m = followMsg(z, { turn: sustain.posOfActor(a) });
+    assert.equal(turnActor(z), a);
+    assert.deepEqual(kinds(m, me, real), [["follow", ["follow"]]]);
+    turnOf(mkActor("other"));
+    assert.deepEqual(kinds(m, me, real), []);
+  } finally { globalThis.fromUuidSync = sync; }
 });

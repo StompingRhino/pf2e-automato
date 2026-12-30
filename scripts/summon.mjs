@@ -22,7 +22,7 @@ export const durSeconds = (d) => (d ? d.value * (SECONDS[d.unit] ?? 0) : 0);
 /** Карточка использования: сотворение заклинания или способность (бросков атаки/урона/проверки с context.type — нет). */
 export const isUseCard = (message) => { const pf = message?.flags?.pf2e; return !!pf?.origin && (!pf.context || pf.context.type === "spell-cast"); };
 
-/** Ограничения черты summon: призванное не призывает; не больше LIMIT приспешников у призывателя. force (Alt ГМа) обходит. -> null | "nested" | "cap" */
+/** Ограничения черты summon: призванное не призывает; не больше LIMIT приспешников у призывателя. force (Alt при клике, у всех) обходит. -> null | "nested" | "cap" */
 export function limitProblem({ nested, minions, add = 1, force = false }) {
   if (force) return null;
   if (nested) return "nested";
@@ -152,7 +152,7 @@ export function create(messageId, uuid, n, { sceneId, x, y, force = false } = {}
       const size = { w: Math.max(1, Math.round(td.width)), h: Math.max(1, Math.round(td.height)) };
       const spot = placeAt({ x: Math.round(x / g), y: Math.round(y / g) }, size, scene.tokens.map((t) => rectCell(t, g)));
       if (!spot) return { ok: false, reason: "noSpot" };
-      const ftMax = force ? null : itemRange(item, []);   // дальность — и у ГМа: проверка только на клиенте обходится
+      const ftMax = force ? null : itemRange(item, []);   // дальность перепроверяется здесь: проверка только на клиенте обходится; force — Alt нажавшего
       if (ftMax && distanceFt(rectCell(authorToken, g), spot, scene.grid.distance || 5) > ftMax) return { ok: false, reason: "far", ft: ftMax };
       const data = td.toObject(), d = durationOf(item, spec);
       delete data._id;
@@ -478,7 +478,7 @@ async function chooseDialog(item, { list, maxLevel, left }) {
 async function onClick(message, ev) {
   const item = message.item, author = message.actor, scene = canvas.scene;
   const token = message.token?.object ?? author?.getActiveTokens?.()[0];
-  const force = ev.altKey && game.user.isGM, o = summonSpec(item)?.object;
+  const force = !!ev.altKey, o = summonSpec(item)?.object;
   const bad = o ? null : limitProblem({ nested: isSummoned(author), minions: minionsOf(author.uuid).length, force });
   if (bad) return warn(bad, { max: LIMIT });
   const info = o ? null : await callGM("summonList", message.id);
@@ -490,11 +490,19 @@ async function onClick(message, ev) {
   for (let i = 0; i < pick.qty; i++) {
     const pt = await pickPoint(token, ft, o ? { src: artFlag(message)?.src ?? TREE, w: 1, h: 1, scale: artFlag(message)?.scale ?? 1 } : info.result.list.find((c) => c.uuid === pick.uuid)?.token ?? null, o ? L("summon.placeWhere", { name: esc(item.name) }) : undefined);
     if (!pt) return;
-    const res = await callGM("summonCreate", message.id, pick.uuid, base + i, { sceneId: scene.id, x: pt.x, y: pt.y, force: pt.force && game.user.isGM });
+    const res = await callGM("summonCreate", message.id, pick.uuid, base + i, { sceneId: scene.id, x: pt.x, y: pt.y, force: pt.force });
     const r = res?.result;
     if (o && r?.ok && !r.dup) appearFx(item, r.token);
     if (!res?.ok || !r?.ok) return void (r?.reason && ["nested", "cap", "noSpot", "noToken", "pick", "order", "far"].includes(r.reason) ? warn(r.reason, { max: LIMIT, ft: r.ft }) : globalThis.ui.notifications.warn(L("chat.failed", { reason: res?.reason ?? r?.reason })));
   }
+}
+
+/** Карточки, по которым идёт выбор существа или клетки ("picking" — вкладка «Ход» ждёт его конца) или призыв упал ("failed" — вкладка вернёт кнопку на карточку). */
+export const placing = new Map();
+/** Сколько ещё призывать по этой карточке использования. */
+export function summonLeft(message) {
+  const spec = message?.item && isUseCard(message) ? summonSpec(message.item) : null;
+  return spec ? Math.max(0, countOf(spec) - doneOf(message)) : 0;
 }
 
 function bind(message, html) {
@@ -508,9 +516,17 @@ function bind(message, html) {
   const btn = box.firstElementChild;
   btn.addEventListener("click", async (ev) => {
     btn.disabled = true;
-    try { await onClick(message, ev); } catch (e) { console.error(`${MOD} | summon`, e); } finally { btn.disabled = false; }
+    placing.set(message.id, "picking");
+    try { await onClick(message, ev); placing.delete(message.id); }
+    catch (e) {
+      placing.set(message.id, "failed");
+      console.error(`${MOD} | summon`, e);
+      globalThis.ui.notifications.error(L("chat.failed", { reason: e.message }));
+    } finally { btn.disabled = false; }
   });
-  (root.querySelector(".message-buttons") ?? root.querySelector(".chat-card") ?? root.querySelector(".message-content"))?.after(box);
+  // внутри .message-content: снаружи вкладка «Ход» кнопку не спрячет
+  const at = root.querySelector(".message-buttons") ?? root.querySelector(".chat-card");
+  if (at) at.after(box); else root.querySelector(".message-content")?.append(box);
 }
 
 /** Обработчики сокета (main.mjs HANDLERS): список и создание. Права — автор карточки (или ГМ). */

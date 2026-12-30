@@ -14,6 +14,8 @@
       "needDC": "Enter the DC of the sickened source",
       "cantAct": "{name}: {what} — can't act. Alt-click to do it anyway.",
       "notYourTurn": "Only on {name}'s turn. Alt-click to do it anyway.",
+      "rageLate": "{name}: the first turn has already started, too late for Quick-Tempered. Alt-click to do it anyway.",
+      "followLate": "{name}: another action has followed the Strike. Alt-click to do it anyway.",
       "tab": {
         "optional": "Optional",
         "title": "Turn",

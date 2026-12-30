@@ -88,7 +88,7 @@ export const HANDLERS = {
     for (const k of keys) await apply.undoOps(m, k);
   })),
   applyUse: gm("applyUse", (messageId, targetKey) => use.applyUse(messageId, targetKey), "author", authorOf),
-  addTargets: gm("addTargets", function (messageId, uuids, opts) { return use.addTargets(messageId, uuids, { force: !!opts?.force && !!game.users.get(this.socketdata?.userId)?.isGM }); }, "author", authorOf),   // Alt — только ГМу
+  addTargets: gm("addTargets", (messageId, uuids, opts) => use.addTargets(messageId, uuids, { force: !!opts?.force }), "author", authorOf),
   applyDerived: gm("applyDerived", (messageId, stepKey) => use.applyDerived(messageId, stepKey), "author", (u, messageId) => rules.derivedSelfOnly(game.messages.get(messageId)?.flags?.[MOD]?.use) ? authorOf(u, messageId) : {}),
   createZone: gm("createZone", (messageId, regionUuid) => use.createZone(messageId, regionUuid)),
   closeZone: gm("closeZone", (regionUuid) => zone.closeZone(regionUuid), "author", (_u, regionUuid) => authorOf(_u, zone.zoneMessageId(regionUuid))),
@@ -116,7 +116,7 @@ export const HANDLERS = {
   useFailed: gm("useFailed", (hintId) => failed.useFailed(hintId), "owner", async (user, hintId) => ({ owns: ownsActor(await fromUuid(game.messages.get(hintId)?.flags?.[MOD]?.failed?.actor ?? ""), user) })),
   skipFailed: gm("skipFailed", (hintId) => failed.skipFailed(hintId), "owner", async (user, hintId) => ({ owns: ownsActor(await fromUuid(game.messages.get(hintId)?.flags?.[MOD]?.failed?.actor ?? ""), user) })),
   damagedAfter: gm("damagedAfter", (hintId, total, ids) => damaged.settle(hintId, total, Array.isArray(ids) ? ids.map(String) : null), "owner", async (user, hintId) => ({ owns: ownsActor((await fromUuid(game.messages.get(hintId)?.flags?.[MOD]?.damaged?.token ?? ""))?.actor, user) })),   // зовёт тот, кто нанёс урон защищаемому
-  markStrikeUsed: gm("markStrikeUsed", (messageId) => msgOf(messageId).setFlag(MOD, "strike.used", true), "owner", async (user, messageId) => {
+  markStrikeUsed: gm("markStrikeUsed", (messageId, used) => msgOf(messageId).setFlag(MOD, "strike.used", used !== false), "owner", async (user, messageId) => {
     const uuid = game.messages.get(messageId)?.flags?.[MOD]?.strike?.actor;
     return { owns: uuid ? ownsActor(await fromUuid(uuid), user) : false };
   }),
@@ -135,9 +135,9 @@ export const HANDLERS = {
   applyRetch: gm("applyRetch", (actorUuid, degree) => turnConditions.applyRetch(actorUuid, degree), "owner", async (user, actorUuid) => ({ owns: ownsActor(await fromUuid(actorUuid), user) })),
   applyEscape: gm("applyEscape", (actorUuid, items, degree) => escape.applyEscape(actorUuid, items, degree), "owner", async (user, actorUuid) => ({ owns: ownsActor(await fromUuid(actorUuid), user) })),
   sustainRun: gm("sustainRun", (actorUuid, key, how) => sustain.run(actorUuid, key, how), "owner", async (user, actorUuid) => ({ owns: ownsActor(await fromUuid(actorUuid), user) })),   // кнопки «Поддержать / Прекратить» шёпота якоря
-  sustainReshape: gm("sustainReshape", function (actorUuid, key, whisperId, value, alt) { return use.reshapeRun(actorUuid, key, whisperId, value, { userId: this.socketdata?.userId, alt: !!alt && !!game.users.get(this.socketdata?.userId)?.isGM }); }, "owner", async (user, actorUuid) => ({ owns: ownsActor(await fromUuid(actorUuid), user) })),   // «Изменить выбор» при Поддержании; Alt обходит только ГМ
+  sustainReshape: gm("sustainReshape", function (actorUuid, key, whisperId, value, alt) { return use.reshapeRun(actorUuid, key, whisperId, value, { userId: this.socketdata?.userId, alt: !!alt }); }, "owner", async (user, actorUuid) => ({ owns: ownsActor(await fromUuid(actorUuid), user) })),   // «Изменить выбор» при Поддержании; Alt обходит
   summonList: gm("summonList", (messageId) => summon.handlers.list(messageId), "author", authorOf),
-  summonCreate: gm("summonCreate", function (messageId, uuid, n, opts) { return summon.handlers.create(messageId, uuid, n, { ...opts, force: !!opts?.force && !!game.users.get(this.socketdata?.userId)?.isGM }); }, "author", authorOf),   // Alt обходит только ГМ
+  summonCreate: gm("summonCreate", (messageId, uuid, n, opts) => summon.handlers.create(messageId, uuid, n, opts), "author", authorOf),
   chooseActions: gm("chooseActions", (messageId, choice) => variableCast.write(messageId, choice), "owner", async (user, messageId) => { const m = game.messages.get(messageId); return { owns: m?.author?.id === user.id || ownsActor(m?.actor, user) }; }),   // число действий: одна запись на всех
   holdResolve: gm("holdResolve", (messageId, how) => hold.resolveManual(messageId, how)),   // ручные кнопки удержанной атаки (damage-gate)
   dismissVis: gm("dismissVis", (sceneId, key) => vision.dismissSource(game.scenes.get(sceneId), key)),
@@ -158,7 +158,7 @@ Hooks.once("socketlib.ready", () => {
 Hooks.once("setup", () => leader.start());
 
 Hooks.once("init", () => {
-  settings.init(); compat.init(); zone.init(); areaCleanup.init(); height.init(); saves.init(); use.init(); actions.init(); chat.init(); reactions.init(); sheet.init(); badge.init(); vision.init(); invis.init(); workshop.init(); hud.init(); damageGate.init(); damageButton.init(); rechargeButton.init(); turnConditions.init(); escape.init(); events.init(); counterspell.init(); sustain.init(); sightGate.init(); cast.init(); migrateActivate.init(); affliction.init(); conditionHold.init(); summon.init(); initNexus(); initFormToken(); turnTab.init({ attackOf: events.attackOf });
+  settings.init(); compat.init(); zone.init(); areaCleanup.init(); height.init(); saves.init(); use.init(); actions.init(); chat.init(); reactions.init(); sheet.init(); badge.init(); vision.init(); invis.init(); workshop.init(); hud.init(); damageGate.init(); damageButton.init(); rechargeButton.init(); turnConditions.init(); escape.init(); events.init(); counterspell.init(); sustain.init(); sightGate.init(); cast.init(); migrateActivate.init(); affliction.init(); conditionHold.init(); summon.init(); initNexus(); initFormToken(); turnTab.init({ attackOf: events.attackOf, summon: { left: summon.summonLeft, active: (id) => summon.placing.get(id) === "picking", failed: (id) => summon.placing.get(id) === "failed" } });
   game.modules.get(MOD).api = {
     // контракт plan.md §2 main
     attachZone: zone.attachZone, sweepZone: zone.sweepZone, closeZone: zone.closeZone, expireZones: zone.expireZones,
