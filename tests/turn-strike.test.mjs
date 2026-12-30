@@ -10,7 +10,7 @@ const moved = [];
 globalThis.document = { createElement: () => ({ addEventListener() {} }) };
 globalThis.game = { user: { id: "p", isGM: false }, i18n: { localize: (k) => k, format: (k) => k }, messages: { get: () => null, contents: [] }, settings: { get: () => false }, users: [], modules: { get: () => null } };
 
-const { tasksOf, collectTasks, strikeState, strikeResult, strikeCardOpen, damagedAttack, rerollPoints, broken, STRIKE_BUTTONS } = await import("../scripts/turn-model.mjs");
+const { tasksOf, collectTasks, strikeState, lastResult, strikeCardOpen, damagedAttack, rerollPoints, broken, STRIKE_BUTTONS } = await import("../scripts/turn-model.mjs");
 const turnTab = await import("../scripts/turn-tab.mjs");
 const { onRender } = turnTab;
 const { attackOf } = await import("../scripts/events.mjs");
@@ -56,7 +56,7 @@ test("своя атака: попадание, крит, скрытый исхо
   const miss = attack({ outcome: "failure" });
   assert.equal(buttons(miss), null);
   assert.equal(hidden(miss), false);
-  assert.equal(strikeResult(miss, me, mkEnv()).degree, "failure");
+  assert.equal(lastResult(me, mkEnv()).degree, "failure");
 });
 
 test("чей и какой бросок даёт задачу: чужой, ГМ, заклинание, удержанный, составной Удар — нет", () => {
@@ -199,10 +199,10 @@ test("оборванный сценарий: кнопки скрыты, пока
   assert.equal(b.btn.cls, "paf-turn-hidden");
 });
 
-test("промах составного Удара: строки итога с перебросом нет ни в сценарии, ни после", async () => {
+test("промах составного Удара: переброса нет ни в сценарии, ни после", async () => {
   reset();
-  await scenario(async () => { await roll({ outcome: "failure" }); assert.equal(strikeResult(autoStrike.last, me, mkEnv()), null); })();
-  assert.equal(strikeResult(autoStrike.last, me, mkEnv()), null);
+  await scenario(async () => { await roll({ outcome: "failure" }); assert.equal(lastResult(me, mkEnv()).rollId, null); })();
+  assert.equal(lastResult(me, mkEnv()).rollId, null);
 });
 
 test("урон идущего сценария не закрывает ручной Удар (общий бросок Двойного среза: исход не совпал)", async () => {

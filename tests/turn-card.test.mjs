@@ -10,7 +10,7 @@ globalThis.document = { createElement: () => ({ addEventListener() {} }) };
 let docs = {};
 globalThis.fromUuidSync = (u) => docs[u] ?? null;
 globalThis.game = { user: { id: "p", isGM: false }, i18n: { lang: "ru", localize: (k) => k, format: (k) => k }, messages: { get: () => null, contents: [] }, settings: { get: () => false }, users: [], modules: { get: () => null }, combats: [] };
-const { cardOpen, consumed, stepsOf, cardCss, isStepCard, tasksOf, collectTasks, strikeResult, broken, stale, CARD_STEPS } = await import("../scripts/turn-model.mjs");
+const { cardOpen, consumed, stepsOf, cardCss, isStepCard, tasksOf, collectTasks, lastResult, broken, stale, CARD_STEPS } = await import("../scripts/turn-model.mjs");
 const turnTab = await import("../scripts/turn-tab.mjs");
 const { workbenchSpellDamage } = await import("../scripts/compat.mjs");
 const { attackOf } = await import("../scripts/events.mjs");
@@ -48,6 +48,7 @@ const mkEnv = (over = {}) => ({
   steps: () => [{ sel: DAMAGE, n: 0, action: "spell-damage", label: "Урон" }], workbenchSpell: () => false, mode: (k) => (k === "challenge" ? "auto" : "off"), ...over
 });
 const reset = () => { feed = []; docs = {}; broken.clear(); stale.clear(); };
+const own = (over = {}) => saveEnv({ isActorOwner: (u) => u === "Actor.a", statLabel: (x) => x, attackOf, ...over });
 const open = (m, env = mkEnv(), user = me) => cardOpen(m, user, env);
 const task = (m, env = mkEnv()) => tasksOf(m, me, env).find((t) => t.type === "card") ?? null;
 
@@ -173,16 +174,14 @@ test("ожидание испытаний — из модели, и при пу�
   assert.equal(task(m, saveEnv()), null, "итоги есть, шагов нет");
 });
 
-test("атака заклинанием: строка и переброс в задаче; промах — строка итога; после урона строки нет", () => {
+test("атака заклинанием: строка и переброс в задаче; строка итога при любом исходе и с уроном", () => {
   reset();
   const m = card(), hit = roll("attack-roll", { outcome: "success" });
   const t = task(m);
   assert.deepEqual([t.rerollId, t.reroll, t.line.includes("strike.hit")], [hit.id, 2, true]);
-  assert.equal(strikeResult(hit, me, mkEnv()), null);
+  assert.equal(lastResult(me, own()).degree, "success");
   const miss = roll("attack-roll", { outcome: "failure" });
-  assert.equal(strikeResult(miss, me, mkEnv()).degree, "failure");
-  roll("damage-roll");
-  assert.equal(strikeResult(miss, me, mkEnv()), null);
+  assert.equal(lastResult(me, own()).degree, "failure");
 });
 
 test("cardCss: каждый селектор и ссылка только при доступной кнопке; расход снимает скрытие только с «Использовать»", () => {
@@ -377,4 +376,141 @@ test("карточка игрока: класс скрытия и ссылка; 
   game.combats = [{ id: "c1", round: 2, turn: 0, started: true, combatants: [{ actor }] }];
   pre();
   assert.deepEqual(src, [{ "flags.pf2e-automato.turnAt": "c1:2:0" }]);
+});
+
+const dmg = (total, over = {}) => roll("damage-roll", { rolls: [{ total, instances: [{ type: "slashing" }] }], ...over });
+const check = (type, outcome, over = {}) => push({
+  id: `k${++n}`, author: { id: "p" }, timestamp: 700, actor, content: "", rolls: [{ total: 15 }],
+  flags: { pf2e: { context: { type, outcome, options: ["check:statistic:athletics"] } } }, ...over
+});
+const last = (env = own()) => lastResult(me, env);
+const GM = { id: "gm", isGM: true };
+const degreeKey = (d, group = "Check") => `PF2E.Check.Result.Degree.${group}.${d}`;
+
+test("итог: попадание → урон — один блок с обоими; крит; урон без атаки и лечение", () => {
+  reset();
+  const hit = roll("attack-roll", { outcome: "success" });
+  assert.deepEqual([last().name, last().kind, last().total, last().degreeLabel, last().dmg], ["bolt", "PF2E.SpellAttackLabel", 17, degreeKey("success", "Attack"), undefined]);
+  const d = dmg(18);
+  assert.deepEqual([last().messageId, last().attackId, last().rollId, last().total, last().dmg], [d.id, hit.id, null, 17, { label: "PF2E.DamageLabel", total: 18, type: "slashing" }]);
+  dmg(5);
+  assert.deepEqual([last().attackId, last().dmg.total], [hit.id, 5], "повторный урон — той же атаки");
+  card();
+  dmg(6);
+  assert.deepEqual([last().attackId, last().total, last().kind, last().dmg], [undefined, 6, "PF2E.DamageLabel slashing", undefined], "после новой карточки прежняя атака не клеится");
+  reset();
+  roll("attack-roll", { outcome: "criticalSuccess" });
+  assert.equal(last().degreeLabel, degreeKey("criticalSuccess", "Attack"));
+  dmg(8, { rolls: [{ total: 8, kinds: new Set(["healing"]) }], flags: { pf2e: { context: { type: "damage-roll" }, origin: { uuid: "Actor.a.Item.heal" } } } });
+  assert.deepEqual([last().total, last().kind], [8, "PF2E.TraitHealing"]);
+});
+
+test("итог: проверки и спасбросок вне карточек; скрытые степени и blind; свой актёр у ведущего, чужое и невидимое — нет", () => {
+  reset();
+  for (const [type, kind] of [["saving-throw", "PF2E.SavingThrow"], ["skill-check", "turn.tab.kind.skill"], ["perception-check", "turn.tab.kind.check"]]) {
+    check(type, "success", { item: null });
+    assert.deepEqual([last().name, last().kind, last().total, last().degreeLabel], ["athletics", kind, 15, degreeKey("success")], type);
+  }
+  check("flat-check", "failure", { item: null });
+  assert.deepEqual([last().name, last().kind], ["PF2E.FlatCheck", null]);
+  check("skill-check", "success", { author: GM });
+  check("skill-check", "failure", { author: GM, actor: { uuid: "Actor.orc" } });
+  check("skill-check", "failure", { author: GM, visible: true, isContentVisible: false, whisper: ["gm"] });
+  check("skill-check", "failure", { author: { id: "other" } });
+  assert.equal(last().degree, "success");
+  assert.deepEqual([last(own({ metagame: { results: false } })).degree, last(own({ metagame: { results: false } })).total], [null, 15]);
+  check("skill-check", "success", { blind: true, isContentVisible: false });
+  assert.deepEqual([last().degree, last().degreeLabel, last().total], [null, null, "?"]);
+});
+
+test("итог: цели своего заклинания — когда записаны; имена и степени скрываются; держится после смены хода", () => {
+  reset();
+  check("skill-check", "success");
+  const m = saveMsg();
+  m.flags[MOD].use.item = { name: "Разряд" };
+  assert.equal(last(), null, "кастовал — прежний итог ушёл, нового ещё нет");
+  m.flags[MOD].use.state = { challenge: { results: { g: { degree: 2, total: 22 } } } };
+  const line = last(own({ turnKey: () => "c1:9:9" }));
+  assert.deepEqual([line.name, line.list], ["Разряд", [{ name: "Гоблин", degree: "success", degreeLabel: degreeKey("success") }]]);
+  assert.deepEqual(last(own({ metagame: { results: false } })).list, [{ name: "Гоблин", degree: null, degreeLabel: null }]);
+  game.pf2e = { settings: { tokens: { nameVisibility: true } } };
+  docs["Token.g"] = { name: "Гоблин", playersCanSeeName: false, actor: {} };
+  assert.equal(last().list[0].name, "PF2E_AUTOMATO.reactions.unknown");
+  delete game.pf2e;
+});
+
+test("итог: спасбросок по чужой карточке — из записи модуля; Toolbelt — по времени записи", () => {
+  reset();
+  const m = saveMsg();
+  m.author = GM; m.actor = { uuid: "Actor.orc" };
+  const save = check("saving-throw", "failure");
+  m.flags[MOD].use.state = { challenge: { results: { g: { degree: 2, total: 22, rollMessageId: save.id } } } };
+  assert.deepEqual([last().degree, last().total, last().rollId], ["success", 22, save.id]);
+  m.flags[MOD].use.state = { challenge: { results: { g: { degree: 1, total: 9, rollMessageId: null, after: save.id } } } };
+  const env = own({ isOwner: () => true });
+  assert.deepEqual([last(env).key, last(env).degree], ["g", "failure"]);
+  check("skill-check", "success", { timestamp: 1 });
+  assert.equal(last(env).degree, "success", "следующее действие новее записи Toolbelt");
+});
+
+test("вкладка: итог восстанавливается из лога без хуков; атаку, которую держит задача, не дублирует", async () => {
+  client(); reset();
+  game.pf2e = { settings: { metagame: { results: true } } };
+  check("skill-check", "success", { isRerollable: false });
+  const tab = new CONFIG.ui.pafTurn();
+  assert.equal((await tab._prepareContext()).result.degree, "success");
+  const m = card(); roll("attack-roll", { outcome: "success" });
+  logs.set(m.id, dom([btn(DAMAGE)]));
+  const ctx = await tab._prepareContext();
+  assert.deepEqual([ctx.now.messageId, ctx.result], [m.id, null]);
+  delete game.pf2e; logs.clear();
+});
+
+test("итог: урон по своей карточке с испытанием — вместе со списком целей", () => {
+  reset();
+  const m = saveMsg();
+  m.flags[MOD].use.item = { name: "Шар" };
+  m.flags[MOD].use.state = { challenge: { results: { g: { degree: 1, total: 9 } } } };
+  const d = dmg(20, { item: { name: "fireball", type: "spell" }, flags: { pf2e: { context: { type: "damage-roll" }, origin: { uuid: "Actor.a.Item.fireball" } } } });
+  const line = last();
+  assert.deepEqual([line.messageId, line.name, line.list.length, line.dmg.total], [d.id, "Шар", 1, 20]);
+});
+
+test("итог: удалённый токен при скрытых именах; ошибка в сообщении — блока нет; инициатива и снятие продолжительного урона не в счёт", () => {
+  reset();
+  const m = saveMsg();
+  m.flags[MOD].use.state = { challenge: { results: { g: { degree: 2, total: 22 } } } };
+  game.pf2e = { settings: { tokens: { nameVisibility: true } } };
+  assert.equal(last().list[0].name, "PF2E_AUTOMATO.reactions.unknown");
+  delete game.pf2e;
+  check("initiative", null);
+  check("perception-check", null, { flags: { core: { initiativeRoll: true }, pf2e: { context: { type: "perception-check" } } } });
+  check("flat-check", "success", { item: { type: "condition" } });
+  check("flat-check", "success", { flags: { pf2e: { context: { type: "flat-check", options: ["item:slug:persistent-damage"] } } } });
+  assert.equal(last().list.length, 1);
+  const error = console.error; console.error = () => {};
+  try { assert.equal(last(own({ statLabel: () => { throw new Error("boom"); }, feed: () => { throw new Error("boom"); } })), null); }
+  finally { console.error = error; }
+});
+
+test("вкладка: список целей виден, когда задача карточки его не показывает", async () => {
+  client(); reset();
+  game.pf2e = { settings: { metagame: { results: true } } };
+  const m = saveMsg();
+  m.flags[MOD].use.state = { challenge: { results: { g: { degree: 1, total: 9 } } } };
+  logs.set(m.id, dom([btn(DAMAGE)]));
+  const ctx = await new CONFIG.ui.pafTurn()._prepareContext();
+  assert.deepEqual([ctx.now?.messageId, ctx.now?.waiting.length, ctx.result?.list.length], [m.id, 0, 1]);
+  delete game.pf2e; logs.clear();
+});
+
+test("Toolbelt: в записи итога — последнее сообщение ленты на момент записи, не часы ГМа", async () => {
+  const { recordToolbeltResult } = await import("../scripts/saves.mjs");
+  const was = game.messages;
+  let written;
+  const m = { id: "card", flags: { [MOD]: { use: { rule: { onUse: { challenge: { statistic: "reflex" } } }, targets: [], state: {} } } }, update: async (x) => { written = Object.values(x)[0]; } };
+  game.messages = { contents: [m, { id: "tail" }], get: () => m };
+  try { await recordToolbeltResult("card", "g", { degree: 2, total: 20 }); }
+  finally { game.messages = was; }
+  assert.deepEqual([written.after, written.at], ["tail", undefined]);
 });

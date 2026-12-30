@@ -6,14 +6,14 @@ import { decide } from "./reaction-hint.mjs";
 import { parseMarker, rollOfRow } from "./saves.mjs";
 import { toolbeltMessageTargets } from "./compat.mjs";
 import { isCard } from "./damage-button.mjs";
-import { collectTasks, tasksOf, turnEnv, rolledKeys, ownResultKey, resultLine, tbRowOf, tbBroken, strikeState, strikeResult, strikeCardOpen, damagedAttack, rerollPoints, isAttack, isStrikeCard, broken, STRIKE_BUTTONS,
+import { collectTasks, tasksOf, turnEnv, lastResult, tbRowOf, tbBroken, strikeState, strikeCardOpen, damagedAttack, rerollPoints, isAttack, isStrikeCard, broken, STRIKE_BUTTONS,
   cardOpen, cardCss, consumed, isStepCard, logEl, turnKeyOf, CARD_STEPS, stale } from "./turn-model.mjs";
 
 export const TAB = "pafTurn";
 const busy = new Set();   // id задач, чьё действие ещё идёт
 const muted = new Set();   // id сообщений, чьи уведомления заглушены: после решения они не всплывают при перерисовке
 const started = new Set();   // бои, начало которых уже было
-let picked = null, last = null;   // выбор из «Потом»; последний свой итог: {messageId, key (null — промах Удара), seen: задачи на тот момент}
+let picked = null, last = null;   // выбор из «Потом»; строка итога последней отрисовки (для переброса по ней)
 let pressing = null, marking = null;   // атака, чей «Урон» нажат из вкладки; запись её отметки damaged
 let shown = new Set();   // задачи последней отрисовки
 
@@ -39,7 +39,6 @@ function context() {
   const env = turnEnv(), { now, later, others, named } = collectTasks(game.messages.contents, game.user, env, picked);
   const all = now ? [now, ...later] : [];
   shown = new Set(all.map((t) => t.id));
-  if (last && all.some((t) => !last.seen.has(t.id))) last = null;   // появилась следующая задача
   const noGm = !game.users.activeGM;
   if (now?.type === "save") {
     const mod = now.statistic && now.statistic !== "flat" ? fromUuidSync(now.actorUuid)?.getStatistic?.(now.statistic)?.check?.mod : null;
@@ -57,21 +56,20 @@ function context() {
   return { noGm, now, later, waiting, named, empty: !now && !others.length, result: resultContext(env, now) };
 }
 
-/** Строка своего итога и переброс по ней. */
+/** Блок своего итога и переброс по нему. */
 function resultContext(env, now) {
-  const message = last && game.messages.get(last.messageId);
-  if (!message || (!last.key && now?.rerollId === message.id)) return null;   // эту атаку уже показывает задача карточки — вторая кнопка переброса не нужна
-  const line = last.key ? resultLine(message, last.key, env) : strikeResult(message, game.user, env);
-  if (!line) return null;
+  env.attackOf = attackOf;
+  last = lastResult(game.user, env);
+  // эту атаку или итоги целей этой карточки уже показывает задача — не дублируем
+  if (!last || (now && ((!last.key && now.messageId === last.messageId && now.waiting?.length) || (last.attackId && [now.messageId, now.rerollId].includes(last.attackId))))) return null;
   let n = 0;
-  if (!last.key) n = rerollPoints(message);
-  else {
-    const r = message.flags[MOD].use.state.challenge.results[last.key];
-    if (r.rollMessageId) n = rerollPoints(game.messages.get(r.rollMessageId));
-    // спасбросок Toolbelt: сообщения броска нет — можно ли перебросить, знает только его строка
-    else if (tbLink(message, last.key, "a.reroll")) n = fromUuidSync(message.flags[MOD].use.targets?.find((t) => t.key === last.key)?.uuid)?.actor?.getResource?.("hero-points")?.value ?? 0;
+  if (last.rollId) n = now?.rerollId === last.rollId ? 0 : rerollPoints(game.messages.get(last.rollId));
+  // спасбросок Toolbelt: сообщения броска нет — можно ли перебросить, знает только его строка
+  else if (last.key) {
+    const message = game.messages.get(last.messageId);
+    if (tbLink(message, last.key, "a.reroll")) n = fromUuidSync(message.flags[MOD].use.targets?.find((t) => t.key === last.key)?.uuid)?.actor?.getResource?.("hero-points")?.value ?? 0;
   }
-  return { ...line, rerollLabel: n ? L("turn.tab.reroll", { n }) : null, off: busy.has("result") };
+  return { ...last, rerollLabel: n ? L("turn.tab.reroll", { n }) : null, off: busy.has("result") };
 }
 
 const stepArg = (s) => `${CARD_STEPS.indexOf(s.sel)}:${s.n}`;
@@ -180,11 +178,8 @@ async function reroll(id) {
 }
 
 async function rerollResult() {
-  const message = last && game.messages.get(last.messageId);
-  if (!message) return;
-  const rollId = last.key ? message.flags[MOD].use.state.challenge.results[last.key].rollMessageId : message.id;
-  if (rollId) return reroll(rollId);
-  tbLink(message, last.key, "a.reroll")?.click();   // окно выбора переброса — у Toolbelt, результат за игрока не выбираем
+  if (last?.rollId) return reroll(last.rollId);
+  if (last?.key) tbLink(game.messages.get(last.messageId), last.key, "a.reroll")?.click();   // окно выбора переброса — у Toolbelt, результат за игрока не выбираем
 }
 
 /** Бросок: при спасбросках Toolbelt жмём кнопку его строки (он пишет результат, перебрасывает и считает урон), иначе обычный путь карточки. */
@@ -375,15 +370,9 @@ export function ready() {
   const refresh = foundry.utils.debounce(() => ui[TAB]?.render(), 100);
   for (const h of ["createChatMessage", "deleteChatMessage", "updateActor", "userConnected", "changeSidebarTab"]) Hooks.on(h, refresh);
   Hooks.on("renderChatMessageHTML", (m) => { if (isAttack(m) || (m.author?.id === game.user.id && isStepCard(m))) refresh(); });   // сообщение появилось в логе — кнопки вместо «Показать в чате»
-  Hooks.on("createChatMessage", (m) => { if (isAttack(m) && strikeResult(m, game.user)) last = { messageId: m.id, key: null, seen: shown }; });
-  Hooks.on("updateChatMessage", (m, ch) => {
-    const keys = rolledKeys(ch);
-    const key = keys.length ? ownResultKey(m, keys, game.user) : null;
-    if (key) last = { messageId: m.id, key, seen: shown };
-    refresh();
-  });
+  Hooks.on("updateChatMessage", refresh);
   Hooks.on("updateCombat", (c, ch) => {
-    if ("turn" in ch || "round" in ch) { last = null; rerenderStrikes(); rerenderCards(); }
+    if ("turn" in ch || "round" in ch) { rerenderStrikes(); rerenderCards(); }
     // сама вкладка открывается только при начале боя и только в раскрытой панели
     if (c.started && !started.has(c.id)) { started.add(c.id); if (ui.sidebar.expanded) ui.sidebar.changeTab(TAB, "primary"); }
     refresh();

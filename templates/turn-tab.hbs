@@ -1,7 +1,25 @@
 <div class="paf-turn">
   {{#if noGm}}<p class="paf-turn-warn"><i class="fa-solid fa-triangle-exclamation"></i> {{localize "PF2E_AUTOMATO.turn.tab.noGm"}}</p>{{/if}}
-  {{#if result}}<p class="paf-turn-result{{#if result.degree}} paf-{{result.degree}}{{/if}}" role="status">{{result.text}}</p>
-  {{#if result.rerollLabel}}<button type="button" data-turn="reresult" data-id="result" {{#if result.off}}disabled{{/if}}><i class="fa-solid fa-circle-h" aria-hidden="true"></i> {{result.rerollLabel}}</button>{{/if}}{{/if}}
+  {{#if result}}
+    <div role="status">
+      <p class="paf-turn-k">{{localize "PF2E_AUTOMATO.turn.tab.resultTitle"}}</p>
+      {{#with result}}
+      <div class="paf-turn-result{{#if degree}} paf-{{degree}}{{/if}}">
+        <div class="paf-turn-row">
+          <div>
+            <b class="paf-turn-name">{{name}}</b>
+            {{#if kind}}<p class="paf-turn-sub">{{kind}}{{#if target}} · {{localize "PF2E_AUTOMATO.turn.tab.target"}}: <b>{{target}}</b>{{/if}}</p>
+            {{else}}{{#if target}}<p class="paf-turn-sub">{{localize "PF2E_AUTOMATO.turn.tab.target"}}: <b>{{target}}</b></p>{{/if}}{{/if}}
+          </div>
+          {{#unless list}}<div class="paf-turn-total">{{total}}{{#if degreeLabel}}<small>{{degreeLabel}}</small>{{/if}}</div>{{/unless}}
+        </div>
+        {{#if list}}<ul class="paf-turn-degrees">{{#each list}}<li{{#if degree}} class="paf-{{degree}}"{{/if}}><span>{{name}}</span><b>{{degreeLabel}}</b></li>{{/each}}</ul>{{/if}}
+        {{#if dmg}}<p class="paf-turn-dmg">{{dmg.label}} <b>{{dmg.total}}</b> {{dmg.type}}</p>{{/if}}
+        {{#if rerollLabel}}<button type="button" class="paf-turn-rr" data-turn="reresult" data-id="result" {{#if off}}disabled{{/if}}><i class="fa-solid fa-circle-h" aria-hidden="true"></i> {{rerollLabel}}</button>{{/if}}
+      </div>
+      {{/with}}
+    </div>
+  {{/if}}
   {{#if now}}
     <section>
       <div class="paf-turn-head">

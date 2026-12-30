@@ -363,6 +363,7 @@ export async function recordResult(messageId, tokenKey, result) {
       [flagPath("use", "state", "challenge", "results", tokenKey)]: {
         degree: result.degree, total: result.total, by: result.by ?? null, rollMessageId: result.rollMessageId ?? null,
         src: result.src ?? "own", changedAfterApply: changed || !!cur?.changedAfterApply,
+        ...(result.src === "toolbelt" && { after: game.messages.contents?.at(-1)?.id ?? null }),   // сообщения броска у Toolbelt нет: место в ленте — для итога во вкладке «Ход»
         ...(Number.isFinite(result.dc) && { dc: result.dc })
       },
       ...(cur && idle && forcedDelete(flagPath("use", "state", "challenge", "applied", tokenKey)))

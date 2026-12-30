@@ -299,7 +299,7 @@ function saveTasks(message, user, env, c) {
     const r = group[0], actorUuid = ck ? use.actor : env.actorOf(r.key, use);
     // СЛ-строка есть, только когда игроку она видна (buildViewModel: metagame.dcs); при разных СЛ одного броска — ни одной
     const dc = vm.challenge.dc ?? (group.every((x) => x.dc === r.dc) ? r.dc : null), dcValue = Number(dc?.match(/\d+/)?.[0]) || null;
-    const seen = (x) => { const doc = docOf(use.targets?.find((t) => t.key === x.key)?.uuid); return doc ? seenName(doc, !user.isGM) : x.name; };
+    const seen = (x) => { const doc = docOf(use.targets?.find((t) => t.key === x.key)?.uuid); return seenName(doc ?? { name: x.name, playersCanSeeName: false }, !user.isGM); };
     // чей «след. ход», если не бросающего: автор (для проверки — цель)
     const plan = outcomes(use, ch, basic, env, message, r.key, ck ? { target: seen(r) } : { origin: source });
     return {
@@ -405,13 +405,6 @@ function spellAttackState(message, user, env) {
   if (feed.slice(at + 1).some((m) => m.flags?.pf2e?.context?.type === "damage-roll" && m.flags.pf2e.origin?.uuid === uuid)) return null;
   const outcome = env.metagame.results && !message.blind ? message.flags.pf2e.context.outcome ?? null : null;
   return { outcome, miss: outcome === "failure" || outcome === "criticalFailure", damaged: false, auto: false };
-}
-
-/** Строка итога своего промаха (задачи по нему нет, кнопки урона на карточке остаются) | null. */
-export function strikeResult(message, user, env = null) {
-  env ??= turnEnv();
-  const state = strikeState(message, user, env) ?? spellAttackState(message, user, env);
-  return state?.miss && !state.auto ? { degree: state.outcome, text: strikeLine(message, state, env) } : null;
 }
 
 /** Сколько очков героя можно потратить на переброс этого броска (у фамильяра — очки мастера). */
@@ -527,7 +520,7 @@ function cardTasks(message, user, env, save) {
   const ch = save && !save.ck && env.mode("challenge") !== "off" ? save.vm.challenge : null;
   const waiting = ch?.rows.length && !ch.resolved ? ch.rows.map((r) => {
     const doc = docOf(save.use.targets?.find((t) => t.key === r.key)?.uuid);
-    return { name: doc ? seenName(doc, !user.isGM) : r.name, label: r.label, degree: r.degree };
+    return { name: seenName(doc ?? { name: r.name, playersCanSeeName: false }, !user.isGM), label: r.label, degree: r.degree };
   }) : [];
   if (!waiting.length && (steps ? !steps.length : !hasSteps(message))) return [];
   const attack = rollsOf(message, env.feed()).attacks.at(-1), state = attack && spellAttackState(attack, user, env);
@@ -627,27 +620,127 @@ function foldOthers(others, env) {
   return lines;
 }
 
-/** Ключи целей, чей итог (с числом) записан этим апдейтом: сброс служебных полей итога — не новый бросок. */
-export const rolledKeys = (changes) => Object.entries(changes?.flags?.[MOD]?.use?.state?.challenge?.results ?? {}).filter(([, r]) => r?.total != null).map(([k]) => k);
+// ---- строка «итог последнего своего действия»: выводится из лога, своих хранилищ нет ----
 
-/** Свой ключ среди только что записанных итогов карточки (для строки итога) | null. */
-export function ownResultKey(message, keys, user, env = null) {
-  let use = message.flags?.[MOD]?.use;
-  if (!use?.rule || user.isGM) return null;
-  env ??= turnEnv();
-  use = withTbTargets(message, use, env);
-  return keys.find((k) => (use.rule.onUse?.check ? env.isActorOwner(use.actor, user) : env.isOwner(k, use, user))) ?? null;
+const CHECKS = /^(saving-throw|skill-check|perception-check|flat-check|counteract-check|check)$/;
+/** Инициатива и чистая проверка снятия продолжительного урона — не действия игрока. */
+const notAction = (m) => !!m.flags.core?.initiativeRoll || (m.flags.pf2e.context.type === "flat-check"
+  && (m.item?.type === "condition" || !!m.flags.pf2e.context.options?.some((o) => o === "item:type:condition" || o === "item:slug:persistent-damage")));
+const outcomeOf = (m, env) => (env.metagame.results && !m.blind ? m.flags.pf2e.context.outcome ?? null : null);
+const loc = (key) => game.i18n.localize(key);
+const degreeText = (degree, group = "Check") => (degree ? loc(`PF2E.Check.Result.Degree.${group}.${degree}`) : null);
+const targetOf = (m) => { const token = docOf(m.flags.pf2e.context.target?.token); return (token && seenName(token)) || null; };
+
+function attackResult(m, env) {
+  const degree = outcomeOf(m, env), spell = m.item?.type === "spell";
+  const kind = spell ? loc("PF2E.SpellAttackLabel") : m.rolls?.[0]?.options?.action === "strike" ? loc("PF2E.WeaponStrikeLabel") : loc("PF2E.AttackLabel");
+  // Удар сценария модуля не перебрасывают: урон по нему — дело модуля
+  const ctx = m.flags.pf2e.context, auto = isLive(ctx.options) || (!ctx.isReroll && !!ctx.options?.includes(AUTO_DAMAGE));
+  return { messageId: m.id, attackId: m.id, rollId: auto ? null : m.id, degree, degreeLabel: degreeText(degree, "Attack"), name: m.item?.name ?? kind, kind, target: targetOf(m), total: m.blind ? "?" : m.rolls?.[0]?.total };
 }
 
-/** «Рефлекс: 18 — успех»: из записанного итога; при скрытых результатах (метаигра) — без степени. */
+/** Сумма урона или лечения и тип, если он один. */
+function damageOf(m, env) {
+  const rolls = m.rolls ?? [], heal = !!rolls[0]?.kinds?.has("healing") && !rolls[0].kinds.has("damage");
+  const types = new Set(rolls.flatMap((r) => r.instances ?? []).map((i) => i.type)), [type] = types;
+  return {
+    label: heal ? loc("PF2E.TraitHealing") : loc("PF2E.DamageLabel"), total: m.blind ? "?" : rolls.reduce((n, r) => n + r.total, 0),
+    type: !heal && types.size === 1 && type !== "untyped" ? env.damageLabel?.(type) ?? type : null
+  };
+}
+
+/** Урон — одним блоком со своей атакой или со списком целей своей карточки; иначе сумма крупно. Искать не дальше карточки того же предмета. */
+function damageResult(feed, i, user, env, seen) {
+  const m = feed[i], dmg = damageOf(m, env), origin = m.flags.pf2e.origin?.uuid;
+  let at = i - 1;
+  while (at >= 0 && !(origin && seen(feed[at]) && isCard(feed[at]) && feed[at].flags?.pf2e?.origin?.uuid === origin)) at--;
+  const found = env.attackOf?.(feed.slice(at + 1, i).filter(seen), m);
+  const attack = found && feed.find((a) => a.id === found.id);
+  if (attack) return { ...attackResult(attack, env), messageId: m.id, rollId: null, dmg };
+  const card = at >= 0 ? targetsResult(feed[at], user, env) : null;
+  if (card) return { ...card, messageId: m.id, dmg };
+  return { messageId: m.id, degree: null, name: m.item?.name ?? dmg.label, kind: [dmg.label, dmg.type].filter(Boolean).join(" "), target: targetOf(m), total: dmg.total };
+}
+
+/** Спасбросок, навык, Восприятие, чистая проверка вне карточек модуля. */
+function checkResult(m, env) {
+  const ctx = m.flags.pf2e.context, slug = ctx.options?.map((o) => /^check:statistic:([^:]+)$/.exec(o)?.[1]).find(Boolean);
+  const stat = ctx.type === "flat-check" ? loc("PF2E.FlatCheck") : m.actor?.getStatistic?.(slug)?.label ?? env.statLabel(slug ?? ctx.type);
+  const kind = ctx.type === "flat-check" ? null : ctx.type === "saving-throw" ? loc("PF2E.SavingThrow") : env.t(`turn.tab.kind.${ctx.type === "skill-check" ? "skill" : "check"}`);
+  const item = m.item?.name, degree = outcomeOf(m, env);
+  return {
+    messageId: m.id, rollId: m.id, degree, degreeLabel: degreeText(degree), name: item ?? stat, kind: item && kind ? `${kind} · ${stat}` : kind,
+    target: targetOf(m), total: m.blind ? "?" : m.rolls?.[0]?.total
+  };
+}
+
+/** Своя карточка с испытаниями целей: итоги списком | null — итоги ещё не записаны | undefined — нечего показывать. */
+function targetsResult(m, user, env) {
+  let use = m.flags?.[MOD]?.use;
+  if (!use?.rule?.onUse?.challenge || use.rule.onUse.check || use.state?.yielded || isCounterGate(m)) return undefined;
+  use = withTbTargets(m, use, env);
+  if (!use.targets?.length) return undefined;
+  const list = use.targets.flatMap((t) => {
+    const r = use.state?.challenge?.results?.[t.key];
+    if (!r) return [];
+    const doc = docOf(t.uuid), degree = env.metagame.results ? DEGREES[r.degree] : null;
+    // токен удалён: при скрытых именах pf2e чужое имя из записи не показываем
+    return [{ name: seenName(doc ?? { name: t.name, playersCanSeeName: false }, !user.isGM), degree, degreeLabel: degreeText(degree) }];
+  });
+  if (!list.length) return null;
+  return { messageId: m.id, degree: null, name: use.item?.name ?? m.item?.name ?? "", kind: loc(m.item?.type === "spell" ? "TYPES.Item.spell" : "PF2E.ActionTypeAction"), list };
+}
+
+/** Итог последнего своего действия (автор — этот игрок, или ГМ за его актёра) ->
+ *  { messageId, degree, degreeLabel?, name, kind, target?, total?, dmg?, list?, attackId?, rollId?, key? } | null. Ошибка — блока нет. */
+export function lastResult(user, env = null) {
+  try { return findResult(user, env ?? turnEnv()); }
+  catch (e) { console.error(`${MOD} | turn result`, e); return null; }
+}
+
+function findResult(user, env) {
+  const feed = env.feed(), byRoll = new Map();
+  let belt = null;   // спасбросок Toolbelt: сообщения броска нет, место в ленте — по id последнего сообщения на момент записи
+  for (const m of feed) {
+    const use = m.flags?.[MOD]?.use;
+    for (const [key, r] of Object.entries(use?.state?.challenge?.results ?? {})) {
+      if (r.rollMessageId) { byRoll.set(r.rollMessageId, { card: m, key }); continue; }
+      const pos = r.after ? feed.findIndex((x) => x.id === r.after) : -1;
+      if (pos > (belt?.pos ?? -1) && env.isOwner(key, withTbTargets(m, use, env), user)) belt = { pos, card: m, key };
+    }
+  }
+  const beltLine = () => belt && { ...resultLine(belt.card, belt.key, env), messageId: belt.card.id, key: belt.key };
+  // whisper мимо игрока `visible` не прячет — только isContentVisible; свой blind остаётся («?»)
+  const seen = (m) => m.isContentVisible !== false || (m.author?.id === user.id && !!m.blind);
+  const own = (m) => seen(m) && (m.author?.id === user.id || (!!m.author?.isGM && !!attacker(m) && env.isActorOwner(attacker(m), user)));
+  for (let i = feed.length - 1; i >= 0; i--) {
+    const m = feed[i], type = m.flags?.pf2e?.context?.type;
+    if (!own(m)) continue;
+    let line;
+    if (isAttack(m)) { if (!isHeld(m) && !isCancelled(m)) line = attackResult(m, env); }
+    else if (type === "damage-roll") { if (m.item?.type !== "condition") line = damageResult(feed, i, user, env, seen); }   // продолжительный урон — не действие
+    else if (CHECKS.test(type)) {
+      if (notAction(m)) continue;
+      const card = !m.blind && byRoll.get(m.id);
+      line = card ? { ...resultLine(card.card, card.key, env), messageId: m.id, rollId: m.id } : checkResult(m, env);
+    } else if (isCard(m)) line = targetsResult(m, user, env);
+    if (line !== undefined) return belt && belt.pos >= i ? beltLine() : line;
+  }
+  return beltLine();
+}
+
+/** Итог из записи модуля; при скрытых результатах (метаигра) — без степени. */
 export function resultLine(message, key, env = null) {
   const use = message?.flags?.[MOD]?.use, r = use?.state?.challenge?.results?.[key];
   if (!r) return null;
   env ??= turnEnv();
-  const ch = use.rule.onUse.challenge ?? use.rule.onUse.check, stat = plain(ch.statistic).map(env.statLabel).join(" / ");
-  if (env.metagame && !env.metagame.results) return { degree: null, text: env.t("turn.tab.resultHidden", { stat, total: r.total }) };
-  const degree = DEGREES[r.degree];
-  return { degree, text: env.t("turn.tab.result", { stat, total: r.total, degree: env.t(`chat.degree.${degree}`) }) };
+  const check = use.rule.onUse.check, ch = use.rule.onUse.challenge ?? check, stat = plain(ch.statistic).map(env.statLabel).join(" / ");
+  const degree = !env.metagame || env.metagame.results ? DEGREES[r.degree] : null;
+  const doc = check && docOf(use.targets?.find((t) => t.key === key)?.uuid);
+  return {
+    degree, degreeLabel: degreeText(degree), total: r.total, name: use.item?.name ?? stat,
+    kind: check ? stat : `${loc("PF2E.SavingThrow")} · ${stat}`, target: (doc && seenName(doc)) || null
+  };
 }
 
 /**

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 globalThis.foundry = { data: { regionBehaviors: { RegionBehaviorType: class {} }, fields: new Proxy({}, { get: () => class {} }) } };
 globalThis.CONFIG = { PF2E: {} };
 const { buildViewModel, moveToTab, renderBlock } = await import("../scripts/chat.mjs");
-const { tasksOf, collectTasks, analyze, turnEnv, rolledKeys, ownResultKey, resultLine, tbRowOf, tbBroken } = await import("../scripts/turn-model.mjs");
+const { tasksOf, collectTasks, analyze, turnEnv, resultLine, tbRowOf, tbBroken } = await import("../scripts/turn-model.mjs");
 const { onRender, redraw } = await import("../scripts/turn-tab.mjs");
 const { hostChallenge } = await import("../scripts/events.mjs");
 const { buildSnapshot } = await import("../scripts/use.mjs");
@@ -181,7 +181,6 @@ test("Toolbelt ведёт броски: задача есть, свои ссыл
   assert.equal(saves(m, env)[0].tokenUuid, "Token.a");
   assert.equal(analyze(m, me, env).covered, true);
   assert.equal(analyze(m, gm, env).covered, false);
-  assert.equal(ownResultKey(m, ["a"], me, env), "a", "цель только из списка Toolbelt — итог свой");
   tbBroken.add(m.id);
   assert.equal(analyze(m, me, env).covered, false);
 });
@@ -221,12 +220,6 @@ test("«Другие»: все бросили, урон не нанесён — 
   const env = mkEnv({ env: { hasCombat: () => true } });
   assert.deepEqual(collectTasks([card("c1")], me, env).others, ["turn.tab.gmDamage{\"item\":\"Шар\"}"]);
   assert.deepEqual(collectTasks([card("c0"), card(null)], me, env).others, []);
-});
-
-test("строка итога заводится только записью итога с числом", () => {
-  const changes = (r) => ({ flags: { [MOD]: { use: { state: { challenge: { results: r } } } } } });
-  assert.deepEqual(rolledKeys(changes({ a: { total: 0, degree: 1 }, b: { changedAfterApply: false } })), ["a"]);
-  assert.deepEqual(rolledKeys({}), []);
 });
 
 test("перерисовка: только карточки, уже стоящие в логе или в popout", () => {
@@ -282,12 +275,11 @@ test("отрисовка карточки: у игрока кнопка брос
   }
 });
 
-test("строка итога: только свой бросок; при скрытых результатах без степени", () => {
+test("строка спасброска: при скрытых результатах без степени", () => {
   const m = msg(selected());
   result(m, "a", 2, 18);
-  assert.equal(ownResultKey(m, ["b", "a"], me, mkEnv()), "a");
-  assert.equal(ownResultKey(m, ["b"], me, mkEnv()), null);
-  assert.deepEqual(resultLine(m, "a", mkEnv()), { degree: "success", text: "turn.tab.result{\"stat\":\"reflex\",\"total\":18,\"degree\":\"chat.degree.success\"}" });
+  const line = resultLine(m, "a", mkEnv());
+  assert.deepEqual([line.degree, line.total, line.name, line.kind], ["success", 18, "Шар", "PF2E.SavingThrow · reflex"]);
   assert.equal(resultLine(m, "a", mkEnv({ env: { metagame: { results: false } } })).degree, null);
 });
 

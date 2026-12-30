@@ -236,7 +236,18 @@ body.paf-turn-on #chat-notifications .message.paf-turn-task { display: none !imp
 .paf-turn .paf-success { --dc: var(--paf-s); }
 .paf-turn .paf-failure { --dc: var(--paf-f); }
 .paf-turn .paf-criticalFailure { --dc: var(--paf-cf); }
-.paf-turn-result { padding: 4px 0; font-weight: 600; color: color-mix(in srgb, var(--dc, currentColor) 70%, currentColor); }
+.paf-turn .paf-turn-k { margin: 0 0 6px; font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--paf-mute); }
+.paf-turn-result { margin-bottom: 10px; padding: 8px 10px 9px; background: color-mix(in srgb, var(--dc, currentColor) 12%, transparent); border: 1px solid color-mix(in srgb, var(--dc, currentColor) 40%, transparent); border-radius: 4px; }
+.paf-turn-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.paf-turn-name { font-size: 14px; }
+.paf-turn .paf-turn-name { font-weight: 600; }
+.paf-turn .paf-turn-sub { margin: 2px 0 0; font-size: 12px; color: var(--paf-mute); }
+.paf-turn-total { font-size: 24px; font-weight: 700; line-height: 1; text-align: right; }
+.paf-turn-total small { display: block; margin-top: 3px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: color-mix(in srgb, var(--dc, currentColor) 75%, currentColor); }
+.paf-turn .paf-turn-dmg { margin: 7px 0 0; padding-top: 7px; border-top: 1px solid color-mix(in srgb, var(--dc, currentColor) 25%, transparent); font-size: 12.5px; }
+.paf-turn .paf-turn-dmg b { font-size: 15px; font-weight: 700; }
+.paf-turn .paf-turn-result button.paf-turn-rr { width: auto; margin-top: 8px; font-size: 12px; }
+.paf-turn .paf-turn-rr i { color: var(--color-level-warning, #c76a00); }
 .paf-turn-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-top: 4px; }
 .paf-turn-dc { font-size: 22px; font-weight: 700; white-space: nowrap; }
 .paf-turn-dc small { margin-right: 4px; font-size: 10px; font-weight: 400; letter-spacing: 0.06em; color: var(--paf-mute); }
