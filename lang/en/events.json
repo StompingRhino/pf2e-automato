@@ -9,7 +9,7 @@
       "affliction": "\"{item}\": {target} attempts the affliction save.",
       "pick": "\"{item}\": {target} - a reaction check against the chosen target.",
       "counter": {
-        "prompt": "\"{item}\": counter \"{spell}\" ({caster}, rank {rank})? Spends the reaction.",
+        "prompt": "{actor}: counter \"{spell}\" ({caster}, rank {rank}) with \"{item}\"? Spends the reaction.",
         "trigger": "Ability condition: {text}",
         "expends": "Will expend: {what}.",
         "choose": "Choose what to expend.",
@@ -28,7 +28,7 @@
         "resultYes": "\"{item}\": {detail}\"{spell}\" is countered.",
         "resultNo": "\"{item}\": {detail}\"{spell}\" is not countered."
       },
-      "reaction": { "lost": "The moment has passed: nothing is waiting for this answer.", "prompt": "\"{item}\": use the reaction?", "promptFree": "\"{item}\": apply (no reaction spent)?" },
+      "reaction": { "lost": "The moment has passed: nothing is waiting for this answer.", "prompt": "{actor}: use the \"{item}\" reaction? Trigger: {trigger}.", "promptFree": "{actor}: apply \"{item}\" (no reaction spent)? Trigger: {trigger}.", "trigger": "\"{event}\" — {name}", "triggerAlone": "\"{event}\"" },
       "linger": "\"{item}\": {target} attempts a check; the DC is set by the highest-level creature of the composition: allies in its area or its targets, {n} creature(s) (for compositions aimed at enemies, e.g. Dirge of Doom, allies count). The GM may change the DC."
     },
     "hold": {

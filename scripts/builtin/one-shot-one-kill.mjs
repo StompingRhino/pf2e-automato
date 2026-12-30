@@ -36,9 +36,13 @@ export async function migrateItem(item) {
   if (changed) await item.update({ "system.rules": rules });
 }
 
+export async function migrateActor(actor) {
+  for (const i of [...(actor?.items ?? [])]) await migrateItem(i);
+}
+
 export async function migrateAll() {
   const actors = [...game.actors, ...game.scenes.contents.flatMap((s) => s.tokens.filter((t) => !t.actorLink).map((t) => t.actor))];
-  for (const a of actors) for (const i of a?.items ?? []) await migrateItem(i);
+  for (const a of actors) await migrateActor(a);
 }
 
 export async function onMessage(message) {

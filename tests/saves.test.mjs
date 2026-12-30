@@ -2,7 +2,7 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { MOD, degreeFromTotal } from "../scripts/util.mjs";
-import { damageMultiplier, parseMarker, dcFromEnriched, resolveDC, recordResult, acceptSavingThrow, rollSave } from "../scripts/saves.mjs";
+import { damageMultiplier, parseMarker, dcFromEnriched, resolveDC, recordResult, acceptSavingThrow, rollSave, runChallenge } from "../scripts/saves.mjs";
 import { runMacros } from "../scripts/macros.mjs";
 
 const settings = {};
@@ -52,6 +52,18 @@ beforeEach(() => {
 afterEach(() => {
   console.error = origError;
   for (const k of ["game", "ui", "ChatMessage", "fromUuid", "fromUuidSync", "foundry"]) delete globalThis[k];
+});
+
+test("runChallenge only=all: по кнопке бросает всех NPC, персонажей игроков не трогает", async () => {
+  settings["mode.challenge"] = "button"; settings["mode.apply"] = "off"; settings["mode.macro"] = "off";
+  const rolled = [];
+  const actor = (id, pc) => ({ id, name: id, hasPlayerOwner: pc, items: [], getStatistic: () => ({ check: { roll: async () => { rolled.push(id); return { degreeOfSuccess: 1, total: 12, dice: [] }; } } }) });
+  uuids.set("tok.t1", { id: "t1", name: "T1", actor: actor("npc", false) });
+  uuids.set("tok.t2", { id: "t2", name: "T2", actor: actor("pc", true) });
+  const m = mkMessage("m-all", baseUse());
+  assert.deepEqual(await runChallenge(m), []);
+  assert.deepEqual(await runChallenge(m, { only: "all" }), ["t1"]);
+  assert.deepEqual(rolled, ["npc"]);
 });
 
 test("damageMultiplier: basic 0/½/1/2, не-basic null", () => {

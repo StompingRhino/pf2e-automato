@@ -7,6 +7,7 @@
       "afterArea": "Roll damage after placing the area",
       "damageRolled": "Damage for this card has already been rolled",
       "basicUnlinked": "<p>Damage not linked: the card for “{item}” already has a damage roll ({roll}). Apply this roll by hand.</p>",
+      "chooseFirst": "Choose the number of actions first.",
       "dealt": "The module deals this damage itself — no need to roll it by hand",
       "rollAutomated": "Roll is automated. Alt-click to roll manually.",
       "kind": { "healing": "Healing", "both": "Damage or healing" },
@@ -17,6 +18,26 @@
       "yieldWarn": "The group \"{name}\" in pf2e-automations will also react to this roll; disable it or do not remove the yield.",
       "waiting": "Waiting for the GM",
       "resume": "Resume",
+      "rolling": "Rolling the challenges…",
+      "gmRolls": "The GM rolls for the targets",
+      "rollMain": "Roll: {stat}",
+      "rollAll": "Roll for all",
+      "applyEffects": "Apply effects",
+      "stepEffectOf": "effect “{name}”",
+      "path": { "actions": "Actions", "target": "Target", "roll": "Roll", "damage": "Damage", "done": "done" },
+      "tally": {
+        "criticalFailure": { "one": "{n} crit. failure", "few": "{n} crit. failures", "many": "{n} crit. failures", "other": "{n} crit. failures" },
+        "failure": { "one": "{n} failure", "few": "{n} failures", "many": "{n} failures", "other": "{n} failures" },
+        "success": { "one": "{n} success", "few": "{n} successes", "many": "{n} successes", "other": "{n} successes" },
+        "criticalSuccess": { "one": "{n} crit. success", "few": "{n} crit. successes", "many": "{n} crit. successes", "other": "{n} crit. successes" }
+      },
+      "damage": {
+        "none": "Mark: no damage",
+        "one": "Apply damage: {n}",
+        "many": "Apply damage: {n} targets",
+        "caption": "Damage before resistances and weaknesses:",
+        "line": "{name} — {degree}: {total} × {mult} = {result}"
+      },
       "outOfRange": "\"{name}\" is out of range ({d} ft > {r} ft): not applied.",
       "flatFailed": "\"{name}\": failed the flat check — the spell has no effect.",
       "awaitingRegion": "Waiting for the area to be placed",
@@ -35,6 +56,10 @@
       "multiplier": "damage ×{value}",
       "changed": "result changed after applying",
       "applied": "applied: {degree}",
+      "kept": "effect already active",
+      "aim": "Add your current targets",
+      "aimNone": "No target yet. Target a creature on the scene, then press the crosshair.",
+      "aimWarn": { "none": "No new targets: target them on the scene (T).", "far": "Some targets are out of range and were not added. GM: Alt to add anyway.", "flat": "The target is concealed and its flat check already failed. GM: Alt to add anyway.", "noEffect": "This does not affect the selected targets." },
       "rollSave": "Roll",
       "apply": "Apply",
       "applyAll": "Apply all",
@@ -83,6 +108,7 @@
       "visUntil": { "turn-end": "until end of turn", "next-turn-end": "until end of next turn", "attack": "until attack" },
       "stepZone": "zone: {what}",
       "applyDone": "Applied",
+      "applyDoneKept": "Applied; effect already active: {names}",
       "gmApplies": "The GM applies the effect",
       "zone": "Zone",
       "zonePending": "waiting to be created",
@@ -110,9 +136,9 @@
       },
       "reaction": {
         "hint": "Outcome: {before} → {after}",
-        "popup": "{item} ({actor}): {before} → {after}",
-        "popupHidden": "{item} ({actor}): reaction available",
-        "windowTitle": "Reaction"
+        "popup": "{actor}: reaction “{item}” to an attack ({attacker}). {before} → {after}",
+        "popupHidden": "{actor}: reaction “{item}” to an attack ({attacker})",
+        "someone": "unknown creature"
       }
     },
     "invis": {

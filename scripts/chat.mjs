@@ -8,9 +8,10 @@ import * as checks from "./checks.mjs";
 import * as cast from "./cast.mjs";
 import { visionActive, zoneCells } from "./vision.mjs";
 import { hintsView, hintList } from "./hints.mjs";
-import { whenHuman } from "./predicate.mjs";
+import { whenHuman, testPredicate } from "./predicate.mjs";
 import { isCounterGate } from "./hold.mjs";
-import { isActiveStep, activateOf, challengeSteps, derivedSelfOnly } from "./rules.mjs";
+import { markFar } from "./range.mjs";
+import { isActiveStep, activateOf, challengeSteps, allChallengeSteps, derivedSelfOnly } from "./rules.mjs";
 import { textOfMods } from "./inline-effect.mjs";
 
 const TEMPLATE = "modules/pf2e-automato/templates/chat-block.hbs";
@@ -62,6 +63,10 @@ const defaultEnv = () => ({
   metagame: { dcs: !!game.pf2e?.settings?.metagame?.dcs, results: !!game.pf2e?.settings?.metagame?.results },
   isActorPc: (uuid) => !!fromUuidSync(uuid)?.hasPlayerOwner,
   isPc: (key, use) => !!tokenDocOf(key, use)?.actor?.hasPlayerOwner,
+  activeGM: !!game.users?.activeGM,
+  tbTargets: !!S.get("useToolbeltTargetHelper"),
+  // имя атакующего: то же правило, что у pf2e для имён токенов
+  seesAttacker: (h) => !game.pf2e?.settings?.tokens?.nameVisibility || game.messages.get(h.attack)?.token?.playersCanSeeName !== false,
   isOwner: (key, use, user) => !!tokenDocOf(key, use)?.actor?.testUserPermission(user, "OWNER"),
   isActorOwner: (uuid, user) => !!fromUuidSync(uuid)?.testUserPermission?.(user, "OWNER"),
   statLabel: (s) => {
@@ -100,6 +105,38 @@ const planned = (off) => (a) => off || !(a.note && a.when);
 /** «Испуг 2»; value не задан у состояния со значением — «Испуг 1» (по умолчанию pf2e). */
 export const condText = (env, c) => { const v = c.value || (env.valued?.(c.slug) ? 1 : 0); return `${env.conditionLabel(c.slug)}${v ? ` ${v}` : ""}`; };
 
+/** Чистая: шаги для показа при известном числе действий n — подходящие, без служебного условия «за N действий»; число неизвестно — только сам вопрос о нём. */
+export function planByActions(steps, n, awaiting = false) {
+  const about = (w) => JSON.stringify(w).includes("cast:actions:");
+  return steps.flatMap((a) => {
+    const own = (a.when ?? []).filter(about);
+    if (!own.length) return [a];
+    if (n ? !testPredicate(own, new Set([`origin:item:cast:actions:${n}`])) : awaiting || !a.choose) return [];
+    const { when, ...rest } = a, others = when.filter((w) => !about(w));
+    return [others.length ? { ...rest, when: others } : rest];
+  });
+}
+
+/** Документ эффекта не переведён («Spell Effect: Frostbite») — называем по предмету карточки (он уже на языке игрока). */
+function effectName(name, env) {
+  const m = env.itemName && !/[а-яё]/i.test(name ?? "") && /^(?:(?:[A-Za-z]+ )?Effect|Stance):\s+(.+)$/.exec(name ?? "");
+  if (!m) return name;
+  // эффект назван не как сам предмет — хвост оставляем, иначе два разных эффекта одного предмета стали бы неразличимы
+  const [, base, qualifier] = /^(.*?)\s*(\(.*\))?$/.exec(m[1]);
+  const tail = sluggify(base) === env.itemSlug ? qualifier : `(${m[1]})`;
+  return env.t("chat.stepEffectOf", { name: env.itemName }) + (tail ? ` ${tail}` : "");
+}
+
+/** Чистая: строка пути «Действия → Цель → Бросок → Урон». Значение шага: пройден (bool) или null/undefined — у способности его нет.
+ *  null — ждать нечего (всё пройдено) или шаг всего один. */
+export function pathSteps({ actions, target, roll, damage }) {
+  const steps = Object.entries({ actions, target, roll, damage }).filter(([, done]) => done != null).map(([id, done]) => ({ id, done: !!done }));
+  const current = steps.find((s) => !s.done);
+  if (!current || steps.length < 2) return null;
+  current.current = true;
+  return steps;
+}
+
 export function stepText(a, env, defTo) {
   const t = env.t;
   if (a.note) return a.note;
@@ -121,7 +158,10 @@ export function stepText(a, env, defTo) {
   const to = { self: "Self", target: "Target", party: "Party", allies: "Allies", chosen: "Chosen" }[a.to ?? defTo] ?? "Target", rank = a.rank ? `[${t("chat.stepRank", { range: a.rank.min != null && a.rank.max != null ? (a.rank.min === a.rank.max ? a.rank.min : `${a.rank.min}–${a.rank.max}`) : a.rank.min != null ? `${a.rank.min}+` : `≤${a.rank.max}` })}] ` : "";
   const when = a.when ? ` [${t("chat.stepWhen", { when: whenHuman(a.when) })}]` : "", say = (key, what) => rank + t(`chat.${key}${to}`, { what, range: a.range }) + when;
   if (a.removeCondition) return say("stepRemove", env.conditionLabel(a.removeCondition.slug));
-  if (a.removeEffect) return say("stepRemove", t("chat.stepEffect", { name: a.removeEffect.uuid ? env.uuidName(a.removeEffect.uuid) ?? a.removeEffect.uuid : a.removeEffect.slug }));
+  if (a.removeEffect) {
+    const raw = a.removeEffect.uuid ? env.uuidName(a.removeEffect.uuid) ?? a.removeEffect.uuid : a.removeEffect.slug, own = effectName(raw, env);
+    return say("stepRemove", own === raw ? t("chat.stepEffect", { name: raw }) : own);
+  }
   if (a.extendEffect) return say("step", t(a.extendEffect.cast ? "chat.stepExtendCast" : a.extendEffect.chosen ? "chat.stepExtendChosen" : "chat.stepExtend", a.extendEffect));
   if (a.refundFocus) return say("step", t("chat.stepRefundFocus"));
   if (a.rollOption) return say("step", t(a.rollOption.value === false ? "chat.stepOptionOff" : "chat.stepOption", { option: a.rollOption.option }));
@@ -132,7 +172,7 @@ export function stepText(a, env, defTo) {
     : a.condition
     ? condText(env, a.condition)
     : a.effect?.mods ? textOfMods(a.effect.mods, { t })
-    : (env.uuidName(a.effect?.uuid) ?? a.effect?.uuid ?? "?") + (a.effect?.badge ? ` (${t(a.effect.badge === "decrement" ? "chat.stepBadgeDec" : "chat.stepBadge")})` : "");
+    : effectName(env.uuidName(a.effect?.uuid) ?? a.effect?.uuid ?? "?", env) + (a.effect?.badge ? ` (${t(a.effect.badge === "decrement" ? "chat.stepBadgeDec" : "chat.stepBadge")})` : "");
   return say("step", what);
 }
 
@@ -158,16 +198,20 @@ const vsLabel = (vs, env, showDc) => !vs ? "" : vs.dc != null ? (showDc ? env.t(
   : vs.defense === "ac" ? env.t("checks.ac") : env.statLabel(vs.defense ?? vs.against);
 
 const PLURALS = new Set(["one", "few", "many", "other"]);   // ключи в lang; zero/two (ar, cy…) -> other
-const pendingText = (n, env) => {
+const plural = (key, n, env) => {
   const cat = new Intl.PluralRules(env.lang).select(n);
-  return n ? env.t(`chat.pending.${PLURALS.has(cat) ? cat : "other"}`, { n }) : null;
+  return env.t(`${key}.${PLURALS.has(cat) ? cat : "other"}`, { n });
 };
+const pendingText = (n, env) => n ? plural("chat.pending", n, env) : null;
+// «3 крит. провала · 4 провала · 3 успеха» — по строкам с видимой степенью
+const tallyText = (rows, env) => [...DEGREES].map((d) => [d, rows.filter((r) => r.degree === d).length])
+  .filter(([, n]) => n).map(([d, n]) => plural(`chat.tally.${d}`, n, env)).join(" · ") || null;
 
 /** Чистая: (сообщение, пользователь[, env]) -> модель блока | null. env подменяет доступ к Foundry (тесты). */
 export function buildViewModel(message, user, env = null) {
   const use = message?.flags?.[MOD]?.use;
   if (!use?.rule) return null;
-  env ??= defaultEnv();
+  env = Object.assign(Object.create(env ?? defaultEnv()), { itemName: use.item?.name, itemSlug: use.slug });
   const t = env.t, rule = use.rule, on = rule.onUse ?? {}, state = use.state ?? {};
   const isGM = !!user.isGM;
   const canAct = isGM || authorId(message) === user.id;
@@ -198,15 +242,17 @@ export function buildViewModel(message, user, env = null) {
 
   const isUse = use.kind === "use", isRoll = use.kind === "roll";   // roll — бросок действия из листа: результат уже есть
   const hasState = ["zone", "area", "challenge", "apply", "derived", "macros"].some((k) => !isEmpty(state[k]));
-  // awaitingRegion — до проверки done: runUse ставит done и у расходника, ждущего область
+  // awaitingRegion — до проверки done: runUse ставит done, не дожидаясь области
+  const waitsArea = on.targets === "area" && !state.area && !state.zone;
   if (isUse && !hasState && state.awaitingActions) vm.awaitingRegion = t("chat.awaitingActions");   // та же строка-ожидание в блоке
-  else if (isUse && !hasState && state.awaitingRegion) vm.awaitingRegion = t("chat.awaitingRegion");
+  else if (isUse && !hasState && (state.awaitingRegion || waitsArea)) vm.awaitingRegion = t("chat.awaitingRegion");
   else if (isUse && !hasState && !state.done) {   // done ставит runUse (use.mjs)
-    const waitsArea = on.targets === "area" && !state.area && !state.zone;
-    if (waitsArea) vm.awaitingRegion = t("chat.awaitingRegion");
-    else if (on.zone || on.challenge || on.check || on.apply?.length || rule.macros?.length) {
+    if (on.zone || on.challenge || on.check || on.apply?.length || rule.macros?.length) {
       const ageMin = (env.now - (use.createdAt ?? env.now)) / 60000;
-      vm.waiting = { text: t("chat.waiting"), canResume: isGM && ageMin >= env.resumeMinutes };
+      // модуль сам бросает за цели-NPC: ведущему ждать некого (кроме зависшего — тогда «Дозапустить»)
+      const rolling = on.challenge && !on.check && env.mode("challenge") === "auto" && ageMin < env.resumeMinutes && !env.toolbelt && env.activeGM !== false
+        && (use.targets ?? []).some((x) => !x.far && !env.isPc?.(x.key, use));
+      vm.waiting = { text: t(!rolling ? "chat.waiting" : isGM ? "chat.rolling" : "chat.gmRolls"), canResume: isGM && ageMin >= env.resumeMinutes };
     }
   }
 
@@ -261,9 +307,9 @@ export function buildViewModel(message, user, env = null) {
         degree: r && seen ? DEGREES[r.degree] : "none",
         multiplier: m == null || !seen ? null : t("chat.multiplier", { value: m === 0.5 ? "½" : m }),
         changed: r?.changedAfterApply ? t("chat.changed") : null,
-        applied: ap && seen ? t("chat.applied", { degree: t(`chat.degree.${DEGREES[ap.degree]}`) }) : null,
+        applied: ap && seen ? ap.ops?.length && ap.ops.every((x) => x.op === "kept") ? t("chat.kept") : t("chat.applied", { degree: t(`chat.degree.${DEGREES[ap.degree]}`) }) : null,
         plan,
-        canRoll: !r && !immune && modeChallenge !== "off" && !(modeChallenge === "auto" && !state.challenge?.rollTried?.[key] && (ck ? env.isActorPc && !env.isActorPc(use.actor) : env.isPc && !env.isPc(key, use))) && ck?.roll !== "system" && (ck ? (isGM || env.isActorOwner(use.actor, user)) : !env.toolbelt && (isGM || env.isOwner(key, use, user))),
+        canRoll: !r && !immune && !state.awaitingActions && modeChallenge !== "off" && !(modeChallenge === "auto" && !state.challenge?.rollTried?.[key] && (ck ? env.isActorPc && !env.isActorPc(use.actor) : env.isPc && !env.isPc(key, use))) && ck?.roll !== "system" && (ck ? (isGM || env.isActorOwner(use.actor, user)) : !env.toolbelt && (isGM || env.isOwner(key, use, user))),
         canApply: isGM && !!r && !ap && !immune && !state.counter?.reverted && (effects(steps) || !!imm) && (modeApply === "button" || (modeApply === "auto" && (!!state.challenge?.autoTried?.[key] || deferred))),   // auto применяет сам; после попытки (сбой, «Отменить») кнопка возвращается
         canUndo: isGM && !!ap,
         waiting: !r && !immune,
@@ -272,7 +318,54 @@ export function buildViewModel(message, user, env = null) {
       };
     });
     const dcKnown = ck || !showDc ? null : use.dc ?? ch.dc?.value ?? null;
+    // урон по итогам наносится с карточки урона (builtin/basic-damage), а не шагами этого правила
+    const separate = !!(basicCh || ch.damageByDegree) && ![...(on.apply ?? []), ...allChallengeSteps(ch)].some((s) => s?.damage);
+    const applicable = rows.filter((r) => r.canApply).length, bulkApply = applicable > 1;
+    // главный бросок (крупная кнопка под таблицей): у игрока — единственный свой; у ведущего — NPC, которых модуль сам не бросает
+    // (один — он же, два и больше — «Бросить за всех»)
+    const mine = rows.filter((r) => r.canRoll);
+    const npc = isGM && !ck ? mine.filter((r) => !env.isPc?.(r.key, use)) : [];
+    const one = isGM ? (npc.length === 1 ? npc[0] : null) : mine.length === 1 ? mine[0] : null;
+    const rollMain = npc.length > 1 ? { key: "all", text: t("chat.rollAll") }
+      : one ? { key: one.key, text: t("chat.rollMain", { stat: [(ck ?? ch).statistic].flat().map(env.statLabel).join(" / ") }) } : null;
+    for (const r of mine) r.rollHere = r.key !== rollMain?.key;
+    // одна заливка: пока есть главный бросок, «применить» не залито
+    for (const r of rows) {
+      if (r.canApply) Object.assign(r, { main: !bulkApply && !rollMain, applyText: t(!bulkApply && separate ? "chat.applyEffects" : "chat.apply") });
+    }
+    // Toolbelt прячем, только если у каждой строки без итога есть свой путь: кнопка у имеющего право или бросок, который модуль действительно сделает
+    const moduleRolls = env.activeGM !== false && Number.isFinite(use.dc ?? ch.dc?.value);
+    const hasPath = (r) => {
+      if (state.awaitingActions) return false;
+      if (env.isPc?.(r.key, use)) return true;
+      return modeChallenge === "auto" && !state.challenge?.rollTried?.[r.key] ? moduleRolls : env.activeGM !== false;
+    };
+    const ownRolls = !ck && rows.length > 0 && modeChallenge !== "off" && !env.toolbelt && !use.targets?.some((x) => x.far) && rows.filter((r) => r.waiting).every(hasPath);
+    // своя мишень: добавить цель после сотворения (мишень Toolbelt правит только его список, наш снимок её не видит)
+    const canAim = canAct && !env.tbTargets && !env.toolbelt && saves.aimable(use, modeChallenge);
+    const noTarget = canAim && !!use.needsTarget && !rows.length && !use.targets?.length;
+    // строк нет и ни область, ни число действий не ждём (все иммунны, отсеяны when, цели не выбраны) — ждать нечего
+    if (!state.counter?.reverted && !allFar && (rows.length || noTarget || state.awaitingActions || ((state.awaitingRegion || waitsArea) && !state.area)) && modeChallenge !== "off" && !(env.toolbelt && !ck) && ck?.roll !== "system") {
+      const resolved = rows.length > 0 && rows.every((r) => !r.waiting);
+      vm.path = pathSteps({
+        actions: state.awaitingActions != null || message.flags?.[MOD]?.cast?.actions ? !state.awaitingActions : null,
+        target: !!(rows.length || state.area),
+        roll: resolved,
+        damage: separate && env.mode("damage") !== "off" ? !!state.basicDamage : null
+      })?.map((s) => ({ ...s, label: t(`chat.path.${s.id}`) }));
+    }
     vm.challenge = {
+      ownRolls: ownRolls || noTarget,   // кнопки Toolbelt на карточке прячем (chat.css .paf-tb-off)
+      keepTbRows: Object.values(state.challenge?.results ?? {}).some((r) => r.src === "toolbelt"),   // бросали через Toolbelt — в его строках переброс
+      keepTbAim: !!env.tbTargets,   // мишень Toolbelt — источник целей модуля
+      canAim,
+      rollMain,
+      bulkMain: !rollMain,
+      bulkApply,
+      bulkUndo: rows.filter((r) => r.canUndo).length > 1,
+      applyAllText: t(separate ? "chat.applyEffects" : "chat.applyAll"),
+      bulkTop: rows.length >= 5,
+      tally: rows.length >= 5 && resultsSeen ? tallyText(rows, env) : null,
       stat: ck ? (ck.vs ? t("checks.head", { stat: [ck.statistic].flat().map(env.statLabel).join(" / "), vs: vsLabel(ck.vs?.dc != null && checks.dcOverridden(use) ? { ...ck.vs, dc: use.dc } : ck.vs, env, showDc) }) : t("checks.headSelf", { stat: [ck.statistic].flat().map(env.statLabel).join(" / ") }))
         : t("chat.challenge", { stat: env.statLabel(ch.statistic) }),
       basic: basicCh ? t("chat.basic") : null,
@@ -280,16 +373,14 @@ export function buildViewModel(message, user, env = null) {
       dcUnknown: !ck && showDc && dcKnown == null ? t("chat.dcUnknown") : null,
       canSetDC: isGM && !allFar && (ck ? ck.vs?.dc != null : dcKnown == null) && isEmpty(state.challenge?.results),   // у проверки с фиксированной СЛ — ГМ правит её (Lingering Composition: СЛ по уровню существ)
       toolbelt: ck ? (rows.length || allFar || !(isUse || isRoll) ? null : t(isRoll ? "checks.noTargetRoll" : "checks.noTargets")) : env.toolbelt ? t("chat.challengeOff")
-        : use.needsTarget && !state.awaitingActions && !rows.length && !use.targets?.length ? t("checks.noTargets") : null,
+        : use.needsTarget && !state.awaitingActions && !rows.length && !use.targets?.length ? t(noTarget ? "chat.aimNone" : "checks.noTargets") : null,
       rows,
-      canApplyAll: rows.some((r) => r.canApply),
-      canUndoAll: rows.some((r) => r.canUndo),
-      pending: pendingText(rows.filter((r) => r.canApply).length, env),
+      pending: pendingText(applicable, env),
       waiting: deferred && isGM && rows.some((r) => r.canApply) ? rows.filter((r) => r.waiting).length || null : null,   // move в auto: ждём остальных бросков; «Применить всем» — явный выход
       // при скрытых итогах сводка и сворачивание выдали бы, что все прошли
       settled: resultsSeen && rows.length > 0 && rows.every((r) => r.settled),
       resolved: rows.every((r) => !r.waiting),   // у всех целей есть итог (или иммунитет): можно бросать урон — порядок «спасброски → урон» (damage-button.placeUnder)
-      summary: resultsSeen ? t("chat.summary", { applied: rows.filter((r) => state.challenge?.applied?.[r.key]).length }) : null
+      summary: resultsSeen && rows.length ? t("chat.summary", { applied: rows.filter((r) => state.challenge?.applied?.[r.key]).length }) : null
     };
     if (!rows.length && !isUse && !isRoll) vm.challenge = null;
   }
@@ -297,12 +388,16 @@ export function buildViewModel(message, user, env = null) {
   // onUse.apply (режим effect=button), только high
   if (on.apply?.length && use.confidence !== "low" && isUse) {
     const done = !isEmpty(state.apply);
-    const noneToApply = allFar && on.apply.every((a) => a.to === "target");   // шаги только на цели — применять нечего, кнопку не показываем
+    // у кого всё уже действовало от прежнего раза — «Применено» было бы неправдой (как в строках испытания)
+    const doneKeys = Object.keys(state.apply ?? {}), kept = doneKeys.filter((k) => state.apply[k].ops?.length && state.apply[k].ops.every((o) => o.op === "kept"));
+    const keptName = (k) => use.targets?.find((x) => x.key === k)?.name ?? (k === "self" ? env.uuidName(use.actor) : env.tokenName(k, use)) ?? k;
+    const noneToApply = on.apply.every((a) => a.note || (allFar && a.to === "target"));   // шаги только на цели — применять нечего, кнопку не показываем
     vm.useApply = {
-      plan: on.apply.filter(planned(env.mode("effect") === "off")).map((a) => stepText(a, env, "self")),
-      done: done ? t("chat.applyDone") : null,
+      plan: planByActions(on.apply, message.flags?.[MOD]?.cast?.actions, state.awaitingActions).filter(planned(env.mode("effect") === "off")).map((a) => stepText(a, env, "self")),
+      done: !done ? null : !kept.length ? t("chat.applyDone") : kept.length === doneKeys.length ? t("chat.kept") : t("chat.applyDoneKept", { names: kept.map(keptName).join(", ") }),
+      text: t(on.apply.some((a) => a.damage) ? "chat.applyUse" : "chat.applyEffects"),
       noTargets: !done && on.targets === "selected" && on.apply.some((a) => a.to === "target") && !(use.targets?.length) ? t("checks.noTargets") : null,
-      canApply: canAct && !done && !noneToApply && (on.targets !== "area" || !!state.area) && (env.mode("effect") === "button" || (env.mode("effect") === "auto" && !!state.done))   // по области — после размещения   // auto: после попытки (state.done) кнопка на случай сбоя
+      canApply: canAct && !done && !noneToApply && !state.awaitingActions && (on.targets !== "area" || !!state.area) && (env.mode("effect") === "button" || (env.mode("effect") === "auto" && !!state.done))   // по области — после размещения   // auto: после попытки (state.done) кнопка на случай сбоя
     };
   }
 
@@ -328,7 +423,7 @@ export function buildViewModel(message, user, env = null) {
     owed ||= key === "zone" || (!step?.damage && (step?.to ?? "self") !== "self");
   }
   if (use.src === "markup" && use.hints?.possible?.length && !state.counter?.reverted) owed = true;   // «возможные» последствия модуль не применяет вовсе
-  if (!isGM && owed) vm.gmApplies = t("chat.gmApplies");   // у ведущего — кнопки
+  if (!isGM && owed && !state.awaitingActions) vm.gmApplies = t("chat.gmApplies");   // у ведущего — кнопки
 
   if (isGM && use.src === "markup" && use.hints) {
     const hv = hintsView(use.hints, { condLabel: env.conditionLabel, degLabel: (d) => t(`chat.degree.${d}`).toLowerCase() });
@@ -352,11 +447,13 @@ export function buildReactionViewModel(message, user, env = null) {
   const item = env.uuidName(r.item) ?? r.item ?? "";
   const showDegrees = !!user.isGM || (env.metagame ?? { results: true }).results;
   const degree = (k) => t(`reactions.degree.${DEGREES[r[k]]}`);   // «попадание/промах», как в окне
+  const actor = r.actorName ?? env.uuidName(r.actor) ?? "";
+  const attacker = r.attackerName && (user.isGM || env.seesAttacker?.(r) !== false) ? r.attackerName : t("chat.reaction.someone");
   return {
     text: showDegrees ? t("chat.reaction.hint", { item, before: degree("before"), after: degree("after") }) : null,   // скрытые итоги: строки нет, кнопка говорит сама
     popup: showDegrees
-      ? t("chat.reaction.popup", { item, actor: r.actorName ?? env.uuidName(r.actor) ?? "", before: degree("before"), after: degree("after") })
-      : t("chat.reaction.popupHidden", { item, actor: r.actorName ?? env.uuidName(r.actor) ?? "" }),
+      ? t("chat.reaction.popup", { item, actor, attacker, before: degree("before"), after: degree("after") })
+      : t("chat.reaction.popupHidden", { item, actor, attacker }),
     canUse: !r.used && (r.state ?? "pending") === "pending" && (!!user.isGM || (!!r.actor && env.isActorOwner(r.actor, user)))
   };
 }
@@ -367,7 +464,7 @@ export function buildDamagedViewModel(message, user, env = null) {
   if (!h) return null;
   env ??= defaultEnv();
   return {
-    popup: env.t("builtin.damaged.popup", { item: h.itemName ?? env.uuidName(h.item) ?? "", actor: h.actorName ?? "", target: h.targetName ?? "" }),
+    popup: env.t(h.self ? "builtin.damaged.popupSelf" : "builtin.damaged.popup", { item: h.itemName ?? env.uuidName(h.item) ?? "", actor: h.actorName ?? "", target: h.targetName ?? "" }),
     canUse: h.state === "pending" && (!!user.isGM || (!!h.actor && env.isActorOwner(h.actor, user)))
   };
 }
@@ -382,6 +479,9 @@ async function renderBlock(message, html) {
   const showVm = vm && !vm.empty;
   // блок — прямой потомок .message-content, у шёпота реакции — внутри его карточки (.paf-sheet)
   const drop = () => root.querySelectorAll(":scope > .pf2e-automato, .paf-sheet > .pf2e-automato").forEach((el) => el.remove());
+  root.classList.toggle("paf-tb-off", !!vm?.challenge?.ownRolls);
+  root.classList.toggle("paf-tb-rows", !!vm?.challenge?.keepTbRows);
+  root.classList.toggle("paf-tb-aim", !!vm?.challenge?.keepTbAim);
   if (!showVm && !reaction) return void drop();
   template ??= await foundry.applications.handlebars.getTemplate(TEMPLATE);   // до ready() (F5) шаблона ещё нет
   drop();
@@ -442,6 +542,16 @@ async function onClick(ev, messageId) {
 async function dispatch(d, id) {
   switch (d.action) {
     case "roll-save": return rollSave(id, d.token);
+    case "aim": {
+      const use = game.messages.get(id)?.flags?.[MOD]?.use, force = game.user.isGM && !!game.keyboard?.isModifierActive?.("Alt");
+      const all = [...game.user.targets].map((x) => ({ uuid: x.document.uuid }));
+      const near = force ? all : markFar(all, use?.token ? fromUuidSync(use.token)?.object : null, use?.range ?? null).filter((x) => !x.far);
+      if (near.length < all.length) ui.notifications.warn(L("chat.aimWarn.far"));
+      if (all.length && !near.length) return null;
+      const res = await callGM("addTargets", id, near.map((x) => x.uuid), { force });
+      if (res?.result?.reason) ui.notifications.warn(L(`chat.aimWarn.${res.result.reason}`));
+      return res;
+    }
     case "apply": return callGM("applyByDegree", id, d.token || "all");
     case "undo": return callGM("undoApplied", id, d.token || "all");
     case "apply-use": return callGM("applyUse", id, d.token || undefined);
@@ -464,6 +574,7 @@ async function dispatch(d, id) {
 
 // PC — бросок своим клиентом (результат придёт из saving-throw-сообщения), остальные — через ГМа.
 async function rollSave(messageId, key) {
+  if (key === "all") return callGM("rollSaveFor", messageId, key);   // «Бросить за всех»: только ведущему (права rollSaveFor)
   const message = game.messages.get(messageId);
   const use = message?.flags?.[MOD]?.use;
   const tokenDoc = use && tokenDocOf(key, use);

@@ -5,6 +5,9 @@
       "use": "Use: {name}",
       "skip": "Skip",
       "used": "Used: the outcome of this attack was recalculated.",
+      "windowTitle": "Reaction",
+      "windowNote": "The buttons stay in chat.",
+      "unknown": "unknown creature",
       "spent": "The reaction is already spent this round.",
       "forbidden": "An effect forbids using reactions.",
       "encumbered": "Nimble Dodge is unavailable while encumbered.",
@@ -19,7 +22,7 @@
       },
       "leave": {
         "hint": "<p><b>Foe moving away</b>: {source} is trying to move out of {holder}'s reach. Reaction: @UUID[{item}]. The player moves the token themselves.</p>",
-        "popup": "{item} ({actor}): {target} is leaving your reach",
+        "popup": "{actor}: {target} is leaving your reach. Use the \"{item}\" reaction?",
         "cannot": "No permission for this actor, or the item is gone.",
         "blocked": "\"{name}\" can't be used right now (reaction spent, not raging, etc.)."
       }

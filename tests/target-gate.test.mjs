@@ -6,7 +6,7 @@ let alt = false, limits = "auto", warns = [];
 globalThis.game = {
   user: { id: "u", targets: new Set() }, combat: null, combats: [], time: { worldTime: 0 }, messages: { contents: [] },
   keyboard: { isModifierActive: (k) => k === "Alt" && alt },
-  settings: { get: (_m, k) => (k === "mode.limits" ? limits : undefined) },
+  settings: { get: (_m, k) => (k === "mode.target" ? limits : undefined) },
   modules: { get: () => null },
   i18n: { lang: "ru", localize: (k) => k, format: (k, v) => `${k} ${v.name}`, has: () => false }
 };
@@ -251,4 +251,12 @@ test("libWrapper: регистрируются обе обёртки; сбой c
   }
   game.modules.get = () => null;
   delete globalThis.libWrapper;
+});
+
+test("mode.target=button: предупреждает один раз на сотворение и не запрещает; лимиты от него не зависят", () => {
+  const i = flagged(item("action", {}, "warn-only"));
+  limits = "button";
+  assert.equal(blocked(actor, i), false);
+  assert.equal(targetBlocked(actor, i), false);
+  assert.deepEqual(warns, ["PF2E_AUTOMATO.builtin.limit.noTargetWarn Страх"]);
 });

@@ -242,6 +242,7 @@ async function useStrike(message) {
 }
 
 defineHint("strike", {
+  other: (h) => h.target,
   accepts: (m) => m.flags?.[MOD]?.builtin === "reactive-strike",   // тот же флаг у «эффекта Удара» (strike-effects.mjs)
   popup: (m) => { const d = dataOf(m); return L(d.leave ? "reactions.leave.popup" : "builtin.reactive.popup", { item: d.itemName, actor: d.actorName, target: d.targetName }); },
   use: useStrike,

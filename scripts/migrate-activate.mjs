@@ -1,7 +1,7 @@
 // Перезапись мировых данных cast -> activate (plan-activate.md §6). Хук ready под активным ГМ; повтор безопасен (нет cast — нет работы).
 // id записей и флаг счётчика uses не трогаются. Компендиумы мира и незагруженные акторы не мигрируются: рантайм читает оба ключа.
 import { MOD, isActiveGM, whenSettled, forcedReplace, flagPath } from "./util.mjs";
-import { S } from "./settings.mjs";
+import { S, splitModes } from "./settings.mjs";
 
 const isObj = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
 
@@ -52,6 +52,7 @@ export async function migrateWorld() {
 export function init() {
   Hooks.once("ready", async () => {
     await whenSettled();
+    if (isActiveGM()) await splitModes().catch((e) => console.error(`${MOD} | split modes`, e));
     if (isActiveGM()) await migrateWorld().catch((e) => console.error(`${MOD} | migrate activate`, e));
   });
 }

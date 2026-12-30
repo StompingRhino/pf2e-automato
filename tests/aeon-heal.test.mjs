@@ -73,5 +73,5 @@ test("onTime с 0 ПЗ: снимает «При смерти» и «Без со�
 });
 
 test("хук часов подключён", () => {
-  assert.match(readFileSync(new URL("../scripts/builtin/index.mjs", import.meta.url), "utf8"), /Hooks\.on\("updateWorldTime", gmMacro\("aeon-heal", \(now, dt\) => aeonHeal\.onTime\(now, dt\)\)\)/);
+  assert.match(readFileSync(new URL("../scripts/builtin/index.mjs", import.meta.url), "utf8"), /Hooks\.on\("updateWorldTime", \(now, dt\) => \{ if \(isActiveGM\(\) && modeOf\("healTime"\) !== "off"\) aeonHeal\.onTime\(now, dt\)/);
 });

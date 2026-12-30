@@ -17,6 +17,8 @@ import { combatOf, recipients, whisper, paHas } from "./lib.mjs";
 import { slugOf, limitEntry, freqEntry, resolveRule } from "../rules.mjs";
 import { strikeLinked } from "../strike-link.mjs";
 import { actionChoices } from "./variable-cast.mjs";
+import { targetsCreature } from "./lib.mjs";
+export { targetsCreature };
 import { usesLeft, withUse, tracksFor, clock } from "../cast.mjs";
 import { familiarsOf, familiarToken } from "../familiar.mjs";
 import { AURA_SLUG } from "./kinetic-aura.mjs";
@@ -301,16 +303,6 @@ export function onPreUpdateItem(item, changes, options) {
 export const grantPass = (actor, item, until = Date.now() + PASS_MS) => passes.set(key(actor, item), until);
 const takePass = (actor, item) => { const k = key(actor, item), t = passes.get(k); passes.delete(k); return t > Date.now(); };
 
-// Что в тексте цели называет не саму цель: «оружие в руках согласного существа», «заклинание спровоцировавшего», пояснения в скобках
-const NOT_THE_TARGET = [
-  /^((the|one|1) )?(beneficial |triggering )?spell\b.*/, /^заклинани.*/, /\([^)]*\)/g,
-  /(wielded|worn|held|carried|attended|possessed) by [^,.;]*/g, /that a [\w ]*creature is holding/g, /in another creature's possession/g, /you(['’]re| are)? (wielding|holding|hold|built)\b/g, /roughly the size of a creature/g,
-  /(удержива|используе|используем|носим)[а-яё]* [^,.;]*/g, /котор[а-яё]+ (вы )?(держ|нос|влад|использу)[^,.;]*/g, /(надет[а-яё]* на|в распоряжении) [^,.;]*/g
-];
-const CREATURE = /creature|\ball(y|ies)\b|\benem(y|ies)\b|\bfoes?\b|humanoid|undead|animal|corpse|companion|eidolon|familiar|thrall|zombie|minion|prey\b|\bliving\b|\bdead\b|\btargets?\b|\byou(rself)?\b|существ|союзник|противник|(?<![а-яё])враг|гуманоид|нежит|животн|труп|спутник|эйдолон|фамильяр|прислужник|зомби|звер[ьяе]|добыч|мертв|умерш|(?<![а-яё])(вы|вас|себя)(?![а-яё])/;
-/** Чистая: поле «Цель» заклинания (en/ru) называет существо; «creature or object» — да, дверь, камень, область, «1 minute» — нет. */
-export const targetsCreature = (value) => CREATURE.test(NOT_THE_TARGET.reduce((t, re) => t.replace(re, ""), String(value ?? "").trim().toLowerCase()));
-
 // «сотворить на себя» по тексту предмета: предложение со ссылкой на это заклинание
 const SELF = /\bon (yourself|you(?![’'\w]))|\bgains? the (effects|benefits) of\b|\btarget(ing)? only yourself\b|на (себя|вас)(?![а-яё])|получаете (эффект|преимуществ)/i;
 /** Чистая: активация предмета творит это заклинание на самого владельца. */
@@ -354,19 +346,27 @@ function noTarget(actor, item, onUse) {
   return needsTarget(item, onUse ?? res?.rule?.onUse, { linked: !!(item.actor && strikeLinked(item)), source: res?.source });
 }
 
-/** true — нет нужной цели (предупреждение показано). Alt и mode.limits=off пропускают. name — как на листе. */
+let warned = {};   // последнее предупреждение «без цели»: одно сотворение проходит через несколько проверок
+/** true — нет нужной цели, использовать нельзя (предупреждение показано). Alt и mode.target=off пропускают, button — только предупреждает. name — как на листе. */
 export function targetBlocked(actor, item, onUse, name = item?.name) {
-  if (altHeld() || modeOf("limits") === "off") return false;
+  const mode = modeOf("target");
+  if (altHeld() || mode === "off") return false;
   try { if (!noTarget(actor, item, onUse)) return false; } catch (e) { console.warn(`${MOD} | target-gate`, e); return false; }
+  if (mode === "button") {
+    const k = key(actor, item), now = Date.now();
+    if (warned.k !== k || now - warned.at > 2000) ui.notifications.warn(L("builtin.limit.noTargetWarn", { name }));
+    warned = { k, at: now };
+    return false;
+  }
   ui.notifications.warn(L("builtin.limit.noTarget", { name }));
   return true;
 }
 
 /** true — действие блокировано (предупреждение показано). */
 export function blocked(actor, item, name = item?.name) {
-  if (skips.get(key(actor, item)) || altHeld() || modeOf("limits") === "off") return false;
+  if (skips.get(key(actor, item)) || altHeld()) return false;
   let why = null;
-  try { why = check(actor, item); } catch (e) { console.warn(`${MOD} | use-limits`, e); }
+  if (modeOf("limits") !== "off") try { why = check(actor, item); } catch (e) { console.warn(`${MOD} | use-limits`, e); }
   if (why) ui.notifications.warn(L(`builtin.limit.${why.reason}`, { name, ...why.vars }));   // названия — как на листе (перевод)
   return !!why || targetBlocked(actor, item, undefined, name);
 }

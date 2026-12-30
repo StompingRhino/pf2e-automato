@@ -11,7 +11,7 @@ import { EXTERNAL, toolbeltTargetHelper } from "./compat.mjs";
 import { applyPersistent } from "./apply.mjs";
 import * as saves from "./saves.mjs";
 import { isCheck, hasImmunity } from "./checks.mjs";
-import { asking } from "./builtin/variable-cast.mjs";
+import { asking, pendingActions } from "./builtin/variable-cast.mjs";
 import { maneuversOf } from "./builtin/maneuver.mjs";
 import { castOrigin, itemSlug, paHas } from "./builtin/lib.mjs";
 import { kindOf } from "./builtin/spellshape.mjs";
@@ -79,10 +79,10 @@ export const dealtBy = (use) => (use?.state?.yielded ? new Set() : ruleFormulas(
 /**
  * Чистая: скрывать ли системную кнопку «Урон/Лечение» заклинания pf2e (SEL.spellDamage) — когда правило само наносит
  * прямой урон/лечение по карточке (onUse.apply при effect!=off или byDegree challenge/check при challenge/apply!=off;
- * НЕ триггеры зоны/событий и НЕ чистый persistent) либо встроенный spirit-link переносит ПЗ сам.
+ * НЕ события и НЕ чистый persistent; триггеры зоны — только если при сотворении испытания нет: весь урон наносит зона) либо встроенный spirit-link переносит ПЗ сам.
  * У заклинаний с вариантами лечения/урона (Lay on Hands) сверяем вид кнопки pf2e (healing vs damage).
  */
-export function hidesSpellDamage(use, item, { effect = "auto", challenge = "auto", apply = "auto", macro = "auto" } = {}, { cast = true, spiritYielded = false } = {}) {
+export function hidesSpellDamage(use, item, { effect = "auto", challenge = "auto", apply = "auto", macro = "auto", zone = "auto" } = {}, { cast = true, spiritYielded = false } = {}) {
   if (cast && macro !== "off" && !spiritYielded && itemSlug(item) === SPIRIT_LINK) return true;
   if (!use?.rule?.onUse || use.state?.yielded) return false;
   const u = use.rule.onUse;
@@ -91,7 +91,11 @@ export function hidesSpellDamage(use, item, { effect = "auto", challenge = "auto
     ...(challenge !== "off" && apply !== "off" ? [
       ...(u.challenge?.basic && u.challenge?.damage?.formula ? [{ damage: u.challenge.damage }] : []),
       ...Object.values(u.challenge?.byDegree ?? {}).flat(),
-      ...Object.values(u.check?.byDegree ?? {}).flat()
+      ...Object.values(u.check?.byDegree ?? {}).flat(),
+      ...(zone !== "off" && !u.challenge && !u.check ? (u.zone?.triggers ?? []).flatMap((t) => [
+        ...(t.challenge?.damage?.formula ? [{ damage: t.challenge.damage }] : []),
+        ...Object.values(t.challenge?.byDegree ?? {}).flat()
+      ]) : [])
     ] : [])
   ].filter((s) => s?.damage?.formula);
   if (!steps.length) return false;
@@ -277,7 +281,7 @@ function rowKeys(use) {
 export async function quenchChecks(message, html) {
   const use = message.flags?.[MOD]?.use, on = use?.rule?.onUse, ch = on?.challenge ?? on?.check;
   const links = ch ? [...html.querySelectorAll("a.inline-check[data-pf2-check]")].filter((a) => !a.closest(".pf2e-automato")) : [];
-  if (!links.length) return;
+  if (!links.length || modeOf("links") === "off") return;
   const rows = rowKeys(use);
   const targets = (await saves.challengeTargets(message)).filter(({ key, token }) => rows.has(key) && token?.actor
     && (use.state?.challenge?.results?.[key] || !(ch.immunity && hasImmunity(token.actor, ch.immunity, use.actor)))).length;
@@ -296,9 +300,10 @@ export async function quenchChecks(message, html) {
  *  урон (свой и системный у заклинания) скрыт: одна кнопка в один момент, «спасброски → урон». */
 export function placeUnder(html, anchor) {
   const box = html.querySelector(".paf-damage-box");
-  if (box && anchor) anchor.after(box);
+  const at = anchor?.nextElementSibling?.matches?.(".paf-path") ? anchor.nextElementSibling : anchor;   // строка пути — над кнопкой урона
+  if (box && anchor) at.after(box);
   const sys = html.querySelector(SEL.spellDamage)?.closest(".spell-button");   // системная «Бросить урон» заклинания — тоже под спасброски
-  if (sys && anchor) anchor.after(sys);
+  if (sys && anchor) at.after(sys);
   // шаг спасбросков пройден (у всех целей итог) — кнопка спасброска pf2e больше не нужна; пока ждём — через неё бросают вручную / Toolbelt
   if (anchor?.dataset?.resolved === "true" && Number(anchor.dataset.rows) > 0) for (const b of html.querySelectorAll(SEL.spellSave)) b.hidden = true;
   if (anchor?.dataset?.resolved !== "false") return;
@@ -392,7 +397,9 @@ function bind(message, html) {
   if (USE_TYPES.has(ctxType) && hidesSpellDamage(use, message.item, { ...dealModes(), macro: modeOf("macro") }, { cast: kindOf(castOrigin(message)) === "cast", spiritYielded: paHas(SPIRIT_LINK) })) {
     for (const b of html.querySelectorAll(SEL.spellDamage)) b.hidden = true;
   }
+  if (pendingActions(message)) for (const a of html.querySelectorAll(`${SEL.damageRoll}, ${SEL.effectArea}`)) dim(a, L("chat.chooseFirst"), false, false);   // у всех: урон и область — после числа действий
   if (!message.item || !message.actor?.isOwner || !USE_TYPES.has(ctxType) || isCounterGate(message)) return;   // удержано/сорвано контрзаклинанием: кнопок «Урон»/«Разместить» нет
+  if (pendingActions(message)) return;   // сначала число действий: системные кнопки скрывает variable-cast, своих не добавляем
   const card = html.querySelector(".chat-card");
   placeAreaButton(html, card, message.item);
   attackOrder(message, html);

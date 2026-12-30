@@ -17,6 +17,7 @@ import { afflictionStep, afflictionUndo, afflictionUnmake, afflictionRestore } f
 import { coatStep, coatArm, coatUnarm, coatUnmake } from "./coat.mjs";
 import * as hold from "./hold.mjs";
 import { floorOf, unchecked } from "./condition-hold.mjs";
+import { shouldRestore } from "./sight-gate.mjs";
 import * as sustain from "./sustain.mjs";
 
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -177,10 +178,10 @@ export function applyCondition(actor, spec /* {slug,value,policy,duration?} */, 
     const existing = meta.source === "zone" || meta.source === "affliction" ? null : actor.itemTypes.condition.find((c) => c.slug === slug && !c.isLocked && !c.grantedBy);   // выданное обёрткой-сроком не повышаем: истечёт вместе с чужим значением
     if (existing) {
       const cur = existing._source?.system?.value?.value ?? existing.system?.value?.value ?? null;
-      if (cur === null) return { op: "skipped" };   // не valued
+      if (cur === null) return { op: "skipped", reason: "present" };   // не valued
       const want = spec.value ?? 1;
       const next = policy === "add" ? cur + want : want;
-      if (next <= cur) return { op: "skipped" };
+      if (next <= cur) return { op: "skipped", reason: "present" };
       await CM.updateConditionValue(existing.id, actor, next);
       return { op: "raised", item: existing, prev: cur };
     }
@@ -450,7 +451,22 @@ export async function whenOptions({ use, message, selfActor, targetDoc, originIt
 }
 const whenPasses = (when, opts) => (globalThis.game?.pf2e?.Predicate?.test ? game.pf2e.Predicate.test(when, opts) : testPredicate(when, opts));
 
-/** ctx: { originActor, originToken, originItem (документы), rollOptions?, target (TokenDocument)?, roll?: {total, degreeOfSuccess} — pf2e по нему сам выбирает вариант ChoiceSet по исходу } */
+const IMMUNITY = /(^|-)immunity(-|$)/;
+/**
+ * Чистая: сменить ли висящий эффект новым от нового сотворения (PF2e Duplicate Effects: действует больший круг, при равном — более новый).
+ * Нет: та же карточка, эффект сильнее (круг; у предметов — уровень предмета meta.tier: у зелий разных ступеней эффект один), бессрочный той же силы (менять нечего),
+ * Поддержание (срок ведёт якорь), зона, выданное другим предметом, иммунитет (его срок идёт от первого раза).
+ */
+export function renews(old, data, meta) {
+  const was = metaOf(old);
+  if (!meta.message || was?.message === meta.message || was?.sustainOf || meta.sustainOf || was?.source === "zone" || old.grantedBy) return false;
+  if (old.isExpired) return true;   // срок вышел, а документ остался (removeExpiredEffects выключен)
+  if (IMMUNITY.test(data.system?.slug ?? "")) return false;
+  const tiers = [was?.tier, meta.tier], [a, b] = tiers.every(Number.isFinite) ? tiers : [old, data].map((x) => x?.system?.level?.value ?? 0);
+  return a === b ? !!ROUNDS_IN[data.system?.duration?.unit] : a < b;
+}
+
+/** ctx: { renew? — повтор другим сотворением обновляет висящий эффект (шаги правил), originActor, originToken, originItem (документы), rollOptions?, target (TokenDocument)?, roll?: {total, degreeOfSuccess} — pf2e по нему сам выбирает вариант ChoiceSet по исходу } */
 export function applyEffect(actor, spec /* {uuid, badge?} */, meta = {}, ctx = {}) {
   return queue(`actor:${actor.uuid}`, async () => {
     // badge:"decrement": значок существующего эффекта −1; на минимуме эффект снимается (откат возвращает его из data); нет эффекта — шаг пропущен, копия не создаётся
@@ -494,8 +510,11 @@ export function applyEffect(actor, spec /* {uuid, badge?} */, meta = {}, ctx = {
     if (ctx.markUuid && !(meta.key && findByKey(actor, meta.key))) for (const e of actor.itemTypes.effect.filter((i) => hasEffect({ items: [i] }, spec.uuid, ctx.originActor?.uuid, null, ctx.markUuid))) await e.delete();
     const own = spec.duration?.of === "target";   // срок считает ход самого получателя (метка «до конца вашего хода»): автор эффекта — получатель, иначе pf2e отсчитает ход заклинателя
     // у own автор срока — получатель, у всех меток он один: различаем по meta.by (метка Убежища привязана к защищённому, второй защищённый ставит свою)
-    if (own ? (meta.key && findByKey(actor, meta.key)) || actor.items.some((i) => i.type === "effect" && i._stats?.compendiumSource === spec.uuid && i.system?.context?.origin?.actor === actor.uuid && (metaOf(i)?.by ?? null) === (meta.by ?? null))
-      : hasEffect(actor, spec.uuid, ctx.originActor?.uuid, meta.key, ctx.markUuid)) return { op: "skipped" };
+    const mine = !!(meta.key && findByKey(actor, meta.key));
+    let present = own ? actor.items.filter((i) => i.type === "effect" && i._stats?.compendiumSource === spec.uuid && i.system?.context?.origin?.actor === actor.uuid && (metaOf(i)?.by ?? null) === (meta.by ?? null))
+      : actor.items.filter((i) => hasEffect({ items: [i] }, spec.uuid, ctx.originActor?.uuid, null, ctx.markUuid));
+    if (mine) return { op: "skipped" };
+    if (present.length && !ctx.renew) return { op: "skipped", reason: "present" };
     const data = src.toObject();
     delete data._id;
     data._stats = { ...data._stats, compendiumSource: spec.uuid };
@@ -519,14 +538,76 @@ export function applyEffect(actor, spec /* {uuid, badge?} */, meta = {}, ctx = {
       const d = spec.duration, value = typeof d.value === "string" ? (await new Roll(d.value).evaluate()).total : d.value;
       data.system.duration = { ...data.system.duration, value, unit: d.unit, expiry: d.expiry ?? data.system.duration?.expiry ?? null };
     }
+    const taken = () => present.length && !present.every((i) => renews(i, data, meta));
+    // эффект на выбранное оружие: другое оружие — другой эффект, он встаёт рядом (Рунное оружие на второй меч)
+    const armRule = present.length ? (data.system.rules ?? []).findIndex((r) => r.key === "ChoiceSet" && (r.choices?.ownedItems || r.choices?.attacks)) : -1;
+    if (armRule < 0 && taken()) return { op: "skipped", reason: "present" };
     // метка TokenMark: без uuid pf2e берёт цель/запрос у ГМа (pf2e.mjs TokenMarkRuleElement.preCreate) — подставляем выбранного автором врага
     if (ctx.markUuid) for (const r of data.system.rules ?? []) if (r.key === "TokenMark" && !r.uuid) r.uuid = ctx.markUuid;
     if (ctx.choice != null) { const cs = (data.system.rules ?? []).find((r) => r.key === "ChoiceSet" && r.selection == null); if (cs) cs.selection = ctx.choice; }
     if (!(await chooseChoices(actor, data, ctx.chooser))) { notify("apply.noChoice", { name: data.name }); return { op: "skipped" }; }
+    if (armRule >= 0) {
+      const sel = (x) => JSON.stringify(x.system.rules?.[armRule]?.selection ?? null), mineSel = sel(data);
+      if (mineSel !== "null") present = present.filter((i) => sel(i) === mineSel);
+      if (mineSel === "null" || taken()) return { op: "skipped", reason: "present" };
+    }
+    dressArmed(actor, data);
     withMeta(data, meta);
-    const [item] = await actor.createEmbeddedDocuments("Item", [data]);
-    return item ? { op: "created", item } : { op: "skipped" };   // pf2e выкинул документ (иммунитет, отмена метки)
+    const was = [];   // прежний эффект — в журнал: откат нового сотворения его вернёт. undo:true — смена, а не «снятие эффекта» для events.onItem
+    for (const i of present) {
+      const d = i.toObject(), temp = tempOf(actor, i.id);
+      if (temp != null) d.tempHp = temp;
+      await i.delete({ [MOD]: { undo: true } });
+      if (actor.items.some((x) => x.id === i.id)) return { op: "skipped", reason: "present" };   // onDelete:"restrict" — pf2e молча отменил удаление
+      was.push(d);
+    }
+    let item = null;
+    try { [item] = await actor.createEmbeddedDocuments("Item", [data]); }
+    finally { if (!item && was.length) await restoreEffects(actor, was); }
+    return item ? { op: "created", item, ...(was.length && { data: was }) } : { op: "skipped" };   // pf2e выкинул документ (иммунитет, отмена метки)
   });
+}
+
+/**
+ * Эффект на выбранное оружие, правка данных до создания:
+ * — счётчик 10 у серебряной мази и Cold Iron Blanch считает боеприпасы; на оружии без них он лишь мешает снять эффект правым кликом;
+ * — на фишке pf2e показывает один значок на картинку (appliedEffects): второму такому эффекту даём картинку его оружия.
+ */
+function dressArmed(actor, data) {
+  const rules = data.system.rules ?? [], sel = rules.find((r) => r.key === "ChoiceSet" && r.choices?.ownedItems)?.selection;
+  const weapon = sel ? actor.items.find((i) => i.id === sel && i.type === "weapon") : null;
+  if (!weapon) return;
+  if (data.system.badge?.type === "counter" && !weapon.system?.expend && rules.some((r) => r.key === "AdjustStrike" && r.property === "materials")) data.system.badge = null;
+  if (weapon.img && actor.items.some((i) => i.type === "effect" && i.img === data.img && !i.system.rules?.some((r) => r.key === "ChoiceSet" && r.selection === sel))) data.img = weapon.img;
+}
+
+/** Временные ПЗ актёра, если их дал этот эффект; иначе null (их удаление эффекта не тронет). */
+function tempOf(actor, id) {
+  const hp = actor._source?.system?.attributes?.hp;
+  return hp && (hp.tempSource ?? hp.tempsource) === id ? Number(hp.temp) || 0 : null;
+}
+
+/**
+ * Вернуть снятые сменой эффекты: id прежний (на него ссылается журнал карточки-источника) и отсчёт прежний (при создании pf2e ставит system.start «сейчас»).
+ * Карточку-источник тем временем откатили — не возвращаем. Временные ПЗ: сколько оставалось (data.tempHp), но не больше max — правило TempHP выдало бы их заново
+ * полностью, причём отдельной правкой после создания, поэтому на время создания оно выключено.
+ */
+async function restoreEffects(actor, datas, max = Infinity) {
+  for (const { tempHp, ...src } of datas) {
+    const data = foundry.utils.deepClone(src), msg = data.flags?.[MOD]?.meta?.message;
+    const card = msg ? game.messages?.get(msg)?.flags?.[MOD]?.use?.state ?? null : null;
+    if (actor.items.some((i) => i.id === data._id) || !shouldRestore({ card, uuid: `${actor.uuid}.Item.${data._id}` })) continue;
+    delete data.flags?.pf2e?.itemGrants;   // выданное ушло вместе с эффектом: GrantItem выдаст заново
+    const mute = (data.system.rules ?? []).filter((r) => r.key === "TempHP");
+    for (const r of mute) r.events = { ...r.events, onCreate: false };
+    const [item] = await actor.createEmbeddedDocuments("Item", [data], { keepId: true, [MOD]: { undo: true } });
+    if (!item) continue;
+    // у ChoiceSet/GrantItem pf2e дописывает правила при создании: возвращаем только events у TempHP
+    const rules = mute.length && item.toObject().system.rules.map((r, n) => (r.key === "TempHP" ? { ...r, events: src.system.rules[n]?.events } : r));
+    if (src.system?.start || rules) await item.update({ ...(src.system.start && { "system.start": src.system.start }), ...(rules && { "system.rules": rules }) });
+    const temp = Math.min(tempHp ?? 0, max);
+    if (temp > 0) await actor.update({ "system.attributes.hp.temp": temp, "system.attributes.hp.tempSource": item.id }, { diff: false });   // diff: обнуление от удаления нового эффекта могло ещё не дойти
+  }
 }
 
 /** ChoiceSet без выбора (напр. оружие для Рунного оружия): варианты считает pf2e на временном предмете (без окна),
@@ -706,6 +787,7 @@ export async function applyOps(message, tokenKey, steps, ctx = {}) {
     const meta = {
       key: `${message.id}:${step.to === "self" ? selfKey : step.to === "target" ? tokenKey : `grp.${actor.uuid}`}:${stepKey}`,
       rank: ectx.castRank,
+      ...(ectx.castRank == null && originItem?.isOfType?.("physical") && { tier: originItem.system.level?.value ?? 0 }),   // сила эффекта предмета — для renews
       source: scope, message: message.id, region: ctx.region?.uuid ?? null,
       origin: use.item?.uuid ?? null, by: guardUuid ?? selfActor?.uuid ?? null
     };
@@ -841,7 +923,7 @@ export async function applyOps(message, tokenKey, steps, ctx = {}) {
       : step.extendEffect ? await extendEffect(actor, step.extendEffect.cast ? { ...step.extendEffect, message: use.state?.castMessage } : step.extendEffect.chosen ? { ...step.extendEffect, effect: picks.effect } : step.extendEffect, meta)
       : step.rollOption ? await setRollOption(actor, step.rollOption)
       : step.effect.mods ? await applyInlineEffect(actor, { ...step.effect, duration: step.duration }, meta, { ...ectx, target: tgt })
-      : await applyEffect(actor, step.duration ? { ...step.effect, duration: step.duration } : step.effect, meta, { ...ectx, markUuid, choice: step.choice, target: tgt });
+      : await applyEffect(actor, step.duration ? { ...step.effect, duration: step.duration } : step.effect, meta, { ...ectx, renew: true, markUuid, choice: step.choice, target: tgt });
     if (step.escape && r.op === "created") {   // жертва вправе освободиться проверкой: шёпот с кнопками (вторичен — сбой не должен терять ops)
       try {
         let spellDc = null, statDc = null;
@@ -853,6 +935,7 @@ export async function applyOps(message, tokenKey, steps, ctx = {}) {
       } catch (e) { console.error(`${MOD} | escape`, e); }
     }
     if (r.reason === "vision") ops.push({ op: "vis", skipped: "marks", key: meta.key });   // видимость — метками: строка отработана
+    else if (r.reason === "present") { if (!doneOps.length) ops.push({ op: "kept", key: meta.key }); }   // уже действует от прежнего раза: строка отработана, иначе «Применить» жмётся впустую; повтор этой же строки журнал не пополняет
     else if (r.op !== "skipped" && r.op !== "pending") ops.push({ op: r.op, ...(r.item && { item: r.item.uuid }), ...((r.data || r.domain || r.slug) && { actor: actor.uuid }), ...(r.slug && { slug: r.slug }), ...(r.data && { data: r.data }), ...(r.domain && { domain: r.domain, option: r.option }), ...(r.prev != null && { prev: r.prev }), ...(r.key && { key: r.key }), ...(r.prolonged && { prolonged: true }) });
     // первый выполненный шаг sustain:true создаёт якорь на авторе — отдельной операцией журнала (откат последней привязки убирает якорь)
     if (meta.sustainOf && r.op === "created") {
@@ -947,7 +1030,7 @@ async function undoOpsInner(message, tokenKey) {
       }
       if (o.op === "reactionSpent" || o.op === "slotExpended") { if (await undoSpent(o)) undone++; continue; }
       if (o.op === "hold") { if (o.prev) await hold.restore(game.messages.get(o.msg), o.prev); continue; }   // атака снова ждёт: карточку можно применить заново
-      if ((o.op === "vis" && o.skipped) || o.op === "chose" || o.op === "damaged" || o.op === "noted" || (o.op === "moved" && o.skipped)) continue;   // выбор отменять нечем; урон pf2e откатывает своей карточкой
+      if ((o.op === "vis" && o.skipped) || o.op === "kept" || o.op === "chose" || o.op === "damaged" || o.op === "noted" || (o.op === "moved" && o.skipped)) continue;   // выбор отменять нечем; урон pf2e откатывает своей карточкой
       if (o.op === "moved") {   // позиция возвращается, только если токен всё ещё там, куда его сдвинули
         if (await undoMove(await fromUuid(o.token), o)) undone++; else notify("moveSkip.undone", { target: (await fromUuid(o.token))?.name ?? "" });
         continue;
@@ -1004,7 +1087,7 @@ async function undoOpsInner(message, tokenKey) {
       if (metaOf(item)?.sustainOf) pruneKeys.set(`${metaOf(item).sustainBy}|${metaOf(item).sustainOf}`, [metaOf(item).sustainBy, metaOf(item).sustainOf]);
       if (o.made) await afflictionUnmake(o.made);   // недуг: состояния, созданные/поднятые его стадией, до снятия носителя
       await queue(`actor:${item.actor.uuid}`, async () => {
-        if (o.op === "created") await item.delete({ [MOD]: { undo: true } });   // откат — не «снятие эффекта»: events.onItem такие удаления игнорирует
+        if (o.op === "created") { const a = item.actor, temp = tempOf(a, item.id) ?? undefined; await item.delete({ [MOD]: { undo: true } }); if (o.data?.length) await restoreEffects(a, o.data, temp); }   // откат — не «снятие эффекта»: events.onItem такие удаления игнорирует
         else if (o.op === "raised") await game.pf2e.ConditionManager.updateConditionValue(item.id, item.actor, o.prev);
         else if (o.op === "extended") await item.update({ "system.duration.value": o.prev.value, "system.duration.unit": o.prev.unit, "system.duration.expiry": o.prev.expiry ?? null, [`flags.${MOD}.bumped`]: (item.flags?.[MOD]?.bumped ?? []).filter((k) => k !== o.key), ...(o.prolonged && { [`flags.${MOD}.prolonged`]: false }) });
         else if (o.op === "badged") await item.update({ "system.badge.value": o.prev, [`flags.${MOD}.bumped`]: (item.flags?.[MOD]?.bumped ?? []).filter((k) => k !== o.key) });

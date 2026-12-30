@@ -240,10 +240,21 @@ const wakeHint = (m) => asking.get(m.id)?.();
 
 defineHint("eventHint", {
   popup: (m) => m.flags[MOD].eventHint.popup,
+  asks: true,
+  other: (h) => h.target,
   use: "useEventHint",
   costs: (h) => !h.free,
   queue: (h) => `event-hint:${h.actor}`   // своя: ответ не должен стоять за ownerQueue (в ней ждут решения damaged)
 });
+
+/** Текст подсказки: кто реагирует, чем и на что (событие записи и другой участник). */
+export function reactionPrompt(owner, item, entry, other, free = false) {
+  // «получен урон» с условием «ПЗ упали до 0» называем по условию
+  const events = [].concat(entry.when ?? []).includes("damage-taken:hp0") ? ["hp0"] : [].concat(entry.on);
+  const on = events.map((o) => L(`workshop.au.ev.on.${o}`)).join(" / ");
+  const trigger = other ? L("events.reaction.trigger", { event: on, name: other.name }) : L("events.reaction.triggerAlone", { event: on });
+  return L(free ? "events.reaction.promptFree" : "events.reaction.prompt", { actor: owner.name, item: item.name, trigger });
+}
 
 /**
  * Карточка реакции (+ окно, reaction-hint.mjs) ведущему и владельцам; ждёт, пока её решат. hint: { itemName, popup, choices?: [{name, arg}], free?, cast? }.
@@ -327,6 +338,7 @@ export async function sweepHints() {
 export async function runEntry(ev, owner, found, m, sink = null) {
   const entry = m.entry;
   if (entry.cost !== "reaction") return execEntry(ev, owner, found, m, sink, false);
+  if (modeOf("reaction") === "off") return null;   // реакцию применяют с листа
   // реакция: гейт до окна (потрачена/запрещена — тишина), очередь на владельца и дедуп пачки урона по источнику; free — Легендарное Запугивание и т.п.: реакция не тратится
   // реакция опирается на выбор/проверку: выключенные режимы — тишина до окна, реакция цела
   if (((entry.check || entry.challenge || entry.counter) && modeOf("challenge") === "off") || ((entry.apply?.length || entry.use) && modeOf("effect") !== "auto")) return null;
@@ -411,7 +423,8 @@ async function execEntry(ev, owner, { item, rule }, { i, entry }, sink, free) {
     const ctx = { scope: "apply", centre: ev.centre ?? null, skipPick: entry.cost ? { uuids: [other?.uuid], alive: true, immune: entry.check?.immunity ? (a) => hasImmunity(a, entry.check.immunity, owner.uuid) : null } : null, originActor: owner, originToken: ownerToken, originItem: item, rollOptions: [...ev.options], holdMessage: entry.hold ? ev.message : null, notes: !entry.challenge, degree: ev.degree, total: ev.total, picks, ...(other && { target: otherToken ?? other }) };
     const { mine, theirs } = splitSteps(entry);
     // реакция: сначала «Использовать / Пропустить», потом выбор цели (если он есть); тратится после выбора
-    const hint = entry.cost ? { itemName: item.name, popup: L(free ? "events.reaction.promptFree" : "events.reaction.prompt", { item: item.name }), free } : null;
+    const hint = entry.cost ? { itemName: item.name, popup: reactionPrompt(owner, item, entry, other && other !== owner ? otherToken ?? other : null, free), free,
+      ...(other && other !== owner && { target: (otherToken ?? other).uuid, targetName: (otherToken ?? other).name }) } : null;
     const pick = mine.findIndex((s) => s.choose && s.choose.from !== "options" && s.choose.from !== "conditions");
     try {
       if (hint && pick >= 0 && !apply.chooseList(mine[pick].choose, { selfActor: owner, targetDoc: ctx.target, originToken: ownerToken, ctx, next: mine[pick + 1] }).length) halt = true;   // выбирать не из кого — не спрашиваем

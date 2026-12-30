@@ -1,5 +1,5 @@
 // Испытания: бросок, приём результата (любой saving-throw), применение по степеням. plan.md §2 saves, §3.C, §3.F.
-import { MOD, L, DEGREES, flagPath, queue, degreeFromTotal, debug, callGM, isActiveGM, afterDice, sceneOfUuid } from "./util.mjs";
+import { MOD, L, DEGREES, flagPath, forcedDelete, queue, degreeFromTotal, debug, callGM, isActiveGM, afterDice, sceneOfUuid } from "./util.mjs";
 import { S, modeOf, effectiveMode } from "./settings.mjs";
 import { card } from "./card.mjs";
 import { headOf } from "./builtin/lib.mjs";
@@ -197,10 +197,18 @@ export async function rollSave(actor, challenge, ctx = {}) {
 /** Отметка «автоматика уже пробовала» (state.challenge.<kind>[key]): чат возвращает кнопку, если автоматика не сработала/откатана. */
 export const markTried = (messageId, kind, key) => game.messages.get(messageId)?.update({ [flagPath("use", "state", "challenge", kind, key)]: true }).catch(() => {});
 
-/** ГМ: бросает NPC-целей (auto) либо только `only` (кнопка). PC — только кнопкой игрока. */
-export async function runChallenge(message, { only } = {}) {
+/** ГМ: бросает NPC-целей (auto) либо только `only` (кнопка; "all" — «Бросить за всех» NPC). PC — только кнопкой игрока. */
+/** Чистая: можно ли мишенью добавить цели на карточку — и для кнопки, и для обработчика. Служебные карточки событий и контрзаклинаний, проверки автора и зоны целей не добирают. */
+export function aimable(use, mode) {
+  const on = use?.rule?.onUse, ch = on?.challenge, s = use?.state ?? {};
+  return !!ch && !on.check && use.kind === "use" && !on.zone && mode !== "off" && !s.event && !s.yielded && !s.awaitingActions && !s.counter
+    && (on.targets !== "area" || !!s.area) && !(ch.oneRoll && Object.keys(s.challenge?.results ?? {}).length);
+}
+
+/** keys — бросить только за этих (добавленные мишенью): остальные могли уже бросить и ждать переброса. */
+export async function runChallenge(message, { only, keys } = {}) {
   const use = useOf(message), ch = challengeOf(use);
-  if (!isActiveGM() || !ch || use.state?.yielded || isCounterGate(message)) return [];
+  if (!isActiveGM() || !ch || use.state?.yielded || use.state?.awaitingActions || isCounterGate(message)) return [];
   const mode = modeOf("challenge");
   if (mode === "off" || (mode === "button" && !only) || (!isCheck(ch) && toolbeltRolls())) return [];
   if (isCheck(ch)) return runCheck(message, { only });
@@ -211,9 +219,10 @@ export async function runChallenge(message, { only } = {}) {
   const done = [], rolled = [];
   // бросаем всех (NPC-цели), затем ждём анимацию костей одним Promise.all и только потом пишем итоги: ожидание по одному растянуло бы область
   for (const { key, token } of await challengeTargets(message)) {
-    if (only && only !== key) continue;
+    const every = !only || only === "all";
+    if ((!every && only !== key) || (keys && !keys.includes(key))) continue;
     const actor = token.actor;
-    if (!actor || (!only && isPcActor(actor))) continue;
+    if (!actor || (every && isPcActor(actor))) continue;
     const rk = `${message.id}:${key}`;
     if (rolling.has(rk) || useOf(message).state?.challenge?.results?.[key]) continue;
     rolling.add(rk);
@@ -330,13 +339,16 @@ export async function recordResult(messageId, tokenKey, result) {
     if (isCounterGate(message)) return { ok: false, reason: "countered" };   // результат под удержанным/сорванным сотворением не записывается
     const cur = use.state?.challenge?.results?.[tokenKey];
     if (cur && (!result.isReroll || (result.rollMessageId && cur.rollMessageId === result.rollMessageId))) return { ok: false, reason: "duplicate" };
-    const changed = !!cur && !!use.state?.challenge?.applied?.[tokenKey];
+    // запись из одних «уже действует» ничего не наложила: переброс применяет новую степень как впервые
+    const ap = use.state?.challenge?.applied?.[tokenKey], idle = !!ap?.ops?.length && ap.ops.every((o) => o.op === "kept");
+    const changed = !!cur && !!ap && !idle;
     await message.update({
       [flagPath("use", "state", "challenge", "results", tokenKey)]: {
         degree: result.degree, total: result.total, by: result.by ?? null, rollMessageId: result.rollMessageId ?? null,
         src: result.src ?? "own", changedAfterApply: changed || !!cur?.changedAfterApply,
         ...(Number.isFinite(result.dc) && { dc: result.dc })
-      }
+      },
+      ...(cur && idle && forcedDelete(flagPath("use", "state", "challenge", "applied", tokenKey)))
     });
     if (changed) {
       const name = (await challengeTargets(message)).find((t) => t.key === tokenKey)?.token.name ?? tokenKey;

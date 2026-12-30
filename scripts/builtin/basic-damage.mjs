@@ -94,7 +94,7 @@ export function clearBasic(rule, item, rolls, lowWhy = []) {
 }
 
 /** Урон ждёт ведущего: режим button, low без однозначности или область с тех пор поставили заново (старый бросок новым целям сам не уходит). */
-export const waitsGm = (use, link) => modeOf("apply") !== "auto" || (use.confidence === "low" && !link.clear) || (!!link.region && use.state?.area?.regionUuid !== link.region);
+export const waitsGm = (use, link) => modeOf("damage") !== "auto" || (use.confidence === "low" && !link.clear) || (!!link.region && use.state?.area?.regionUuid !== link.region);
 
 /**
  * Таблица множителей урона по степени (массив по индексу степени) или null — урона по итогам нет. basic — ×2/×1/×½/×0; иначе у не-basic
@@ -205,6 +205,39 @@ export function lineOf(entry, name) {
   return ["builtin.basicDamage.line", { name, mult: MULT_TEXT[entry.mult] ?? entry.mult }];
 }
 
+/** Нанесение по этой цели пропускается: отряд уже получил, или (первое нанесение) урон нанесён ручной кнопкой pf2e / Toolbelt / Блоком щитом. */
+export function skipsRow(dmg, done, token, key) {
+  // !done[key]: после отката нашего нанесения наша же отметка щита на сообщении не должна запрещать повтор кнопкой
+  return troopTaken(done, token.flags?.pf2e?.troop?.id ?? null, key) || (!done?.[key] && alreadyApplied(dmg, token.id));
+}
+
+/** Строки, по которым run действительно нанесёт (отряд — один раз и внутри этой же пачки). */
+export function pickRows(dmg, done, rows, tokenOf) {
+  const seen = { ...done };
+  return rows.filter((row) => {
+    const token = tokenOf(row.key);
+    if (!token || skipsRow(dmg, seen, token, row.key)) return false;
+    seen[row.key] = { troop: token.flags?.pf2e?.troop?.id ?? null };
+    return true;
+  });
+}
+
+/** Что сделает кнопка «Нанести урон»: подпись и строки «цель — степень: урон × доля = итог». Числа — до сопротивлений (их считает applyDamage). */
+export function damagePreview(roll, fresh, nameOf, t) {
+  if (!fresh.length) return null;
+  const total = roll?.total ?? 0;
+  const rows =fresh.map((r) => ({
+    name: nameOf(r.key), degree: t(`chat.degree.${DEGREES[r.degree]}`).toLowerCase(), total,
+    mult: r.mult === 0.5 ? "½" : r.mult, result: roll?.alter?.(r.mult, 0).total ?? Math.floor(total * r.mult)   // alter — то же округление, что при нанесении
+  }));
+  const none = rows.every((r) => !(r.result > 0));   // наносить нечего, но отметка нужна: запирает кнопки урона и гасит подсказки реакций
+  return {
+    none,
+    button: none ? t("chat.damage.none") : rows.length === 1 ? t("chat.damage.one", { n: rows[0].result }) : t("chat.damage.many", { n: rows.length }),
+    lines: rows.map((r) => t("chat.damage.line", r))
+  };
+}
+
 /* ---------- связь ---------- */
 
 /** Хук createChatMessage (активный ГМ): урон-бросок -> связь с карточкой, подсказки реакций «получит урон» (damaged.mjs) и, в auto, нанесение уже известных результатов. */
@@ -217,7 +250,7 @@ export async function onMessage(dmg) {
 }
 
 async function link(dmg) {
-  if (modeOf("apply") === "off" || !isBasicDamage(dmg) || linkOf(dmg)) return null;
+  if (modeOf("damage") === "off" || !isBasicDamage(dmg) || linkOf(dmg)) return null;
   const origin = dmg.flags.pf2e.origin ?? null;
   const actor = origin?.actor ?? dmg.actor?.uuid, uuid = origin?.uuid ?? dmg.item?.uuid ?? null;
   const { slugOf } = await import("../rules.mjs"), { AFTER_USE_MS, turnStartOf } = await import("../events.mjs");
@@ -261,7 +294,7 @@ export const settle = (dmgId, opts = {}) => queue(`basic:${dmgId}`, () => run(dm
 async function run(dmgId, { manual = false, redo = false } = {}) {
   if (!manual) { await afterDice(dmgId); if (!game.messages.get(dmgId)) return { ok: false, reason: "no-link" }; }   // урон наносится после анимации костей; флаги читаем уже после ожидания
   const dmg = game.messages.get(dmgId), link = linkOf(dmg);
-  if (!isActiveGM() || !link || modeOf("apply") === "off") return { ok: false, reason: "no-link" };
+  if (!isActiveGM() || !link || modeOf("damage") === "off") return { ok: false, reason: "no-link" };
   const { useOf, challengeTargets } = await import("../saves.mjs");
   const cardMsg = game.messages.get(link.card), use = useOf(cardMsg);
   if (!use) return { ok: false, reason: "no-card" };
@@ -287,7 +320,7 @@ async function run(dmgId, { manual = false, redo = false } = {}) {
       if (proof === "alive") await undoTaken(takenMsg);
     }
     // ponytail: окно между проверкой alreadyApplied и записью отметок узкое (одна цель), ручная кнопка pf2e в этот миг даст двойной урон; потолок — гонка на доли секунды, лечится только перехватом applyDamage (apply-hook) с проверкой отметки
-    if (troopTaken(cur?.done, troop, row.key) || (!old && alreadyApplied(game.messages.get(dmgId), token.id))) entry.skipped = true;   // ручная кнопка pf2e / Toolbelt / Блок щитом / отряд уже нанесли
+    if (skipsRow(game.messages.get(dmgId), cur?.done, token, row.key)) entry.skipped = true;   // тот же отбор — в предпросмотре кнопки (pickRows)
     else if (row.mult > 0 && token.actor) entry.taken = await dealTo(dmg, token, row.key, row.mult);
     await game.messages.get(dmgId).update({
       [`flags.${MOD}.basicDamage.done.${row.key}`]: entry,
@@ -432,7 +465,7 @@ export async function bind(message, html) {
   const link = linkOf(message), root = html instanceof HTMLElement ? html : html?.[0];
   if (!link || !root) return;
   guardButtons(message, root);   // у всех пользователей: игрок может нажать у своего токена
-  const cardMsg = game.messages.get(link.card), use = cardMsg?.flags?.[MOD]?.use, mode = modeOf("apply");
+  const cardMsg = game.messages.get(link.card), use = cardMsg?.flags?.[MOD]?.use, mode = modeOf("damage");
   if (!game.user?.isGM) {   // без итогов: кому и сколько — не говорим
     if (use && mode !== "off" && waitsGm(use, link) && !Object.keys(link.done ?? {}).length) {
       const el = document.createElement("div");
@@ -443,15 +476,19 @@ export async function bind(message, html) {
     return;
   }
   const { challengeTargets } = await import("../saves.mjs");
-  const keys = cardMsg ? (await challengeTargets(cardMsg)).map((t) => t.key) : [];   // те же цели, что у run
+  const targets = cardMsg ? await challengeTargets(cardMsg) : [];   // те же цели, что у run
+  const keys = targets.map((t) => t.key);
   const plan = planBasicDamage(use?.state?.challenge?.results, keys, link.done, { manual: true, table: link.table });
   const lines = Object.values(link.done ?? {}).map((e) => `<div>${esc(L(...lineOf(e, e.name ?? "")))}</div>`).join("");
-  const btn = (attr, key, icon, main) => `<button type="button"${main ? ' class="paf-main"' : ""} ${attr}><i class="fa-solid ${icon}" inert></i>${L(key)}</button>`;
-  const acts = mode === "off" ? "" : (plan.fresh.length ? btn("data-af-basic-apply", "builtin.basicDamage.apply", "fa-heart-crack", true) : "") + (plan.changed.length ? btn("data-af-basic-redo", "builtin.basicDamage.redo", "fa-rotate", false) : "");
+  const btn = (attr, label, icon, cls) => `<button type="button"${cls ? ` class="${cls}"` : ""} ${attr}><i class="fa-solid ${icon}" inert></i>${esc(label)}</button>`;
+  const tokenOf = (k) => targets.find((t) => t.key === k)?.token;
+  const pre = mode !== "off" ? damagePreview(message.rolls?.[0], pickRows(message, link.done, plan.fresh, tokenOf), (k) => tokenOf(k)?.name ?? k, L) : null;
+  const preview = pre ? `<div class="paf-note paf-preview"><div>${esc(L("chat.damage.caption"))}</div>${pre.lines.map((l) => `<div>${esc(l)}</div>`).join("")}</div>` : "";
+  const acts = mode === "off" ? "" : (pre ? btn("data-af-basic-apply", pre.button, pre.none ? "fa-check" : "fa-heart-crack", pre.none ? "paf-quiet" : "paf-main") : "") + (plan.changed.length ? btn("data-af-basic-redo", L("builtin.basicDamage.redo"), "fa-rotate") : "");
   if (!lines && !acts) return;
   const el = document.createElement("div");
   el.className = "pf2e-automato paf-bd";
-  el.innerHTML = `${lines ? `<div class="paf-note">${lines}</div>` : ""}${acts ? `<div class="paf-bd-actions">${acts}</div>` : ""}`;
+  el.innerHTML = `${lines ? `<div class="paf-note">${lines}</div>` : ""}${preview}${acts ? `<div class="paf-bd-actions">${acts}</div>` : ""}`;
   el.querySelector("[data-af-basic-apply]")?.addEventListener("click", (e) => go(e, message, false));
   el.querySelector("[data-af-basic-redo]")?.addEventListener("click", (e) => go(e, message, true));
   root.querySelector(".message-content")?.append(el);

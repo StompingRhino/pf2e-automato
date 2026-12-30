@@ -236,6 +236,7 @@ async function closeHint(hint, state) {
 
 /** Подсказки по карточке урона (активный ГМ). Зовёт basic-damage.onMessage после связи с карточкой испытания и до auto-нанесения; basic-damage.onResult — когда пришёл итог спасброска. */
 export async function onMessage(message) {
+  if (modeOf("reaction") === "off") return;
   const ctx = message?.flags?.pf2e?.context, roll = message?.rolls?.[0];
   if (ctx?.type !== "damage-roll" || !(roll?.total > 0) || !roll.kinds?.has?.("damage")) return;
   const { isHeld } = await import("../hold.mjs");
@@ -266,10 +267,10 @@ export async function onMessage(message) {
         if (game.messages.contents.some((m) => hintOf(m)?.message === message.id && hintOf(m).token === token.uuid && hintOf(m).item === item.uuid)) continue;
         const whisper = recipients(owner, d.notify);
         if (!whisper.length) continue;
-        const h = { message: message.id, token: token.uuid, actor: owner.uuid, item: item.uuid, actorName: owner.name, itemName: item.name, targetName: token.name, state: "pending", turn, rev: 0 };
+        const h = { message: message.id, token: token.uuid, actor: owner.uuid, item: item.uuid, actorName: owner.name, itemName: item.name, targetName: token.name, state: "pending", turn, rev: 0, ...(token.actor?.uuid === owner.uuid && { self: true }) };
         const hint = await ChatMessage.create({
           whisper, speaker: ChatMessage.getSpeaker?.({ actor: owner }),
-          content: card(L("builtin.damaged.hint", { actor: esc(owner.name), target: esc(token.name), item: esc(item.name) }), hintButtons(h), headOf("on-damaged")),
+          content: card(L(h.self ? "builtin.damaged.hintSelf" : "builtin.damaged.hint", { actor: esc(owner.name), target: esc(token.name), item: esc(item.name) }), hintButtons(h), headOf("on-damaged")),
           flags: { [MOD]: { builtin: "on-damaged", damaged: h } }
         });
         if (hint) await setHold(token, hint.id, holdEntry(h, "pending"));
@@ -285,6 +286,8 @@ export async function onResult(cardId) {
 }
 
 defineHint("damaged", {
+  asks: true,
+  other: (h) => h.token,
   popup: (message, user, env) => { const vm = buildDamagedViewModel(message, user, env); return vm?.canUse ? vm.popup : null; },
   use: "useDamaged", skip: "skipDamaged",
   close: (message, state) => expireWhere((h) => h === hintOf(game.messages.get(message.id)), state)

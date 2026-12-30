@@ -127,7 +127,7 @@ export const EXTERNAL = {
     wbNoAutoDamage: { scope: "xdy-pf2e-workbench", key: "noAutoDamageRoll" },
     // pf2e-auto-action-tracker считает действие, только если сам видел «использование» (клик на клиенте игрока) — карточки, которые модуль
     // создаёт у ГМа (Поддержание кнопкой, «Сотворить» активации), помечаем его флагами (main.js: isExplicitUse, isSustainAutomation)
-    tracker: { scope: "pf2e-auto-action-tracker", explicitUse: "isExplicitUse", sustain: "isSustainAutomation" }
+    tracker: { scope: "pf2e-auto-action-tracker", explicitUse: "isExplicitUse", sustain: "isSustainAutomation", sustainCard: "pf2e-auto-action-tracker-sustain-card" }
   },
   // шаблоны pf2e, в которых обязаны быть строки (по ним строятся селекторы выше)
   templates: [{ path: "systems/pf2e/templates/chat/spell-card.hbs", needles: ["data-action=\"spell-damage\"", "data-action=\"spell-template\"", "data-action=\"spell-template-clear\"", "data-action=\"spell-save\""] }]
@@ -152,7 +152,7 @@ export function externalProblems(ext, versions, templates = {}) {
 
 function externalPointsOf(ext, id) {
   const sel = id === "pf2e" ? Object.values(ext.selectors) : [];
-  const fl = id === "pf2e-toolbelt" ? [ext.flags.tbSkip, "flags.pf2e-toolbelt.targetHelper.applied.*"] : id === "xdy-pf2e-workbench" ? [`flags.${ext.flags.wbNoAutoDamage.scope}.${ext.flags.wbNoAutoDamage.key}`] : [];
+  const fl = id === "pf2e-toolbelt" ? [ext.flags.tbSkip, "flags.pf2e-toolbelt.targetHelper.applied.*", ".pf2e-toolbelt-target-buttons/-targetRows (styles/chat.css)"] : id === "xdy-pf2e-workbench" ? [`flags.${ext.flags.wbNoAutoDamage.scope}.${ext.flags.wbNoAutoDamage.key}`] : [];
   return [...sel, ...fl].join(", ");
 }
 

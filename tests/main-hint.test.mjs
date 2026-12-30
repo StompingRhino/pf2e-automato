@@ -31,6 +31,15 @@ game.actors = [];
 await import("../scripts/main.mjs");
 for (const fn of once["socketlib.ready"]) fn();
 
+test("rollSaveFor «all»: игрок не может, даже владея всеми целями", async () => {
+  game.user.isActiveGM = true;
+  msgs.set("card", { id: "card", flags: { [MOD]: { use: { rule: { onUse: { targets: "selected", challenge: { statistic: "will" } } }, targets: [{ key: "t", uuid: "tok" }] } } } });
+  globalThis.fromUuidSync = () => ({ id: "t", actor: { testUserPermission: () => true } });
+  assert.deepEqual(await registered.rollSaveFor.call({ socketdata: { userId: "p" } }, "card", "all"), { ok: false, reason: "forbidden" });
+  delete globalThis.fromUuidSync;
+  msgs.delete("card");
+});
+
 test("useEventHint: чужому — forbidden, подсказка не тронута", async () => {
   game.user.isActiveGM = true;
   const r = await registered.useEventHint.call({ socketdata: { userId: "x" } }, "h");

@@ -281,6 +281,7 @@ async function castActivation(item, id, self) {
   let card = null, missiles = null, flat = null;
   const noTarget = (i, onUse) => !alt && gate.targetBlocked(actor, i, onUse, item.name);
   if (gate.selfCast(item, c.spell)) {
+    flag.self = true;
     const token = actor.getActiveTokens?.()[0];
     useTargetOverride.set(self.uuid = actor.uuid, token ? [token] : []);
   }
@@ -293,7 +294,7 @@ async function castActivation(item, id, self) {
     if (info.dc == null) return warn("cast.noCaster");
     // число действий «1 to 3»: спрашиваем здесь, до ChatMessage.create (variable-cast увидит cast.actions и не спросит; флаг awaitingActions не ставится)
     const { actionChoices, askActions, pf2eVariants, MISSILE_SLUGS } = await import("./builtin/variable-cast.mjs"), { modeOf } = await import("./settings.mjs");
-    const choices = modeOf("macro") === "off" || pf2eVariants(spell) ? null : actionChoices(spell.system?.time?.value);   // варианты pf2e: число выберут кнопкой на карточке. ponytail: карточка onUse активации тогда без actions:N — записей с таким when нет
+    const choices = modeOf("actions") === "off" || pf2eVariants(spell) ? null : actionChoices(spell.system?.time?.value);   // варианты pf2e: число выберут кнопкой на карточке. ponytail: карточка onUse активации тогда без actions:N — записей с таким when нет
     let actions = 0;
     if (choices) {
       actions = Number((await askActions(spell.name, choices).catch(() => null))?.action);
@@ -334,7 +335,7 @@ async function castActivation(item, id, self) {
       speaker,
       ...use.activationUse({
         item, resolved, onUse: c.onUse, dc: activationDc(c.onUse, info, item.level), activation: flag, rollOptions: options,
-        targets: use.liveTargets(c.onUse, speaker, item, [], flat?.failed), actor: actor.uuid, token: use.speakerToken(speaker)?.uuid ?? null,
+        targets: use.liveTargets(c.onUse, speaker, item, [], flat?.failed), range: use.rangeOf(c.onUse, item, options, actor), actor: actor.uuid, token: use.speakerToken(speaker)?.uuid ?? null,
         content: `<p><strong>${esc(item.name)}</strong>: ${esc(c.label ?? title)}</p>${text}`
       })
     });

@@ -156,7 +156,7 @@ export async function onMessage(message) {
           const h = { message: message.id, actor: owner.uuid, token: ownerToken?.uuid ?? null, roller: roller.uuid, rollerToken: token?.uuid ?? null, item: item.uuid, actorName: owner.name, itemName: item.name, targetName: roller.name, state: "pending", turn, keep: d.keep, reaction: isReactionItem(item) };
           await ChatMessage.create({
             whisper, speaker: ChatMessage.getSpeaker?.({ actor: owner }),
-            content: card(L("builtin.failed.hint", { actor: esc(owner.name), target: esc(roller.name), item: esc(item.name) }), hintButtons(h), headOf("on-failed")),
+            content: card(L(roller.uuid === owner.uuid ? "builtin.failed.hintSelf" : "builtin.failed.hint", { actor: esc(owner.name), target: esc(roller.name), item: esc(item.name) }), hintButtons(h), headOf("on-failed")),
             flags: { [MOD]: { builtin: "on-failed", failed: h } }
           });
         }
@@ -170,9 +170,11 @@ export async function onMessage(message) {
   }
 }
 
-// popup без исхода проверки: он может быть скрыт от игрока
+// Итог и степень в тексте не пишем (могут быть скрыты от игрока); сам факт провала подсказка называет всегда.
 defineHint("failed", {
-  popup: (m) => { const h = hintOf(m); return L("builtin.failed.popup", { item: h.itemName, actor: h.actorName, target: h.targetName }); },
+  popup: (m) => { const h = hintOf(m); return L(h.roller === h.actor ? "builtin.failed.popupSelf" : "builtin.failed.popup", { item: h.itemName, actor: h.actorName, target: h.targetName }); },
+  asks: true,
+  other: (h) => h.rollerToken,
   use: "useFailed", skip: "skipFailed", costs: (h) => !!h.reaction,
   close: (message, state) => queue(`failed:${hintOf(message).message}`, async () => {
     const fresh = game.messages.get(message.id), h = hintOf(fresh);

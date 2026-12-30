@@ -134,6 +134,12 @@ test("hidesSpellDamage (А4): скрывает кнопку pf2e только к
   // Зона с уроном только на enter (Пылающая колонна / стена огня): начальный урон НЕ скрываем
   const zoneRule = { onUse: { targets: "area", zone: { triggers: [{ on: "enter", apply: [{ to: "target", damage: { formula: "2d6", damageType: "fire" } }] }] } } };
   assert.equal(hidesSpellDamage({ rule: zoneRule }, mkSpell("wall-of-fire", ["damage"])), false);
+  // Весь урон — спасбросок зоны (Corrosive Muck): кнопка лишняя; есть испытание при сотворении — начальный урон остаётся
+  const trig = { on: "enter", challenge: { statistic: "reflex", basic: true, damage: { formula: "8d6", damageType: "acid" } } };
+  const muck = (extra) => ({ rule: { onUse: { targets: "area", zone: { triggers: [trig] }, ...extra } } });
+  assert.equal(hidesSpellDamage(muck(), mkSpell("corrosive-muck", ["damage"])), true);
+  assert.equal(hidesSpellDamage(muck(), mkSpell("corrosive-muck", ["damage"]), { zone: "off" }), false);
+  assert.equal(hidesSpellDamage(muck({ challenge: { byDegree: {} } }), mkSpell("x", ["damage"])), false);
 
   // Только продолжительный урон (Grim Tendrils / Slashing Gust): основной урон НЕ скрываем
   const persRule = { onUse: { targets: "area", challenge: { byDegree: { failure: [{ to: "target", persistent: { formula: "1", damageType: "bleed" } }] } } } };

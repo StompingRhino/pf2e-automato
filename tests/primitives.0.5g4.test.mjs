@@ -127,7 +127,7 @@ const mkEffect = (o = {}) => ({
 });
 const mkActor = (uuid, extra = {}) => {
   const a = { uuid, name: uuid, level: 5, attributes: {}, items: [], itemTypes: { condition: [], effect: [] }, rollOptions: {}, getActiveTokens: () => [], ...extra };
-  a.createEmbeddedDocuments = async (_t, docs) => docs.map((d) => { const e = mkEffect({ id: `n${a.itemTypes.effect.length}` }); e.system = d.system; e.name = d.name; e.actor = a; a.itemTypes.effect.push(e); a.items = a.itemTypes.effect; return e; });
+  a.createEmbeddedDocuments = async (_t, docs) => docs.map((d) => { const e = mkEffect({ id: `n${a.itemTypes.effect.length}` }); e.system = d.system; e.name = d.name; e.actor = a; e.flags = d.flags ?? {}; e.toObject = () => structuredClone(d); e.delete = async () => { a.itemTypes.effect = a.itemTypes.effect.filter((x) => x !== e); a.items = a.items.filter((x) => x !== e); }; a.itemTypes.effect.push(e); a.items = a.itemTypes.effect; return e; });
   uuids.set(uuid, a);
   return a;
 };

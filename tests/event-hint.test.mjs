@@ -215,3 +215,15 @@ test("два варианта одновременно: записан перв�
   assert.deepEqual(await Promise.all([ev.useHint(m.id, "a:1"), ev.useHint(m.id, "b:1")]), [{ ok: true }, { ok: true, skipped: true }]);
   assert.equal(await res, "a:1");
 });
+
+test("текст реакции: кто реагирует, чем и на что; на себя — без второго имени", () => {
+  const who = { uuid: "Actor.o", name: "Вор" }, item = { name: "Ты следующий" };
+  assert.equal(ev.reactionPrompt(who, item, { on: "hp0" }, { name: "Гоблин" }),
+    "PF2E_AUTOMATO.events.reaction.prompt:Вор|Ты следующий|PF2E_AUTOMATO.events.reaction.trigger:PF2E_AUTOMATO.workshop.au.ev.on.hp0|Гоблин");
+  assert.match(ev.reactionPrompt(who, item, { on: ["turn-start", "turn-end"] }, null, true),
+    /promptFree:.*triggerAlone:PF2E_AUTOMATO\.workshop\.au\.ev\.on\.turn-start \/ PF2E_AUTOMATO\.workshop\.au\.ev\.on\.turn-end/);
+});
+
+test("повод по условию damage-taken:hp0 — «ПЗ упали до 0»", () => {
+  assert.match(ev.reactionPrompt({ name: "Вор" }, { name: "Р" }, { on: "damage-taken", when: ["damage-taken:hp0"] }, null), /workshop\.au\.ev\.on\.hp0/);
+});

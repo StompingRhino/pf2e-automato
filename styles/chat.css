@@ -44,7 +44,7 @@
 .pf2e-automato .paf-row.paf-cols {
   grid-template-areas: "name total result";
   padding-block: 2px; border-left-color: transparent; border-bottom-style: solid;
-  font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--paf-mute);
+  font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--paf-mute);
 }
 .pf2e-automato .paf-name { grid-area: name; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .pf2e-automato .paf-total { grid-area: total; text-align: right; font-family: var(--font-mono, monospace); font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -74,6 +74,19 @@
 .pf2e-automato .paf-ghost:hover:not(:disabled), .tab.automato .paf-ghost:hover:not(:disabled) { background: transparent; color: inherit; text-decoration: underline; }
 .pf2e-automato .paf-name[data-token] { cursor: pointer; }
 .pf2e-automato .paf-name[data-token]:hover { text-decoration: underline; }
+
+/* строка пути: пройденное — галочка, текущий шаг — значок и жирный (не только цвет) */
+.pf2e-automato .paf-path { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; list-style: none; margin: 6px 0 0; padding: 0; font-size: 11px; line-height: 1.35; white-space: nowrap; color: var(--paf-mute); }
+.pf2e-automato .paf-path li { margin: 0; }
+.pf2e-automato .paf-path .fa-chevron-right { font-size: 8px; margin-right: 4px; }
+.pf2e-automato .paf-path [aria-current="step"] { color: inherit; font-weight: 700; }
+.pf2e-automato .paf-tally { font-variant-numeric: tabular-nums; }
+
+/* спасбросок ведёт модуль — кнопки и строки целей Toolbelt на этой карточке лишние (класс ставит chat.mjs; CSS, а не удаление: Toolbelt дорисовывает после нас).
+   Кнопку урона по области Toolbelt переносит внутрь своего блока — её не прячем */
+.paf-tb-off .pf2e-toolbelt-target-buttons > :not([data-action="roll-area-damage"], .pf2e-toolbelt-target-setTargets),
+.paf-tb-off:not(.paf-tb-aim) .pf2e-toolbelt-target-buttons > .pf2e-toolbelt-target-setTargets,
+.paf-tb-off:not(.paf-tb-rows) .pf2e-toolbelt-target-targetRows:not(.pf2e-toolbelt-target-damage) { display: none !important; }
 
 /* свёрнутый отработанный блок: summary видна только у .paf-settled */
 .pf2e-automato .paf-challenge > summary { display: none; }
@@ -129,7 +142,7 @@ a.inline-check.paf-check-text > i { display: none; }
   font: inherit; color: #2a2420; background: #fff; border: 1px solid #baa991; border-radius: 3px;
 }
 
-/* Карточка урона pf2e: «Применить урон по результатам испытания» / «Пересчитать» — строкой под кнопками применения урона pf2e, того же роста (36px).
+/* Карточка урона pf2e: «Нанести урон: N» / «Пересчитать» — строкой под кнопками применения урона pf2e, того же роста (36px).
    Главное действие (или единственное) — бордовое во всю строку, как «Сохранить» в «Мастерской» (DESIGN.md: одно главное действие залито) */
 .chat-message .paf-bd { margin-top: 6px; }
 .chat-message .paf-bd .paf-note { margin: 0 0 6px; font-size: 12px; color: #5b5048; }
@@ -175,27 +188,33 @@ a.inline-check.paf-check-text > i { display: none; }
 .chat-message .pf2e-automato .paf-dc-input { height: 28px; }
 
 /* шаг — залит, явный список. Шаги блока модуля («Применить всё», «применить сразу», зона, дозапуск) залиты, только пока на карточке нет видимого шага урона — иначе две заливки сразу */
-.chat-message :is(.paf-damage-box, .paf-area-box, .paf-summon-box, .paf-maneuver-box, .paf-bd-actions, .paf-card-actions) > button:only-of-type,
+.chat-message :is(.paf-damage-box, .paf-area-box, .paf-summon-box, .paf-maneuver-box, .paf-bd-actions, .paf-card-actions) > button:only-of-type:not(.paf-quiet),
 .chat-message .paf-bd-actions > button.paf-main,
 .chat-message .pf2e-automato > .spell-button > button,
 .chat-message .pf2e-automato:not(:has(.paf-damage-box button:not([hidden]), > .spell-button > button:not([hidden]))) .paf-note > button:is([data-action=apply-use], [data-action=resume], [data-action=create-zone]),
-.chat-message .pf2e-automato:not(:has(.paf-damage-box button:not([hidden]), > .spell-button > button:not([hidden]))) .paf-bulk > button[data-action=apply],
+.chat-message .pf2e-automato:not(:has(.paf-damage-box button:not([hidden]), > .spell-button > button:not([hidden]), [data-action=apply-use], [data-action=resume], [data-action=create-zone])) button.paf-main,
+.chat-message .paf-card-actions:not(:has(> button:not(.paf-ghost) ~ button:not(.paf-ghost))) > button:not(.paf-ghost),
 .chat-message .chat-card button:is([data-action=spell-template], [data-action=spell-save], [data-action=spell-attack], [data-action=spell-damage], [data-action=spell-counteract]) {
   grid-column: 1 / -1; color: #fff; background: #5e0000; border-color: #5e0000;
 }
-.chat-message :is(.paf-damage-box, .paf-area-box, .paf-summon-box, .paf-maneuver-box, .paf-bd-actions, .paf-card-actions) > button:only-of-type:hover:not(:disabled),
+.chat-message :is(.paf-damage-box, .paf-area-box, .paf-summon-box, .paf-maneuver-box, .paf-bd-actions, .paf-card-actions) > button:only-of-type:not(.paf-quiet):hover:not(:disabled),
 .chat-message .paf-bd-actions > button.paf-main:hover:not(:disabled),
 .chat-message .pf2e-automato > .spell-button > button:hover:not(:disabled),
 .chat-message .pf2e-automato:not(:has(.paf-damage-box button:not([hidden]), > .spell-button > button:not([hidden]))) .paf-note > button:is([data-action=apply-use], [data-action=resume], [data-action=create-zone]):hover:not(:disabled),
-.chat-message .pf2e-automato:not(:has(.paf-damage-box button:not([hidden]), > .spell-button > button:not([hidden]))) .paf-bulk > button[data-action=apply]:hover:not(:disabled),
+.chat-message .pf2e-automato:not(:has(.paf-damage-box button:not([hidden]), > .spell-button > button:not([hidden]), [data-action=apply-use], [data-action=resume], [data-action=create-zone])) button.paf-main:hover:not(:disabled),
+.chat-message .paf-card-actions:not(:has(> button:not(.paf-ghost) ~ button:not(.paf-ghost))) > button:not(.paf-ghost):hover:not(:disabled),
 .chat-message .chat-card button:is([data-action=spell-template], [data-action=spell-save], [data-action=spell-attack], [data-action=spell-damage], [data-action=spell-counteract]):hover:not(:disabled) {
   color: #fff; background: #7a1414; border-color: #7a1414;
 }
 /* СЛ внутри кнопки спасброска pf2e — читаемая на заливке */
 .chat-message .chat-card button[data-action=spell-save] :is(span, [data-visibility]) { color: inherit; background: transparent; border-color: color-mix(in srgb, #fff 45%, transparent); }
 
+/* есть главная кнопка модуля — кнопки шагов pf2e на той же карточке уходят в «вариант»: двух заливок не бывает (селектор сильнее залитых выше) */
+.chat-message .message-content:has(.pf2e-automato button:is(.paf-main, [data-action=apply-use], [data-action=resume], [data-action=create-zone]), .paf-damage-box button:not([hidden])) .chat-card button:is([data-action=spell-template], [data-action=spell-save], [data-action=spell-attack], [data-action=spell-counteract]) { color: #5e0000; background: #fffdf9; border-color: #5e0000; }
+
 /* отмена — ссылка */
-.chat-message .pf2e-automato button.paf-ghost { width: auto; height: auto; min-height: 0; padding: 0 4px; font-weight: 400; color: #5b5048; background: transparent; border-color: transparent; }
+.chat-message .pf2e-automato button.paf-ghost { width: auto; height: auto; min-height: 24px; padding: 0 4px; font-weight: 400; color: #5b5048; background: transparent; border-color: transparent; }
+.chat-message .pf2e-automato .paf-head button.paf-aim { width: 28px; padding: 0; vertical-align: middle; }   /* «вариант» квадратом: та же кнопка, что «Ввести СЛ» на этом месте */
 .chat-message .pf2e-automato button.paf-ghost:hover:not(:disabled) { color: #2a2420; background: transparent; border-color: transparent; text-decoration: underline; }
 .chat-message .pf2e-automato .paf-bulk > button.paf-ghost { justify-self: center; }
 .chat-message .paf-rc-off { opacity: .6; cursor: help; text-decoration: line-through; }

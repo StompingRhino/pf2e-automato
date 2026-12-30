@@ -82,11 +82,11 @@ function pair({ confidence = "low", flags, area } = {}) {
 
 test("run: сам наносит high и low с clear; режим button/off — нет", async () => {
   for (const [confidence, flags, mode, want] of [["low", { clear: true }, "auto", true], ["low", {}, "auto", false], ["high", {}, "auto", true], ["high", {}, "button", false], ["low", { clear: true }, "off", false]]) {
-    const p = pair({ confidence, flags }); modes.apply = mode;
+    const p = pair({ confidence, flags }); modes.damage = mode;
     await bd.settle("d");
     assert.equal(p.done(), want, `${confidence} ${mode} ${flags.clear}`);
   }
-  delete modes.apply;
+  delete modes.damage;
 });
 
 test("область поставили заново: старый бросок сам не наносится, по кнопке — да", async () => {
@@ -105,17 +105,17 @@ test("связь: clear, регион и режим в onMessage", async () => {
   assert.equal(flagsOf(p.dmg).basicDamage.clear, true);
   assert.equal(flagsOf(p.dmg).basicDamage.region, "R1");
   assert.equal(p.done(), true);
-  modes.apply = "button";
+  modes.damage = "button";
   const b = pair({ confidence: "high" });
   await bd.onMessage(b.dmg);
   assert.equal(b.done(), false);
   const r = pair({ area: "R1" });
   game.dice3d = { waitFor3DAnimationByMessageID: async () => { flagsOf(r.card).use.state.area.regionUuid = "R2"; } };   // область переставили, пока катились кости
-  delete modes.apply;
+  delete modes.damage;
   await bd.onMessage(r.dmg);
   delete game.dice3d;
   assert.equal(r.done(), false);
-  delete modes.apply;
+  delete modes.damage;
 });
 
 test("связь: lowWhy разбора доходит до clearBasic", async () => {
@@ -204,7 +204,7 @@ test("строка ведущего есть в шаблоне", () => {
 
 test("испытание без целей: «выберите цель» — только когда цель нужна", () => {
   const note = (m) => buildViewModel(m, pl, env()).challenge.toolbelt;
-  assert.equal(note(msg({ targets: [] })), "checks.noTargets");
+  assert.equal(note(msg({ targets: [] })), "chat.aimNone");
   assert.equal(note(msg({ targets: [], use: { needsTarget: undefined } })), null);
   assert.equal(note(msg({ targets: [], state: { awaitingActions: true } })), null);
   assert.equal(note(msg()), null);

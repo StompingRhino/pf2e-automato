@@ -8,6 +8,8 @@
 //   spec.queue(h) — ключ очереди close (reaction-owner:<uuid>); spec.close(message, state) — своё гашение (ГМ)
 //   spec.costs(h): false — трата реакции подсказку не гасит; spec.reopen — вернулась из решённой в pending: окно снова
 //   spec.accepts(message) — флаг общий с другими сообщениями
+//   spec.asks — текст карточки это вопрос: после решения он уходит, остаётся строка итога
+//   spec.other(h) — uuid второго участника (h.targetName — его имя): у игрока скрытое имя заменяется при показе
 // По концу хода здесь закрываются только окна; подсказки гасят по ходу сами виды (damaged, failed).
 // Данные: itemName (название с листа) или choices: [{ name, arg }] — по кнопке на каждый вариант.
 import { MOD, L, queue, callGM, isActiveGM } from "./util.mjs";
@@ -15,6 +17,18 @@ import { S } from "./settings.mjs";
 import { cardButton } from "./card.mjs";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+/** Имя токена с учётом скрытых имён pf2e; masked — текст увидят игроки. */
+export const seenName = (doc, masked = !game.user.isGM) => (masked && game.pf2e?.settings?.tokens?.nameVisibility && doc?.playersCanSeeName === false && !doc.actor?.hasPlayerOwner
+  ? L("reactions.unknown") : doc?.name ?? "");
+
+/** Скрытое от этого пользователя имя второго участника в готовом тексте (сообщение общее с ГМом — прячем на клиенте). html — текст внутри разметки. */
+function masked(x, user, text, html = false) {
+  const name = x.h.targetName ?? x.h.attackerName, doc = name && x.spec.other && globalThis.fromUuidSync?.(x.spec.other(x.h));
+  const shown = doc ? seenName({ name, playersCanSeeName: doc.playersCanSeeName, actor: doc.actor }, !user.isGM) : name;
+  if (shown === name) return text;
+  return text.replaceAll(html ? name.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") : name, shown);
+}
 
 const kinds = new Map();
 export const defineHint = (flag, spec) => kinds.set(flag, spec);
@@ -88,14 +102,16 @@ export async function onSpent(actor, changes) {
 
 /* ---------- чат ---------- */
 
-/** Решённая подсказка: кнопок решения больше нет — на их месте строка итога. */
-function settleButtons(btns, state) {
+/** Решённая подсказка: кнопок решения больше нет — на их месте строка итога. asked — карточка-вопрос: убрать и его ({ name } — о чём был). */
+function settleButtons(btns, state, asked = null) {
   const box = btns[0].closest(".paf-card-actions") ?? btns[0].parentElement;
   if (!box) return;
   const p = document.createElement("p");
   p.className = "paf-hint-state";
   p.textContent = game.i18n.localize(`PF2E_AUTOMATO.builtin.hintState.${["used", "skipped", "expired"].includes(state) ? state : "used"}`);
   box.hidden = true;
+  const note = asked && box.closest?.(".paf-sheet")?.querySelector(".paf-note");
+  if (note) { note.hidden = true; if (asked.name) p.textContent = `${asked.name} — ${p.textContent}`; }
   box.after(p);
 }
 
@@ -106,12 +122,14 @@ export function bind(message, html) {
   const x = hintIn(message), root = html instanceof HTMLElement ? html : html?.[0];
   const btns = [...(root?.querySelectorAll?.("[data-af-reaction]") ?? [])];
   if (!x) return;
+  const note = root.querySelector?.(".paf-note");
+  if (note) { const was = note.innerHTML, now = masked(x, game.user, was, true); if (now !== was) note.innerHTML = now; }
   if (!btns.length) {   // подсказка прежней версии: её кнопки уже никто не слушает
     const old = [...(root?.querySelectorAll?.(OLD_BUTTONS) ?? [])];
     if (old.length) settleButtons(old, x.state === "pending" ? "expired" : x.state);
     return;
   }
-  if (x.state !== "pending") return void settleButtons(btns, x.state);
+  if (x.state !== "pending") return void settleButtons(btns, x.state, x.spec.asks ? { name: x.h.itemName } : null);
   for (const btn of btns) btn.addEventListener("click", async () => {
     btns.forEach((b) => { b.disabled = true; });
     if (!(await decide(message, btn.dataset.afReaction, btn.dataset.afArg))) btns.forEach((b) => { b.disabled = false; });
@@ -123,7 +141,8 @@ export function bind(message, html) {
 /** Чистая: текст окна для этого пользователя или null (не показывать). Получатель — из whisper, как и шёпот. */
 export function reactionWindowText(message, user, env = null) {
   const x = hintIn(message);
-  return x?.state === "pending" && message.whisper?.includes(user.id) ? x.spec.popup(message, user, env) ?? null : null;
+  const text = x?.state === "pending" && message.whisper?.includes(user.id) ? x.spec.popup(message, user, env) : null;
+  return text == null ? null : masked(x, user, text);
 }
 
 /** «Пропустить» в окне ГМа не решает за игрока, которому пришла та же подсказка и который онлайн: окно только закрывается. */
@@ -140,11 +159,11 @@ function showWindow(message) {
   const id = message.id, x = hintIn(message);
   const { DialogV2 } = foundry.applications.api;
   const app = new DialogV2({
-    window: { title: L("chat.reaction.windowTitle"), minimizable: false },
+    window: { title: L("reactions.windowTitle"), minimizable: false },
     classes: ["paf-dialog", "paf-stack"],
     position: { width: 340, left: Math.max(0, innerWidth - 340 - 320), top: Math.max(0, innerHeight - 190 - 120 * windows.size) },   // не накладывать друг на друга
     modal: false,
-    content: `<p>${esc(text)}</p>`,
+    content: `<p>${esc(text)}</p><p class="hint">${esc(L("reactions.windowNote"))}</p>`,
     buttons: [
       ...choicesOf(x.h).map((c, i) => ({ action: `use-${i}`, label: useLabel(c), class: useClass(x.h), callback: () => { decide(message, "use", c.arg); } })),
       { action: "skip", label: L("reactions.skip"), class: "paf-ghost", default: true, callback: () => { if (skipDecides(message, game.user)) decide(message, "skip"); } }

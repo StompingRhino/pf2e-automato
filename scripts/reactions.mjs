@@ -21,6 +21,7 @@ export function init() {
 
 ui_.defineHint("reaction", {
   popup: (message, user, env) => { const vm = buildReactionViewModel(message, user, env); return vm?.canUse ? vm.popup : null; },
+  other: (h) => game.messages.get(h.attack)?.token?.uuid,   // имя атакующего в шёпоте — по тем же правилам, что в окне
   use: "useReaction",
   reopen: true   // переброс атаки открывает решение заново
 });

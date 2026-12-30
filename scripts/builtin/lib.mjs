@@ -228,3 +228,13 @@ export async function expireWhere(test, { hintOf, close, state = "pending" }) {
     });
   }
 }
+
+// Что в тексте цели называет не саму цель: «оружие в руках согласного существа», «заклинание спровоцировавшего», пояснения в скобках
+const NOT_THE_TARGET = [
+  /^((the|one|1) )?(beneficial |triggering )?spell\b.*/, /^заклинани.*/, /\([^)]*\)/g,
+  /(wielded|worn|held|carried|attended|possessed) by [^,.;]*/g, /that a [\w ]*creature is holding/g, /in another creature's possession/g, /you(['’]re| are)? (wielding|holding|hold|built)\b/g, /roughly the size of a creature/g,
+  /(удержива|используе|используем|носим)[а-яё]* [^,.;]*/g, /котор[а-яё]+ (вы )?(держ|нос|влад|использу)[^,.;]*/g, /(надет[а-яё]* на|в распоряжении) [^,.;]*/g
+];
+const CREATURE = /creature|\ball(y|ies)\b|\benem(y|ies)\b|\bfoes?\b|humanoid|undead|animal|corpse|companion|eidolon|familiar|thrall|zombie|minion|prey\b|\bliving\b|\bdead\b|\btargets?\b|\byou(rself)?\b|существ|союзник|противник|(?<![а-яё])враг|гуманоид|нежит|животн|труп|спутник|эйдолон|фамильяр|прислужник|зомби|звер[ьяе]|добыч|мертв|умерш|(?<![а-яё])(вы|вас|себя)(?![а-яё])/;
+/** Чистая: поле «Цель» заклинания (en/ru) называет существо; «creature or object» — да, дверь, камень, область, «1 minute» — нет. */
+export const targetsCreature = (value) => CREATURE.test(NOT_THE_TARGET.reduce((t, re) => t.replace(re, ""), String(value ?? "").trim().toLowerCase()));

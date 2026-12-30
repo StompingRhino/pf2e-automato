@@ -1,4 +1,4 @@
-// Починки шага 1 plan-activate: picks из сохранённых chose (applyOps, applyUse(only)) и гонка variable-cast (awaitingActions).
+// Починки шага 1 plan-activate: picks из сохранённых chose (applyOps, applyUse(only)) и ожидание числа действий (awaitingActions; окно — cast-window.test.mjs).
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 
@@ -22,10 +22,9 @@ globalThis.Roll = class { constructor(f) { this.f = f; } async evaluate() { this
 
 const { MOD, setSocket } = await import("../scripts/util.mjs");
 const use = await import("../scripts/use.mjs");
-const vc = await import("../scripts/builtin/variable-cast.mjs");
 
 beforeEach(() => {
-  Object.assign(settings, { "mode.effect": "auto", "mode.challenge": "auto", "mode.macro": "auto", resumeMinutes: 30 });
+  Object.assign(settings, { "mode.effect": "auto", "mode.challenge": "auto", "mode.actions": "auto", resumeMinutes: 30 });
   msgs = new Map(); uuids = new Map(); setSocket(null);
   globalThis.fromUuid = async (u) => uuids.get(u) ?? null;
 });
@@ -94,46 +93,5 @@ test("applyUse не исполняет, пока ждёт числа дейст�
 test("runRegion пропускает сообщение, ждущее число действий", async () => {
   const m = mkMsg({ kind: "use", confidence: "high", rule: { onUse: { targets: "area", zone: { condition: { slug: "concealed" } } } }, targets: [], state: { awaitingActions: true } });
   await use.runRegion({ uuid: "Scene.s.Region.r", flags: { pf2e: {} } }, m);
-  assert.deepEqual(m.updates, []);
-});
-
-/* ---------- variable-cast.onMessage: снятие флага ---------- */
-const CAST = "origin:action:slug:cast-a-spell";
-function castWorld({ answer, time = "1 to 3", failUuid = false, flag = true }) {
-  uuids.set("Item.s", { name: "Heal", slug: "heal", system: { time: { value: time } } });
-  if (failUuid) globalThis.fromUuid = async () => { throw new Error("boom"); };
-  globalThis.foundry.applications = { api: { DialogV2: { wait: async () => answer } } };
-  return mkMsg(flag ? { state: { awaitingActions: true } } : undefined, "C1", { pf2e: { origin: { type: "spell", uuid: "Item.s", rollOptions: [CAST] } } });
-}
-const standing = (m) => m.flags[MOD].use?.state?.awaitingActions;
-
-test("variable-cast: число и снятие флага — одним update", async () => {
-  const m = castWorld({ answer: { action: "2" } });
-  await vc.onMessage(m);
-  assert.equal(m.updates.length, 1);
-  assert.equal(m.flags[MOD].cast.actions, 2);
-  assert.ok(m.flags.pf2e.origin.rollOptions.includes("origin:item:cast:actions:2"));
-  assert.equal(standing(m), false);
-});
-
-test("variable-cast: отмена окна и «не переменное» — флаг снят без опции", async () => {
-  const m = castWorld({ answer: null });
-  await vc.onMessage(m);
-  assert.equal(standing(m), false);
-  assert.equal(m.flags[MOD].cast, undefined);
-  const n = castWorld({ answer: { action: "2" }, time: "2" });
-  await vc.onMessage(n);
-  assert.equal(standing(n), false);
-});
-
-test("variable-cast: исключение — флаг снят в finally", async () => {
-  const m = castWorld({ answer: { action: "2" }, failUuid: true });
-  await assert.rejects(() => vc.onMessage(m), /boom/);
-  assert.equal(standing(m), false);
-});
-
-test("variable-cast: без флага лишних update нет", async () => {
-  const m = castWorld({ answer: null, flag: false });
-  await vc.onMessage(m);
   assert.deepEqual(m.updates, []);
 });

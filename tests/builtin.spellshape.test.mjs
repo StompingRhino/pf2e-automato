@@ -109,6 +109,13 @@ test("restoreItem: при off возвращает переключатель п
   assert.equal(upd.length, 0);
 });
 
+test("syncActor: черта, пришедшая вместе с новым актёром, теряет переключатель и получает флаг", async () => {
+  const upd = [];
+  const shape = { type: "feat", name: "Reach", flags: {}, system: { rules: ss.withToggle([], "reach-spell", "Reach") }, update: async (u) => upd.push(u) };
+  await ss.syncActor({ items: [{ type: "weapon", flags: {}, system: { rules: [] } }, shape] }, false);
+  assert.deepEqual(upd, [{ "system.rules": [], [`flags.${MOD}.spellshape`]: "reach-spell" }]);
+});
+
 test("onMessage: черта без флага (переключатель остался) эффекта не даёт", async () => {
   const a = mkActor();
   globalThis.fromUuid = async () => feat(a, undefined);

@@ -266,7 +266,9 @@ export function trackApplyClicks(message, html) {
 }
 
 defineHint("shieldBlock", {
-  popup: (m) => { const h = hintOf(m); return L("builtin.damaged.popup", { item: h.itemName, actor: h.guardName ?? h.actorName, target: h.targetName }); },
+  asks: true,
+  other: (h) => h.token,
+  popup: (m) => { const h = hintOf(m); return L(h.guard ? "builtin.damaged.popup" : "builtin.damaged.popupSelf", { item: h.itemName, actor: h.guardName ?? h.actorName, target: h.targetName }); },
   use: "useShieldBlock",
   actor: (h) => h.guard ?? h.actor,
   queue: (h) => `shield-block:${h.message}:${h.token}`   // та же, что у useBlock

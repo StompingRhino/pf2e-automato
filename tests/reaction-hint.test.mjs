@@ -322,3 +322,60 @@ test("персонажу с потраченной реакцией подска
   assert.equal(w.msgs[0].flags[MOD].strike.npc, true);
   delete globalThis.canvas;
 });
+
+test("решённый вопрос уходит с карточки, остаётся «название — итог»", () => {
+  const w = world(), a = w.actor("a"), c = card([["use"], ["skip"]]), note = {};
+  c.box.closest = () => ({ querySelector: () => note });
+  ui_.defineHint("asked", { asks: true, actor: (h) => h.actor });
+  game.i18n.localize = () => "Использовано";
+  ui_.bind(w.message({ flags: { [MOD]: { asked: { actor: a.uuid, itemName: "Щит", used: true } } } }), c.root);
+  assert.equal(note.hidden, true);
+  assert.equal(c.after[0].textContent, "Щит — Использовано");
+});
+
+test("переброс: проверяет сам реагирующий — имя не повторяется", async () => {
+  await import("../scripts/builtin/failed.mjs");
+  const w = world(), a = w.actor("a");
+  const popup = (roller) => ui_.reactionWindowText(w.message({ flags: { [MOD]: { failed: { actor: a.uuid, roller, itemName: "И", actorName: "a", targetName: "b", state: "pending" } } } }), { id: "p" });
+  assert.match(popup(a.uuid), /failed\.popupSelf/);
+  assert.match(popup("Actor.z"), /failed\.popup:/);
+});
+
+test("скрытое имя второго участника прячется у игрока в окне и на карточке, ГМ видит настоящее", () => {
+  const w = world(), a = w.actor("a"), note = { innerHTML: "Тайный получит урон" };
+  game.pf2e = { settings: { tokens: { nameVisibility: true } } };
+  globalThis.fromUuidSync = () => ({ playersCanSeeName: false, actor: {} });
+  ui_.defineHint("hidden", { actor: (h) => h.actor, other: (h) => h.token, popup: (m) => `урон по ${m.flags[MOD].hidden.targetName}` });
+  const m = w.message({ flags: { [MOD]: { hidden: { actor: a.uuid, token: "T", targetName: "Тайный" } } } });
+  assert.equal(ui_.reactionWindowText(m, { id: "p", isGM: false }), "урон по PF2E_AUTOMATO.reactions.unknown");
+  assert.equal(ui_.reactionWindowText(m, { id: "gm", isGM: true }), "урон по Тайный");
+  const c = card([["skip"]]);
+  c.root.querySelector = () => note;
+  game.user = { id: "p", isGM: false };
+  ui_.bind(m, c.root);
+  assert.equal(note.innerHTML, "PF2E_AUTOMATO.reactions.unknown получит урон");
+  delete globalThis.fromUuidSync;
+});
+
+test("урон по самому реагирующему: имя щита в окне не повторяется", async () => {
+  await import("../scripts/builtin/shield-block.mjs");
+  const w = world(), a = w.actor("a");
+  assert.match(ui_.reactionWindowText(shield(w, a), { id: "p" }), /damaged\.popupSelf/);
+  assert.match(ui_.reactionWindowText(shield(w, a, { guard: "Actor.g" }), { id: "p" }), /damaged\.popup:/);
+});
+
+test("реакция на атаку: скрытое имя атакующего прячется в шёпоте у игрока и видно ведущему", async () => {
+  const { bind, defineHint } = await import("../scripts/reaction-hint.mjs");
+  const saved = { game: globalThis.game, uuid: globalThis.fromUuidSync, El: globalThis.HTMLElement };
+  try {
+    defineHint("reactionNameTest", { other: () => "Scene.s.Token.t" });
+    globalThis.fromUuidSync = () => ({ name: "Тайный & враг", playersCanSeeName: false, actor: { hasPlayerOwner: false } });
+    globalThis.HTMLElement = class {};
+    for (const isGM of [false, true]) {
+      globalThis.game = { ...saved.game, user: { isGM }, i18n: { localize: (k) => k, format: (k) => k }, pf2e: { settings: { tokens: { nameVisibility: true } } } };
+      const note = { innerHTML: "Тайный &amp; враг атакует" };
+      bind({ flags: { "pf2e-automato": { reactionNameTest: { attackerName: "Тайный & враг", state: "used" } } } }, [{ querySelector: () => note, querySelectorAll: () => [] }]);
+      assert.equal(note.innerHTML.includes("Тайный"), isGM);
+    }
+  } finally { globalThis.game = saved.game; globalThis.fromUuidSync = saved.uuid; globalThis.HTMLElement = saved.El; }
+});

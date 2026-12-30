@@ -73,7 +73,7 @@ export const BUILTIN = {
 };
 
 // Обработчики по сообщениям чата без правила: кровь — тег заклинания, статуэтка — карточка предмета (kind "card" конвейер не исполняет).
-const MESSAGE_HOOKS = [["blood-magic", bloodMagic.onMessage], ["reactive-strike", reactiveStrike.onMessage], ["onyx-dog", onyxDog.onMessage], ["one-shot-one-kill", oneShot.onMessage], ["surprise-attack", surprise.onMessage], ["spellshape", spellshape.onMessage], ["tentacular-limbs", tentacles.onMessage], ["strike-effects", strikeEffects.onMessage], ["hunt-prey", huntPrey.onMessage], ["oscillating-wave", oscillatingWave.onMessage], ["shield-ward", shieldWard.onMessage], ["damage-link", damageLink.onMessage], ["spirit-link", spiritLink.onMessage], ["apparition-sense", apparitionSense.onMessage], ["prey-share", preyShare.onMessage], ["smite", smite.onMessage], ["rage", rage.onMessage], ["kinetic-aura", kineticAura.onMessage], ["turn-flight", turnFlight.onMessage]];
+const MESSAGE_HOOKS = [["blood-magic", bloodMagic.onMessage], ["onyx-dog", onyxDog.onMessage], ["one-shot-one-kill", oneShot.onMessage], ["surprise-attack", surprise.onMessage], ["spellshape", spellshape.onMessage], ["tentacular-limbs", tentacles.onMessage], ["strike-effects", strikeEffects.onMessage], ["hunt-prey", huntPrey.onMessage], ["oscillating-wave", oscillatingWave.onMessage], ["shield-ward", shieldWard.onMessage], ["damage-link", damageLink.onMessage], ["spirit-link", spiritLink.onMessage], ["apparition-sense", apparitionSense.onMessage], ["prey-share", preyShare.onMessage], ["smite", smite.onMessage], ["rage", rage.onMessage], ["kinetic-aura", kineticAura.onMessage], ["turn-flight", turnFlight.onMessage]];
 
 // независимо: обработчик с окном (Магия крови ждёт ответа) не должен задерживать остальные; записи в актёра — через queue
 // Цена сотворения тратится и при удержании контрзаклинания (и при срыве): метамагия расходуется сотворением (spend идемпотентен по id карточки — выпуск повторит его без вреда)
@@ -88,20 +88,29 @@ export function dispatchBuiltin(message, hooks = MESSAGE_HOOKS) {
 export function initBuiltinHooks() {
   if (!globalThis.Hooks) return;   // node-тесты
   // число действий переменного заклинания спрашивает автор сообщения (игрок у себя, ГМ у себя), не ГМ-исполнитель
-  Hooks.on("preCreateChatMessage", (message) => { if (modeOf("macro") !== "off") { variableCast.snapTargets(message); huntPrey.snapTargets(message); } });
+  Hooks.on("preCreateChatMessage", (message) => { if (modeOf("actions") !== "off") variableCast.snapTargets(message); if (modeOf("macro") !== "off") huntPrey.snapTargets(message); });
   Hooks.on("createChatMessage", (message) => {
-    if (modeOf("macro") === "off") return;
+    if (modeOf("actions") === "off") return;
     variableCast.onMessage(message).catch((e) => console.error(`${MOD} | builtin variable-cast`, e));
   });
+  Hooks.on("renderChatMessageHTML", variableCast.bind);
+  Hooks.on("pf2e-automato.actionsMode", (mode) => { variableCast.onActionsMode(mode).catch((e) => console.error(`${MOD} | builtin variable-cast mode`, e)); });
+  Hooks.on("preUpdateChatMessage", (message, changes) => { variableCast.onPreUpdate(message, changes); });
+  Hooks.on("updateChatMessage", variableCast.onUpdate);
+  Hooks.on("deleteChatMessage", (message) => variableCast.closeWindow(message.id));
   Hooks.on("updateChatMessage", (message, changes) => {   // выпуск удержанного контрзаклинанием сотворения: автор доброшет отложенные снаряды
-    if (modeOf("macro") !== "off") variableCast.released(message, changes).catch((e) => console.error(`${MOD} | builtin variable-cast release`, e));
+    if (modeOf("actions") !== "off") variableCast.released(message, changes).catch((e) => console.error(`${MOD} | builtin variable-cast release`, e));
   });
   Hooks.on("createChatMessage", (message) => { dispatchBuiltin(message); });
   replayers.add((message) => { dispatchBuiltin(message); });
+  // подсказка Реактивного удара — под mode.reaction, не mode.macro; удержанное вернётся сюда после выпуска
+  const strikeHint = (message) => { if (isActiveGM() && modeOf("reaction") !== "off" && !isHeld(message)) reactiveStrike.onMessage(message).catch((e) => console.error(`${MOD} | builtin reactive-strike`, e)); };
+  Hooks.on("createChatMessage", strikeHint);
+  replayers.add(strikeHint);
   Hooks.on("createChatMessage", (message) => {   // свой хук: не зависит от mode.macro (mode.shieldBlock проверяет onMessage)
     if (isActiveGM()) shieldBlock.onMessage(message).catch((e) => console.error(`${MOD} | builtin shield-block`, e));
   });
-  Hooks.on("createChatMessage", (message) => {   // свой хук под mode.apply, не mode.macro (onMessage проверяет сам)
+  Hooks.on("createChatMessage", (message) => {   // свой хук под mode.damage, не mode.macro (onMessage проверяет сам)
     if (isActiveGM()) basicDamage.onMessage(message).catch((e) => console.error(`${MOD} | builtin basic-damage`, e));
   });
   Hooks.on("updateChatMessage", (message) => basicDamage.onCardUpdate(message));
@@ -128,10 +137,12 @@ export function initBuiltinHooks() {
   Hooks.once("ready", shapeSync(() => spellshape.syncAll(off())));
   Hooks.on("pf2e-automato.macroMode", shapeSync(() => spellshape.syncAll(off())));
   Hooks.on("createItem", shapeSync((i) => spellshape.syncItem(i, off())));
+  Hooks.on("createActor", shapeSync(async (a) => { if (!a.pack) await spellshape.syncActor(a, off()); }));
   Hooks.on("updateItem", shapeSync((i) => spellshape.syncItem(i, off())));
   const migrate = (fn) => async (...a) => { await whenSettled(); if (isActiveGM() && modeOf("macro") !== "off") fn(...a).catch((e) => console.error(`${MOD} | builtin migrate`, e)); };
   Hooks.once("ready", migrate(async () => { await oneShot.migrateAll(); await sweep(); }));
   Hooks.on("createItem", migrate(async (i) => { await oneShot.migrateItem(i); }));
+  Hooks.on("createActor", migrate(async (a) => { if (!a.pack) await oneShot.migrateActor(a); }));
   Hooks.on("updateItem", migrate(async (i) => { await oneShot.migrateItem(i); }));
   Hooks.on("renderChatMessageHTML", onyxDog.bindDismiss);
   Hooks.on("renderChatMessageHTML", shieldBlock.trackApplyClicks);
@@ -159,7 +170,7 @@ export function initBuiltinHooks() {
   const gmMacro = (id, fn) => (...a) => { if (isActiveGM() && modeOf("macro") !== "off") Promise.resolve().then(() => fn(...a)).catch((e) => console.error(`${MOD} | builtin ${id}`, e)); };
   Hooks.on("pf2e.endTurn", gmMacro("suffocation turn", suffocation.onEndTurn));
   Hooks.on("pf2e.startTurn", gmMacro("spirit-link turn", spiritLink.onStartTurn));   // перенос ПЗ в начале хода заклинателя (исполняет лидер ГМа)
-  Hooks.on("updateWorldTime", gmMacro("aeon-heal", (now, dt) => aeonHeal.onTime(now, dt)));   // камень вечных: 1 ПЗ в минуту
+  Hooks.on("updateWorldTime", (now, dt) => { if (isActiveGM() && modeOf("healTime") !== "off") aeonHeal.onTime(now, dt).catch((e) => console.error(`${MOD} | builtin aeon-heal`, e)); });   // камень вечных: 1 ПЗ в минуту
   Hooks.on("renderChatMessageHTML", maneuver.bind);   // кнопки манёвров атакой заклинания
   Hooks.on("deleteItem", gmMacro("suffocation", suffocation.onDelete));
   Hooks.on("deleteItem", (item, options, ...rest) => { if (!options?.[MOD]?.undo) return gmMacro("rage", rage.onDelete)(item, options, ...rest); });   // откат модулем — ярости не было, иммунитета нет
@@ -171,9 +182,9 @@ export function initBuiltinHooks() {
   gear.init();   // выдача и уборка временного снаряжения (уборка не зависит от режима макросов)
   Hooks.on("renderChatMessageHTML", strikeEffects.bind);
   Hooks.on("moveToken", (doc, movement) => {
-    if (!isActiveGM() || modeOf("macro") === "off") return;
-    reactiveStrike.onMove(doc, movement).catch((e) => console.error(`${MOD} | builtin reactive-strike move`, e));
-    turnFlight.onMove(doc, movement).catch((e) => console.error(`${MOD} | builtin turn-flight move`, e));
+    if (!isActiveGM()) return;
+    if (modeOf("reaction") !== "off") reactiveStrike.onMove(doc, movement).catch((e) => console.error(`${MOD} | builtin reactive-strike move`, e));
+    if (modeOf("macro") !== "off") turnFlight.onMove(doc, movement).catch((e) => console.error(`${MOD} | builtin turn-flight move`, e));
   });
 }
 

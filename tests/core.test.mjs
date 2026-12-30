@@ -128,7 +128,7 @@ function setup() {
     getCondition: (slug) => ({ toObject: () => ({ name: slug, type: "condition", system: { slug, value: { isValued: COND_DATA[slug], value: COND_DATA[slug] ? 1 : null } } }) }),
     updateConditionValue: async (id, actor, v) => { actor.items.find((i) => i.id === id).system.value.value = v; }
   } } };
-  globalThis.foundry = { utils: { mergeObject: (a, b) => merge(a, b), getProperty: getDeep } };
+  globalThis.foundry = { utils: { mergeObject: (a, b) => merge(a, b), getProperty: getDeep, deepClone: (o) => structuredClone(o) } };
   globalThis.CONFIG = { PF2E: { Item: { documentClasses: { effect: { validTraits: { fire: 1 } } } } } };
   globalThis.fromUuid = async (u) => registry.get(u) ?? null;
 }
@@ -254,5 +254,104 @@ test("applyOps + undoOps: frightened по степеням, идемпотент
     assert.deepEqual(await undoOps(msg, "self"), { undone: 1 });
     assert.equal(author.items.length, 0);
     assert.deepEqual(await undoOps(msg, "self"), { undone: 0 });
+  } finally { teardown(); }
+});
+
+test("applyOps: эффект или состояние уже действует — строка отработана (kept), повтор и откат ничего не трогают", async () => {
+  setup();
+  try {
+    const EFF = "Compendium.pf2e.spell-effects.Item.frost";
+    registry.set(EFF, { type: "effect", toObject: () => ({ _id: "src", name: "Frost", type: "effect", system: { traits: { value: [] } }, _stats: {} }) });
+    const tok = mkActor("Actor.t");
+    registry.set("Scene.s.Token.t1", { uuid: "Scene.s.Token.t1", actor: tok });
+    registry.set("Actor.author", mkActor("Actor.author"));
+    const card = (id) => ({ id, flags: { [MOD]: { use: { actor: "Actor.author", token: null, item: null, targets: [{ key: "t1", uuid: "Scene.s.Token.t1" }], rule: {}, state: {} } } },
+      async update(d) { for (const [p, v] of Object.entries(d)) setDeep(this, p, v); } });
+    const steps = [{ to: "target", effect: { uuid: EFF } }, { to: "target", condition: { slug: "frightened", value: 1, policy: "max" } }], o = { scope: "challenge", degree: 0 };
+    assert.deepEqual((await applyOps(card("A"), "t1", steps, o)).map((x) => x.op), ["created", "created"]);
+    const again = card("B");   // то же заклинание ещё раз, пока прежний эффект висит
+    assert.deepEqual((await applyOps(again, "t1", steps, o)).map((x) => x.op), ["kept", "kept"]);
+    assert.deepEqual(await applyOps(again, "t1", steps, o), []);
+    assert.equal(again.flags[MOD].use.state.challenge.applied.t1.ops.length, 2);
+    assert.equal((await undoOps(again, "t1")).undone, 0);
+    assert.equal(tok.items.length, 2);   // эффекты первого сотворения целы
+    assert.equal(again.flags[MOD].use.state.challenge.applied.t1, undefined);
+  } finally { teardown(); }
+});
+
+test("повторное сотворение: срок начинается заново, откат возвращает прежний эффект с его отсчётом; больший круг, бессрочный и Поддержание не меняются", async () => {
+  setup();
+  try {
+    const { renews } = await import("../scripts/apply.mjs");
+    const eff = (level, unit, meta) => ({ system: { level: { value: level }, duration: { unit } }, flags: { [MOD]: { meta } } });
+    const M = { message: "B" }, old = { message: "A" };
+    assert.equal(renews(eff(2, "rounds", old), eff(2, "rounds"), M), true);
+    assert.equal(renews(eff(3, "rounds", old), eff(2, "rounds"), M), false);
+    assert.equal(renews(eff(2, "unlimited", old), eff(2, "unlimited"), M), false);
+    assert.equal(renews(eff(1, "unlimited", old), eff(2, "unlimited"), M), true);
+    assert.equal(renews(eff(2, "rounds", { message: "B" }), eff(2, "rounds"), M), false);
+    assert.equal(renews(eff(2, "rounds", { ...old, sustainOf: "k" }), eff(2, "rounds"), M), false);
+    assert.equal(renews(eff(2, "rounds", { ...old, source: "zone" }), eff(2, "rounds"), M), false);
+
+    // предметы разных ступеней делят один эффект: решает уровень предмета; иммунитет не продлевается; истёкший — не помеха
+    assert.equal(renews(eff(1, "minutes", { ...old, tier: 12 }), eff(1, "minutes"), { ...M, tier: 6 }), false);
+    assert.equal(renews(eff(1, "minutes", { ...old, tier: 6 }), eff(1, "minutes"), { ...M, tier: 12 }), true);
+    const imm = { system: { slug: "effect-dash-of-herbs-immunity", level: { value: 1 }, duration: { unit: "minutes" } } };
+    assert.equal(renews(eff(1, "minutes", old), imm, M), false);
+    assert.equal(renews({ ...eff(3, "minutes", old), isExpired: true }, eff(2, "minutes"), M), true);
+
+    const EFF = "Compendium.pf2e.spell-effects.Item.frost2";
+    registry.set(EFF, { type: "effect", toObject: () => ({ _id: "src", name: "Frost", type: "effect", system: { traits: { value: [] }, level: { value: 1 }, duration: { value: 1, unit: "rounds", expiry: "turn-start" } }, _stats: {} }) });
+    const tok = mkActor("Actor.t"), create = tok.createEmbeddedDocuments;
+    let now = 100;
+    tok.createEmbeddedDocuments = async (t, datas, opts) => { const made = await create(t, datas); for (const [n, i] of made.entries()) { if (opts?.keepId) { i.id = datas[n]._id; i.uuid = `Actor.t.Item.${i.id}`; registry.set(i.uuid, i); } const del = i.delete; i.delete = async () => { await del(); registry.delete(i.uuid); }; i.system.start = { value: now, initiative: null }; i.toObject = () => structuredClone({ _id: i.id, name: i.name, type: i.type, system: i.system, flags: i.flags, _stats: i._stats }); i.update = async (d) => { for (const [k, v] of Object.entries(d)) setDeep(i, k, v); }; } return made; };
+    registry.set("Scene.s.Token.t1", { uuid: "Scene.s.Token.t1", actor: tok });
+    registry.set("Actor.author", mkActor("Actor.author"));
+    const card = (id) => ({ id, flags: { [MOD]: { use: { actor: "Actor.author", token: null, item: null, targets: [{ key: "t1", uuid: "Scene.s.Token.t1" }], rule: {}, state: {} } } },
+      async update(d) { for (const [p, v] of Object.entries(d)) setDeep(this, p, v); } });
+    const steps = [{ to: "target", effect: { uuid: EFF } }], o = { scope: "challenge", degree: 0 }, starts = () => tok.items.map((i) => i.system.start.value);
+    const A = card("A"), B = card("B");
+    await applyOps(A, "t1", steps, o);
+    now = 160;
+    assert.deepEqual((await applyOps(B, "t1", steps, o)).map((x) => [x.op, x.data?.length]), [["created", 1]]);
+    assert.deepEqual(starts(), [160]);   // один эффект, срок новый
+    assert.deepEqual(await applyOps(B, "t1", steps, o), []);
+    now = 200;
+    await undoOps(B, "t1");
+    assert.deepEqual(starts(), [100]);   // прежний вернулся со своим отсчётом
+    assert.equal((await undoOps(A, "t1")).undone, 1);   // id прежний: журнал первой карточки его находит
+    assert.deepEqual(starts(), []);
+
+    // первую карточку откатили раньше второй: снятый ею эффект не воскресает
+    const C = card("C"), D = card("D"), all = { C, D };
+    globalThis.game.messages = { get: (id) => all[id] ?? null };
+    await applyOps(C, "t1", steps, o);
+    await applyOps(D, "t1", steps, o);
+    await undoOps(C, "t1");
+    await undoOps(D, "t1");
+    assert.deepEqual(starts(), []);
+
+    // эффект на выбранное оружие: другое оружие — рядом, то же — смена
+    const ARM = "Compendium.pf2e.spell-effects.Item.runic", pick = (sel) => registry.set(ARM, { type: "effect", toObject: () => ({ _id: "src", name: "Runic", type: "effect", system: { traits: { value: [] }, level: { value: 1 }, duration: { value: 1, unit: "minutes" }, rules: [{ key: "ChoiceSet", choices: { ownedItems: true }, selection: sel }] }, _stats: {} }) });
+    const armed = () => tok.items.map((i) => i.system.rules[0].selection), runic = [{ to: "target", effect: { uuid: ARM } }];
+    pick("sword"); await applyOps(card("E"), "t1", runic, o);
+    pick("axe"); await applyOps(card("F"), "t1", runic, o);
+    assert.deepEqual(armed(), ["sword", "axe"]);
+    pick("sword"); await applyOps(card("G"), "t1", runic, o);
+    assert.deepEqual(armed(), ["axe", "sword"]);
+
+    // мазь на оружие: счётчик боеприпасов только у оружия с ними; второй эффект с той же картинкой получает картинку оружия
+    const SALVE = "Compendium.pf2e.equipment-effects.Item.salve", salve = [{ to: "target", effect: { uuid: SALVE } }];
+    const smear = async (id, sel) => {
+      registry.set(SALVE, { type: "effect", toObject: () => ({ _id: "src", name: "Salve", type: "effect", img: "salve.webp", system: { traits: { value: [] }, level: { value: 1 }, badge: { type: "counter", value: 10 }, duration: { value: 1, unit: "hours" }, rules: [{ key: "ChoiceSet", choices: { ownedItems: true }, selection: sel }, { key: "AdjustStrike", property: "materials" }] } }) });
+      await applyOps(card(id), "t1", salve, o);
+      const e = tok.items.find((i) => i.name === "Salve" && i.system.rules[0].selection === sel);
+      return [e.img, e.system.badge?.value ?? null];
+    };
+    for (const [id, expend] of [["w1", null], ["w2", null], ["bow", 1]]) tok.items.push({ id, type: "weapon", img: `${id}.webp`, system: { expend } });
+    assert.deepEqual(await smear("H", "w1"), ["salve.webp", null]);
+    assert.deepEqual(await smear("I", "w2"), ["w2.webp", null]);
+    assert.deepEqual(await smear("J", "bow"), ["bow.webp", 10]);
+    assert.deepEqual(await smear("K", "w1"), ["salve.webp", null]);   // повтор на то же оружие картинку не меняет
   } finally { teardown(); }
 });

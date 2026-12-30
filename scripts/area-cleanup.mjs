@@ -71,9 +71,9 @@ async function removeAll(regions) {
 
 /** Урон, который ждёт карточка: у правила он не свой (ruleDealsDamage), у предмета есть строки урона или испытание задаёт урон по степеням. */
 async function damageKind(use, item) {
-  const bd = await import("./builtin/basic-damage.mjs");
+  const bd = await import("./builtin/basic-damage.mjs"), { modeOf } = await import("./settings.mjs");
   const ch = use.rule?.onUse?.challenge;   // урон по итогам — только у испытания цели (check — бросок автора)
-  if (bd.ruleDealsDamage(use.rule) || !(Object.keys(item?.system?.damage ?? {}).length || ch?.damageByDegree || ch?.basic === true)) return "none";
+  if (modeOf("damage") === "off" || bd.ruleDealsDamage(use.rule) || !(Object.keys(item?.system?.damage ?? {}).length || ch?.damageByDegree || ch?.basic === true)) return "none";
   return bd.degreeTable(use.rule, item) ? "tracked" : "untracked";
 }
 
@@ -96,7 +96,7 @@ export function settleArea(messageId, { flow = false } = {}) {
     const passed = flow || !!Object.keys(use.state?.challenge?.results ?? {}).length;
     const ok = areaSettled(use, {
       targets, resolved: ch ? await allResolved(message) : true, damage: await damageKind(use, item), link,
-      afterApply: passed && effectiveMode("apply", use, mode) === "auto", afterTarget: passed && effectiveMode("effect", use, mode) === "auto"
+      afterApply: mode("apply") === "off" || (passed && effectiveMode("apply", use, mode) === "auto"), afterTarget: passed && effectiveMode("effect", use, mode) === "auto"
     });
     if (ok) await removeAll(regions);
   });

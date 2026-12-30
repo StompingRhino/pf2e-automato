@@ -113,11 +113,16 @@ export async function restoreItem(item) {
 /** off: переключатели возвращаются; иначе — миграция (снятие). */
 export const syncItem = (item, off) => (off ? restoreItem(item) : migrateItem(item));
 
+/** Все предметы актёра. Нужен и на createActor: у предметов, пришедших вместе с актёром (импорт, копия), Foundry createItem не зовёт. */
+export async function syncActor(actor, off) {
+  for (const i of [...(actor?.items ?? [])]) await syncItem(i, off);
+}
+
 export async function syncAll(off) {
   const actors = [...game.actors, ...game.scenes.contents.flatMap((s) => s.tokens.filter((t) => !t.actorLink).map((t) => t.actor))];
   for (const a of actors) {
     if (off) for (const e of shapeEffects(a?.items ?? [])) await e.delete();   // иначе опции эффекта и переключателя задвоятся
-    for (const i of a?.items ?? []) await syncItem(i, off);
+    await syncActor(a, off);
   }
 }
 

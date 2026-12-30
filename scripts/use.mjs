@@ -13,7 +13,7 @@ import * as actions from "./actions.mjs";
 import { itemRange, markFar, inRange, TENTACLES } from "./range.mjs";
 import { recentShape, spentOptions, optionOf } from "./builtin/spellshape.mjs";
 import { moveOrder, areaPoint } from "./move.mjs";
-import { asksActions, pf2eVariants, variantActions } from "./builtin/variable-cast.mjs";
+import { asksActions, pf2eVariants, spellOf, variantActions } from "./builtin/variable-cast.mjs";
 import { isHeld, isCounterGate, replayers } from "./hold.mjs";
 import * as sustain from "./sustain.mjs";
 import { whisper, esc } from "./builtin/lib.mjs";
@@ -21,6 +21,7 @@ import { cardButton } from "./card.mjs";
 import { spellDcOf } from "./familiar.mjs";
 import { strikeLinked } from "./strike-link.mjs";
 import { needsTarget } from "./builtin/impulse-gate.mjs";
+import { seenName } from "./reaction-hint.mjs";
 
 const CAST = "origin:action:slug:cast-a-spell";
 const CARD_TYPES = new Set(["consumable", "equipment", "spell", "weapon", "armor", "treasure", "backpack", "shield", "ammo"]);   // ammo: активация боеприпаса (Golden-Cased Bullet) — с карточки
@@ -73,7 +74,7 @@ export function buildSnapshot(i) {
     ...(((i.resolved.hints?.possible?.length ?? 0) + (i.resolved.hints?.excluded?.length ?? 0)) && { hints: { possible: i.resolved.hints.possible ?? [], excluded: i.resolved.hints.excluded ?? [] } }),   // подсказки разметки (только ГМу в чате)
     slug: i.resolved.slug ?? null, sourceUuid: i.resolved.sourceUuid ?? null,
     item: i.item, actor: i.actor ?? null, token: i.token ?? null,
-    dc: i.dc ?? null, createdAt: i.now, ...(castAt(i.actor) && { at: castAt(i.actor) }), targets: i.targets ?? [], state,
+    dc: i.dc ?? null, ...(i.range != null && { range: i.range }), createdAt: i.now, ...(castAt(i.actor) && { at: castAt(i.actor) }), targets: i.targets ?? [], state,
     ...(i.rollOptions?.length && { rollOptions: i.rollOptions })
   };
 }
@@ -140,10 +141,11 @@ function onPreCreateMessage(message, data, options, userId) {
   }
   const yielded = compat.shouldYield(resolved.rule, { slug: resolved.slug, sourceUuid: resolved.sourceUuid }) ? "pf2e-automations" : null;
   const snapshot = buildSnapshot({
+    range: rangeOf(resolved.rule.onUse, item, origin.rollOptions, item?.actor ?? tokenDoc?.actor),
     kind, resolved, consume: isConsume(message), yielded, dc, targets, now: Date.now(),
     needsTarget: needsTarget(item, resolved.rule.onUse, { linked: !!linked, source: resolved.source }),
-    // варианты pf2e: ждать кнопку варианта и без макросов — окна нет, от варианта зависят цели
-    awaitingActions: (modeOf("macro") !== "off" || pf2eVariants(item)) && !message.flags?.[MOD]?.cast?.actions && asksActions(origin, item?.system?.time?.value),
+    // варианты pf2e: ждать кнопку варианта и при mode.actions=off — окна нет, от варианта зависят цели
+    awaitingActions: (modeOf("actions") !== "off" || pf2eVariants(item)) && !message.flags?.[MOD]?.cast?.actions && asksActions(origin, item?.system?.time?.value),
     item: { uuid: origin.uuid ?? null, name: item?.name ?? origin.name ?? "", type: origin.type ?? item?.type ?? null, sourceId: resolved.sourceUuid },
     actor, token: tokenDoc?.uuid ?? null
   });
@@ -171,7 +173,7 @@ export function liveTargets(onUse, sp, item, rollOptions = [], flatFailed = []) 
   if (onUse?.targets !== "area" && targets.length && (onUse?.challenge || onUse?.check || onUse?.apply?.some((a) => a.to === "target"))) {
     const far = markFar(targets, tokenDoc?.object, itemRange(item, [...(rollOptions ?? []), ...casterOptions(item?.actor ?? tokenDoc?.actor)])).filter((t) => t.far);
     for (const t of far) targets.find((x) => x.key === t.key).far = t.far;
-    if (far.length) ui.notifications?.warn(far.map((t) => L("chat.outOfRange", { name: t.name, d: t.far.d, r: t.far.r })).join(" "));
+    if (far.length) ui.notifications?.warn(far.map((t) => L("chat.outOfRange", { name: seenName(globalThis.fromUuidSync?.(t.uuid) ?? t), d: t.far.d, r: t.far.r })).join(" "));
   }
   return markFlat(targets, flatFailed);
 }
@@ -187,9 +189,9 @@ export function markFlat(targets, flatFailed) {
  * вместо него метка activation = {item, id, choice?, useId}. rollOptions снимка идут в `when` шагов. СЛ уже посчитана (onPreCreateMessage для него пропускается: hasSnapshot).
  * -> данные ChatMessage без speaker.
  */
-export function activationUse({ item, resolved, onUse, dc, targets, rollOptions = [], activation, actor, token, content, now = Date.now() }) {
+export function activationUse({ item, resolved, onUse, dc, targets, range = null, rollOptions = [], activation, actor, token, content, now = Date.now() }) {
   const snapshot = buildSnapshot({
-    kind: "use", activation: true, dc, targets, now, rollOptions, actor, token,
+    kind: "use", activation: true, dc, targets, range, now, rollOptions, actor, token,
     needsTarget: needsTarget(item, onUse, { source: resolved?.source }),
     resolved: { rule: { v: resolved?.rule?.v ?? 1, onUse }, source: resolved?.source, confidence: resolved?.confidence, slug: resolved?.slug, sourceUuid: resolved?.sourceUuid },
     item: { uuid: item.uuid, name: item.name, type: item.type, sourceId: resolved?.sourceUuid ?? null }
@@ -199,6 +201,9 @@ export function activationUse({ item, resolved, onUse, dc, targets, rollOptions 
 
 /** Опции актёра для дальности: метамагия (`spellshape:*`, не feat:reach-spell — это наличие черты) без потраченной на прошлое сотворение,
  *  метамагия, нажатая только что (эффект ведущий ещё не создал), и «Руки-щупальца». */
+/** Дальность для мишени на карточке — в снимок: к её нажатию «Дальнее заклинание» уже потрачено. null — мерить нечего. */
+export const rangeOf = (onUse, item, rollOptions, caster) => (onUse?.challenge && onUse.targets !== "area" ? itemRange(item, [...(rollOptions ?? []), ...casterOptions(caster)]) : null);
+
 function casterOptions(caster) {
   if (!caster) return [];
   const spent = spentOptions(caster.items ?? []);
@@ -263,7 +268,7 @@ export async function onCreateMessage(message) {
 /** variable-cast снял awaitingActions (число записано или окно отменено) — ГМ продолжает исполнение.
  *  Вариант pf2e обрабатывает нажавший: он видит сцену заклинателя и свои цели; не успел — дозапуск ГМа (resumePending). */
 export async function onUpdateMessage(message, changes, options, userId) {
-  if (userId === game.user.id && changes?.flags?.pf2e?.origin?.variant && useOf(message)?.state?.awaitingActions) return void await tolerate("variantChosen", () => variantChosen(message));
+  if (userId === game.user.id && changes?.flags?.pf2e?.origin?.variant && useOf(message)?.state?.awaitingActions && pf2eVariants(spellOf(message))) return void await tolerate("variantChosen", () => variantChosen(message));
   if (!guardActiveGM() || changes?.flags?.[MOD]?.use?.state?.awaitingActions !== false) return;
   if (useOf(message)?.kind !== "use") return;
   await tolerate("runUse", () => execUse(message.id, true));
@@ -282,7 +287,9 @@ async function variantChosen(message) {
       const caster = use.token ? fromUuidSync(use.token) : null;
       const targets = use.targets?.length ? use.targets : liveTargets({}, message.speaker, item);   // у pf2e сначала сотворение, потом вариант: цель могли навести между ними
       patch[flagPath("use", "rule", "onUse", "targets")] = "selected";
-      patch[flagPath("use", "targets")] = markFar(targets, caster?.object, itemRange(item, [...(origin.rollOptions ?? []), ...casterOptions(item.actor)]));
+      const range = itemRange(item, [...(origin.rollOptions ?? []), ...casterOptions(item.actor)]);
+      patch[flagPath("use", "range")] = range;
+      patch[flagPath("use", "targets")] = markFar(targets, caster?.object, range);
     }
   } finally {
     await message.update(patch);
@@ -350,6 +357,35 @@ async function stepTargets(use) {
     return (use.state?.area?.keys ?? []).map((key) => ({ key, doc: scene?.tokens.get(key) ?? null, region }));
   }
   return Promise.all(inRange(use.targets).map(async (t) => ({ key: t.key, doc: await fromUuid(t.uuid) })));
+}
+
+/** Чистая: снимок с добавленными целями. Прежние остаются (у них могут быть итоги). Отсеянная по дальности берётся заново (её уже перемерили), провал чистой проверки — только force. */
+export function mergeTargets(use, picked, { force = false } = {}) {
+  const old = use.targets ?? [], area = use.state?.area?.keys;
+  const has = (k) => (area ? area.includes(k) : old.some((t) => t.key === k && (!t.far || (t.far.flat && !force))));
+  const fresh = picked.filter((t) => !has(t.key)), ids = new Set(fresh.map((t) => t.key));
+  const flat = !area && !force && picked.some((t) => old.some((x) => x.key === t.key && x.far?.flat));
+  return { targets: [...old.filter((t) => !ids.has(t.key)), ...fresh], keys: area ? [...area, ...ids] : null, added: [...ids], flat };
+}
+
+/** Мишень на карточке: добавить цели нажавшего и довести их до того же шага, что у остальных. Дальность мерит нажавший (его сцена на экране). -> { reason?: "none"|"flat"|"noEffect" } */
+export function addTargets(messageId, uuids, { force = false } = {}) {
+  return queue(`use:${messageId}`, async () => {
+    const message = game.messages.get(messageId), use = useOf(message);
+    if (!saves.aimable(use, modeOf("challenge")) || isCounterGate(message)) throw new Error("addTargets: недоступно для этого сообщения");
+    const onUse = use.rule.onUse, scene = (use.token ? fromUuidSync(use.token)?.parent : null) ?? sceneOfUuid(use.state?.area?.regionUuid);
+    const picked = uuids.map((u) => fromUuidSync(u)).filter((d) => d?.documentName === "Token" && d.actor && (!scene || d.parent === scene))
+      .map((d) => ({ key: d.id, uuid: d.uuid, name: d.name, pc: !!d.actor.hasPlayerOwner }));
+    const { targets, keys, added, flat } = mergeTargets(use, picked, { force });
+    if (!added.length) return { reason: flat ? "flat" : "none" };
+    await message.update({ [flagPath("use", "targets")]: targets, ...(keys && { [flagPath("use", "state", "area", "keys")]: keys }) });
+    const live = (await saves.challengeTargets(message)).map((t) => t.key), mode = modeOf("effect");
+    const steps = onUse.apply?.some((s) => s.to === "target") && use.confidence !== "low";
+    // остальным уже наложено (само или кнопкой) — новым тоже; иначе их возьмёт общая кнопка
+    if (steps && mode !== "off" && (mode === "auto" || Object.keys(use.state?.apply ?? {}).length)) for (const key of added) await applyUseSteps(message, useOf(message), { only: key });
+    if (modeOf("challenge") === "auto") await saves.runChallenge(message, { keys: added });
+    return added.some((k) => live.includes(k)) || steps ? {} : { reason: "noEffect" };
+  });
 }
 
 /** Кнопка «Применить» (effect=button): onUse.apply для kind use + high. */
@@ -778,7 +814,7 @@ export async function resumePending({ maxAgeMinutes } = {}) {
   const recent = game.messages.contents.slice(-100);
   for (const m of recent) {   // вариант pf2e выбран, а нажавший флаг не снял (вкладка закрылась)
     const u = useOf(m);
-    if (u?.kind === "use" && u.state?.awaitingActions && m.flags?.pf2e?.origin?.variant && now - (u.createdAt ?? 0) <= age * 60000) await tolerate("variantChosen", () => variantChosen(m));
+    if (u?.kind === "use" && u.state?.awaitingActions && m.flags?.pf2e?.origin?.variant && pf2eVariants(spellOf(m)) && now - (u.createdAt ?? 0) <= age * 60000) await tolerate("variantChosen", () => variantChosen(m));
   }
   const list = recent.filter((m) => isResumable(useOf(m), now, age));
   for (const m of list) await tolerate("resume", () => execUse(m.id, true));

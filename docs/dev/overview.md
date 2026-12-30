@@ -76,6 +76,10 @@ JSON-схеме (поля — `rules-format.md`): флаг предмета, м�
 |---|---|---|
 | `mode.zone` / `mode.effect` / `mode.challenge` | auto / button / off | зоны; эффекты при использовании; бросок испытаний |
 | `mode.apply` | auto / **button** / off | состояния по степеням (по умолчанию — кнопкой ГМа) |
+| `mode.damage` | **same** / auto / button / off | урон по спасброску (`basic-damage.mjs`); `same` — как `mode.apply` (решает `modeOf`) |
+| `mode.target` | **auto** / button / off | способность без нужной цели: запретить / предупредить / ничего |
+| `mode.actions` | **auto** / button / off | число действий (`variable-cast.mjs`): окно само / кнопкой на карточке / как в pf2e |
+| `mode.links` / `mode.healTime` | auto / off | гасить ссылки на проверку; лечение камнем вечных по часам мира |
 | `mode.reaction` / `mode.macro` | auto / off | подсказки реакций; макросы правил |
 | `mode.shieldBlock` | auto / off | напоминание «Блок щитом» (шёпот с кнопкой при уроне по существу с поднятым щитом); после блока заклинание «Щит» снимается |
 | `mode.computed` | auto / off | вычисляемые опции броска (раздел ниже): «Стайный» без переключателя; off возвращает переключатель pf2e |

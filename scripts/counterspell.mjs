@@ -208,7 +208,7 @@ export function candidates(message) {
 }
 
 /** Удержание имеет смысл при активном ГМ и работающих проверках/шагах: иначе окно и карточка проверки не откроются (тишина, реакция цела). */
-export const counterEnabled = (gm = !!game.users?.activeGM) => gm && modeOf("challenge") !== "off" && modeOf("effect") !== "off";
+export const counterEnabled = (gm = !!game.users?.activeGM) => gm && modeOf("challenge") !== "off" && modeOf("effect") !== "off" && modeOf("reaction") !== "off";
 
 /** preCreateChatMessage на клиенте создателя: карточка сотворения рождается удержанной, только если есть кандидат; нет — карточку не трогаем. Сомнение — не удерживаем. */
 export function onPreCreate(message) {
@@ -261,9 +261,9 @@ export async function run({ ev, owner, item, entry, key, spend, build, ask = eve
   const targetRank = targetRankOf(cast), spellName = spell?.name ?? cast?.flags?.pf2e?.origin?.name ?? "";
   const cond = triggerText(item);
   const pay = choices?.length === 1 ? ` ${L("events.counter.expends", { what: choices[0].label })}` : choices ? ` ${L("events.counter.choose")}` : "";
-  const prompt = `${L("events.counter.prompt", { item: item.name, spell: spellName, caster: caster?.name ?? "", rank: targetRank })}${pay}${cond ? ` ${L("events.counter.trigger", { text: cond })}` : ""}`;
+  const prompt = `${L("events.counter.prompt", { actor: owner.name, item: item.name, spell: spellName, caster: caster?.name ?? "", rank: targetRank })}${pay}${cond ? ` ${L("events.counter.trigger", { text: cond })}` : ""}`;
   const variants = choices?.length > 1 ? { choices: choices.map((o) => ({ name: `${item.name} (${o.short})`, arg: o.id })) } : {};
-  const hint = { itemName: item.name, popup: prompt, cast: cast.id, ...variants };
+  const hint = { itemName: item.name, popup: prompt, cast: cast.id, target: (ev.otherToken ?? cast.token)?.uuid, targetName: caster?.name, ...variants };
   const yes = await ask(owner, hint, WINDOW_MS);
   const pick = choices?.length > 1 ? choices.find((o) => o.id === yes) : choices?.[0];
   let paid = null;

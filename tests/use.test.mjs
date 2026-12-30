@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 globalThis.foundry = { data: { regionBehaviors: { RegionBehaviorType: class {} }, fields: new Proxy({}, { get: () => class {} }) } };
 const use = await import("../scripts/use.mjs");
-const { hasSnapshot, useKindOf, isConsume, buildSnapshot, wantsSnapshot, areaUpdate, isResumable } = use;
+const { hasSnapshot, useKindOf, isConsume, buildSnapshot, wantsSnapshot, areaUpdate, isResumable, mergeTargets } = use;
 
 const msg = (pf2e) => ({ flags: { pf2e } });
 const CAST = "origin:action:slug:cast-a-spell";
@@ -191,4 +191,15 @@ test("excludesAuthor: конус/линия/эманация без автора
   for (const sh of ["burst", "cylinder", undefined]) assert.equal(use.excludesAuthor({}, r(sh)), false, String(sh));
   assert.equal(use.excludesAuthor({ excludeSelf: false }, r("cone")), false);
   assert.equal(use.excludesAuthor({ excludeSelf: true }, r("burst")), true);
+});
+
+test("mergeTargets: прежние цели остаются, повтор не добавляется, цель вне дальности берётся заново, область пополняет keys", async () => {
+  const a = { key: "a" }, b = { key: "b", far: { d: 60, r: 30 } }, c = { key: "c" };
+  assert.deepEqual(mergeTargets({ targets: [a, b] }, [a, { key: "b" }, c]), { targets: [a, { key: "b" }, c], keys: null, added: ["b", "c"], flat: false });
+  assert.deepEqual(mergeTargets({ targets: [a] }, [a]).added, []);
+  assert.deepEqual(mergeTargets({ targets: [a], state: { area: { keys: ["a"] } } }, [a, c]), { targets: [a, c], keys: ["a", "c"], added: ["c"], flat: false });
+  // провал чистой проверки мишенью не обойти, Alt ведущего (force) — можно
+  const f = { key: "f", far: { flat: true } };
+  assert.deepEqual([mergeTargets({ targets: [f] }, [{ key: "f" }])].map((r) => [r.added, r.flat]), [[[], true]]);
+  assert.deepEqual(mergeTargets({ targets: [f] }, [{ key: "f" }], { force: true }).added, ["f"]);
 });

@@ -1582,3 +1582,14 @@ test("валидатор expend: формы, ровно одно из mod/statis
   const r = ruleToForm(validate(entry({ expend: { from: "prepared", spell: "same" } })).rule);
   assert.deepEqual(validate(formToRule(r)).rule.onEvent[0].counter, { expend: { from: "prepared", spell: "same" } }, "лист не теряет expend");
 });
+
+test("mode.reaction=off: сотворение не удерживается, запись с ценой реакции не спрашивает", async () => {
+  Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.reaction": "auto" });
+  assert.equal(cs.counterEnabled(true), true);
+  settings["mode.reaction"] = "off";
+  assert.equal(cs.counterEnabled(true), false);
+  const n = hints.length;
+  assert.equal(await ev.runEntry({ id: "ROFF", options: new Set() }, { uuid: "Actor.x" }, { rule: {} }, { i: 0, entry: { cost: "reaction", apply: [{ to: "self" }] } }), null);
+  assert.equal(hints.length, n);
+  delete settings["mode.reaction"];
+});

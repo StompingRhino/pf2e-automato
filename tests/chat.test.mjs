@@ -54,9 +54,12 @@ test("результат: Применить только ГМу и по реж�
   const state = { challenge: { results: { a: { degree: 1, total: 12 }, b: { degree: 2, total: 22 } }, applied: {} } };
   let vm = buildViewModel(mkMsg({ state }), gm, mkEnv());
   assert.deepEqual(vm.challenge.rows.map((r) => r.canApply), [true, false]);   // у b нет шагов на успех
-  assert.ok(vm.challenge.canApplyAll);
-  assert.equal(buildViewModel(mkMsg({ state }), pl, mkEnv()).challenge.canApplyAll, false);
-  assert.equal(buildViewModel(mkMsg({ state }), gm, mkEnv({ modes: { apply: "off" } })).challenge.canApplyAll, false);
+  assert.equal(vm.challenge.bulkApply, false);   // применимая строка одна — общей кнопки нет
+  assert.equal(vm.challenge.rows[0].main, true);
+  const two = { challenge: { results: { a: { degree: 1, total: 12 }, b: { degree: 1, total: 13 } }, applied: {} } };
+  assert.equal(buildViewModel(mkMsg({ state: two }), gm, mkEnv()).challenge.bulkApply, true);
+  assert.equal(buildViewModel(mkMsg({ state: two }), pl, mkEnv()).challenge.bulkApply, false);
+  assert.equal(buildViewModel(mkMsg({ state: two }), gm, mkEnv({ modes: { apply: "off" } })).challenge.bulkApply, false);
 
   state.challenge.applied.a = { ops: [{ op: "created" }], degree: 1 };
   state.challenge.results.a.changedAfterApply = true;
@@ -88,7 +91,8 @@ test("множитель урона: только basic, только показ
   const vm = buildViewModel(mkMsg({ rule: basic, state }), gm, mkEnv());
   assert.match(vm.challenge.rows[0].multiplier, /"value":2/);
   assert.match(vm.challenge.rows[1].multiplier, /½/);
-  assert.equal(vm.challenge.canApplyAll, false);
+  assert.equal(vm.challenge.bulkApply, false);
+  assert.ok(vm.challenge.rows.every((r) => !r.canApply));
   assert.equal(buildViewModel(mkMsg({ state }), gm, mkEnv()).challenge.rows[0].multiplier, null);
 });
 
@@ -146,6 +150,16 @@ test("low-кнопка: ГМ и автор, режим вида off скрыва
   assert.equal(buildViewModel(mkMsg(use), gm, mkEnv({ modes: { effect: "off" } })).derived.length, 0);
   use.state.derived.applied = ["u0"];
   assert.equal(buildViewModel(mkMsg(use), gm, mkEnv()).derived.length, 0);
+});
+
+test("onUse.apply: итог честный — применено, уже действует или вперемешку", () => {
+  const rule = { v: 1, onUse: { targets: "selected", apply: [{ to: "target", effect: { uuid: "Compendium.x" } }] } };
+  const done = (apply) => buildViewModel(mkMsg({ rule, targets: [{ key: "a", name: "Orc" }, { key: "b", name: "Elf" }], state: { apply } }), gm, mkEnv()).useApply.done;
+  const kept = { ops: [{ op: "kept" }] }, made = { ops: [{ op: "created" }] };
+  assert.equal(done({ a: made, b: made }), "chat.applyDone");
+  assert.equal(done({ a: kept }), "chat.kept");
+  assert.equal(done({ a: kept, b: made }), 'chat.applyDoneKept{"names":"Orc"}');
+  assert.equal(done({ a: { ops: [{ op: "kept" }, { op: "created" }] } }), "chat.applyDone");   // у цели хоть что-то наложено
 });
 
 test("onUse.apply high в режиме button: кнопка у автора/ГМа, пока не применено", () => {
@@ -333,7 +347,7 @@ test("move + apply=auto: пока не все бросили — «Примен�
   const vm = (challenge) => buildViewModel(mkMsg({ rule, state: { challenge } }), gm, e).challenge;
   const w = vm({ results: { a: { degree: 1, total: 5 } } });
   assert.equal(w.rows[0].canApply, true);
-  assert.equal(w.canApplyAll, true);
+  assert.equal(w.bulkApply, false);   // применимая строка одна — кнопка в ней
   assert.equal(w.waiting, 1);
   const d = vm({ results: { a: { degree: 1, total: 5 } }, autoAll: true });
   assert.equal(d.rows[0].canApply, false);

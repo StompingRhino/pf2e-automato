@@ -6,7 +6,8 @@
     {{#if vm.challenge}}
       <span class="paf-head">{{vm.challenge.stat}}{{#if vm.challenge.dc}} · {{vm.challenge.dc}}{{/if}}{{#if vm.challenge.basic}} · {{vm.challenge.basic}}{{/if}}
         {{#if vm.challenge.dcUnknown}} · <em>{{vm.challenge.dcUnknown}}</em>{{/if}}
-        {{#if vm.challenge.canSetDC}}<button type="button" class="paf-primary" data-action="set-dc">{{localize "PF2E_AUTOMATO.chat.setDC"}}</button>{{/if}}</span>
+        {{#if vm.challenge.canSetDC}}<button type="button" class="paf-primary" data-action="set-dc">{{localize "PF2E_AUTOMATO.chat.setDC"}}</button>{{/if}}
+        {{#if vm.challenge.canAim}}<button type="button" class="paf-aim" data-action="aim" title="{{localize "PF2E_AUTOMATO.chat.aim"}}" aria-label="{{localize "PF2E_AUTOMATO.chat.aim"}}"><i class="fa-solid fa-crosshairs"></i></button>{{/if}}</span>
     {{/if}}
   </header>
   {{/if}}
@@ -27,12 +28,24 @@
     <p class="paf-note">{{#each vm.useApply.plan}}<span class="paf-plan">{{this}}</span>{{/each}}
       {{#if vm.useApply.done}}<span class="paf-applied">{{vm.useApply.done}}</span>{{/if}}
       {{#if vm.useApply.noTargets}}<span class="paf-warning">{{vm.useApply.noTargets}}</span>{{/if}}
-      {{#if vm.useApply.canApply}}<button type="button" class="paf-primary" data-action="apply-use">{{localize "PF2E_AUTOMATO.chat.applyUse"}}</button>{{/if}}</p>
+      {{#if vm.useApply.canApply}}<button type="button" class="paf-primary" data-action="apply-use">{{vm.useApply.text}}</button>{{/if}}</p>
   {{/if}}
   {{#if vm.challenge}}
-    <details class="paf-challenge{{#if vm.challenge.settled}} paf-settled{{/if}}" data-resolved="{{vm.challenge.resolved}}" data-rows="{{vm.challenge.rows.length}}" open>
-      {{#if vm.challenge.summary}}<summary class="paf-summary">{{vm.challenge.summary}}</summary>{{/if}}
+    {{#*inline "bulk"}}
+      {{#if (or vm.challenge.bulkApply vm.challenge.bulkUndo vm.challenge.waiting)}}
+      <div class="paf-bulk">
+        {{#if vm.challenge.bulkApply}}<span class="paf-pending">{{vm.challenge.pending}}</span>{{/if}}
+        {{#if vm.challenge.waiting}}<span class="paf-pending">{{localize "PF2E_AUTOMATO.chat.waitingRolls" n=vm.challenge.waiting}}</span>{{/if}}
+        {{#if vm.challenge.bulkApply}}<button type="button" class="paf-primary{{#if vm.challenge.bulkMain}} paf-main{{/if}}" data-action="apply" data-token="all"><i class="fa-solid fa-check-double"></i> {{vm.challenge.applyAllText}}</button>{{/if}}
+        {{#if vm.challenge.bulkUndo}}<button type="button" class="paf-ghost" data-action="undo" data-token="all">{{localize "PF2E_AUTOMATO.chat.undoAll"}}</button>{{/if}}
+      </div>
+      {{/if}}
+    {{/inline}}
+    <details class="paf-challenge{{#if vm.challenge.settled}} paf-settled{{/if}}" data-resolved="{{vm.challenge.resolved}}" data-rows="{{vm.challenge.rows.length}}" aria-live="polite" open>
+      <summary class="paf-summary">{{vm.challenge.summary}}</summary>{{!-- всегда: без summary браузер пишет «Сведения»; виден только у .paf-settled --}}
       {{#if vm.challenge.toolbelt}}<p class="paf-note">{{vm.challenge.toolbelt}}</p>{{/if}}
+      {{#if vm.challenge.tally}}<p class="paf-note paf-tally">{{vm.challenge.tally}}</p>{{/if}}
+      {{#if vm.challenge.bulkTop}}{{> bulk}}{{/if}}
       {{#if vm.challenge.rows.length}}
       <ul class="paf-rows">
         <li class="paf-row paf-cols" aria-hidden="true">
@@ -53,23 +66,22 @@
             {{#if changed}}<span class="paf-changed">{{changed}}</span>{{/if}}
           </span>
           <span class="paf-acts">
-            {{#if canRoll}}<button type="button" class="paf-primary" data-action="roll-save" data-token="{{key}}"><i class="fa-solid fa-dice-d20"></i> {{localize "PF2E_AUTOMATO.chat.rollSave"}}</button>{{/if}}
-            {{#if canApply}}<button type="button" class="paf-primary" data-action="apply" data-token="{{key}}"><i class="fa-solid fa-check"></i> {{localize "PF2E_AUTOMATO.chat.apply"}}</button>{{/if}}
+            {{#if rollHere}}<button type="button" class="paf-primary" data-action="roll-save" data-token="{{key}}"><i class="fa-solid fa-dice-d20"></i> {{localize "PF2E_AUTOMATO.chat.rollSave"}}</button>{{/if}}
+            {{#if canApply}}<button type="button" class="paf-primary{{#if main}} paf-main{{/if}}" data-action="apply" data-token="{{key}}"><i class="fa-solid fa-check"></i> {{applyText}}</button>{{/if}}
             {{#if canUndo}}<button type="button" class="paf-ghost" data-action="undo" data-token="{{key}}">{{localize "PF2E_AUTOMATO.chat.undo"}}</button>{{/if}}
           </span>
         </li>
       {{/each}}
       </ul>
       {{/if}}
-      {{#if (or vm.challenge.canApplyAll vm.challenge.canUndoAll)}}
-      <div class="paf-bulk">
-        {{#if vm.challenge.pending}}<span class="paf-pending">{{vm.challenge.pending}}</span>{{/if}}
-        {{#if vm.challenge.waiting}}<span class="paf-pending">{{localize "PF2E_AUTOMATO.chat.waitingRolls" n=vm.challenge.waiting}}</span>{{/if}}
-        {{#if vm.challenge.canApplyAll}}<button type="button" class="paf-primary" data-action="apply" data-token="all"><i class="fa-solid fa-check-double"></i> {{localize "PF2E_AUTOMATO.chat.applyAll"}}</button>{{/if}}
-        {{#if vm.challenge.canUndoAll}}<button type="button" class="paf-ghost" data-action="undo" data-token="all">{{localize "PF2E_AUTOMATO.chat.undoAll"}}</button>{{/if}}
-      </div>
-      {{/if}}
+      {{#unless vm.challenge.bulkTop}}{{> bulk}}{{/unless}}
     </details>
+    {{#if vm.path}}
+    <ol class="paf-path">
+      {{#each vm.path}}<li{{#if current}} aria-current="step"{{/if}}>{{#unless @first}}<i class="fa-solid fa-chevron-right" aria-hidden="true"></i>{{/unless}}{{#if done}}<i class="fa-solid fa-check" role="img" aria-label="{{localize "PF2E_AUTOMATO.chat.path.done"}}"></i> {{/if}}{{#if current}}<i class="fa-solid fa-caret-right" aria-hidden="true"></i> {{/if}}{{label}}</li>{{/each}}
+    </ol>
+    {{/if}}
+    {{#if vm.challenge.rollMain}}<p class="paf-note"><button type="button" class="paf-primary paf-main" data-action="roll-save" data-token="{{vm.challenge.rollMain.key}}"><i class="fa-solid fa-dice-d20"></i> {{vm.challenge.rollMain.text}}</button></p>{{/if}}
   {{/if}}
   {{#each vm.cast}}
     <p class="paf-note paf-cast"><button type="button" class="paf-primary" data-action="cast-item" data-cast="{{id}}" {{#if why}}disabled title="{{why}}"{{/if}}><i class="fa-solid fa-wand-sparkles"></i> {{text}}</button>

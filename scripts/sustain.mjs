@@ -3,11 +3,11 @@
 // Шаг правила с sustain:true привязывает выданное к якорю (meta.sustainOf = ключ якоря); якорь кончается — привязанное снимается (apply.removeBound).
 // Якорь не создаётся из системного эффекта заклинания с duration.sustained (Traveling Workshop): это вторая модель срока и режим на 8 часов — волна 2.
 import { MOD, L, flagPath, queue, guardActiveGM, callGM, sluggify, sceneOfUuid } from "./util.mjs";
-import { trackerFlags, withTracker } from "./compat.mjs";
+import { EXTERNAL, trackerFlags, withTracker } from "./compat.mjs";
 import { itemDuration, slugOf } from "./rules.mjs";
 import { effectSource, whisper, esc, combatOf } from "./builtin/lib.mjs";
 import { cardButton } from "./card.mjs";
-import { S } from "./settings.mjs";
+import { S, modeOf } from "./settings.mjs";
 import { removeBound, orphaned, pickHere } from "./apply.mjs";
 
 /** Слушатели Поддержания ({anchor, actor, pos}): events.mjs запускает способность фамильяра. count() зовёт их без ожидания — окно выбора не держит очередь якоря. */
@@ -161,6 +161,18 @@ export async function remind(combatant) {
     if (old.length) await globalThis.ChatMessage?.deleteDocuments?.(old.map((m) => m.id));
     await offer(actor, anchor, item, key, quiet);
   }
+}
+
+/** Напоминание трекера действий («Maintain …?») о поддерживаемом заклинании — дубль нашего remind: якорь есть у каждого такого заклинания (onCast).
+ *  Не по наличию якоря: пропущенный или прекращённый якорь уже снят, а трекер всё ещё спрашивает. Остальные его напоминания не трогаем. */
+export function trackerDuplicate(message) {
+  const c = String(message?.content ?? "");
+  if (!c.includes(`class="${EXTERNAL.flags.tracker.sustainCard}"`)) return false;   // точный класс: в «Sustaining X» (…-sustain-card-container) вложена карточка заклинания с теми же id
+  // якорь (а с ним наш remind) создаёт events.onMessage только при активном ГМе и не при обоих режимах «Выкл.»: иначе напоминание трекера — единственное
+  if (!globalThis.game?.users?.activeGM || (modeOf("effect") === "off" && modeOf("challenge") === "off")) return false;
+  const item = /data-item-id="([^"]+)"/.exec(c)?.[1], actor = /data-actor-id="([^"]+)"/.exec(c)?.[1];
+  const src = message.actor?.items?.get?.(item) ?? globalThis.game?.actors?.get?.(actor)?.items?.get?.(item);
+  return src?.type === "spell" && isSustained(src);
 }
 
 /* ---------- конец ---------- */
@@ -321,6 +333,7 @@ function bindReshape(message, html) {
 }
 
 export function init() {
+  Hooks.on("preCreateChatMessage", (m) => (trackerDuplicate(m) ? false : undefined));   // хук идёт у того, чей трекер создаёт шёпот
   Hooks.on("renderChatMessageHTML", bind);
   Hooks.on("renderChatMessageHTML", bindReshape);
   Hooks.on("deleteItem", (item, options) => { onDeleteItem(item, options).catch((e) => console.error(`${MOD} | sustain.delete`, e)); });
