@@ -548,7 +548,7 @@ async () => {
     t.ok(!!(await waitFor(() => spent()?.round === 1, 5000)), `флаг reactionSpent: ${JSON.stringify(spent())}`);
     const r2 = await tryCard(e, rx);
     t.ok(!r2.msg, `вторая в том же раунде блокирована: ${!!r2.msg}`);
-    t.ok(r2.warns.some((w) => /реакци/i.test(w)), `предупреждение о реакции: [${r2.warns}]`);
+    t.ok(r2.warns.some((w) => /ответн/i.test(w)), `предупреждение о реакции: [${r2.warns}]`);
     await nextRound(s.c);
     const r3 = await tryCard(e, rx);
     t.ok(!!r3.msg, `в новом раунде снова можно: ${!!r3.msg} [${r3.warns}]`);

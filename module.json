@@ -1,7 +1,7 @@
 {
   "id": "pf2e-automato",
   "title": "PF2e AuTOMATO",
-  "description": "<p><b>Тестовая версия.</b> Автоматизация PF2e для Foundry v14: зоны, испытания целей, состояния по степеням успеха, реакции и Мастерская для своих правил без JSON. Заменяет pf2e-automations и несовместим с ним.</p><p><b>Beta.</b> PF2e automation for Foundry v14: zones, target saves, conditions by degree of success, reactions, and a Workshop for authoring rules without JSON. Replaces pf2e-automations (incompatible).</p>",
+  "description": "<p><b>Тестовая версия.</b> Автоматизация PF2e для Foundry v14: зоны, испытания целей, состояния по степеням успеха, ответные действия и Мастерская для своих правил без JSON. Заменяет pf2e-automations и несовместим с ним.</p><p><b>Beta.</b> PF2e automation for Foundry v14: zones, target saves, conditions by degree of success, reactions, and a Workshop for authoring rules without JSON. Replaces pf2e-automations (incompatible).</p>",
   "version": "0.3.0",
   "authors": [{ "name": "StompingRhino", "url": "https://github.com/StompingRhino" }],
   "url": "https://github.com/StompingRhino/pf2e-automato",

@@ -136,8 +136,8 @@
       },
       "reaction": {
         "hint": "Итог: {before} → {after}",
-        "popup": "{actor}: реакция «{item}» на атаку ({attacker}). {before} → {after}",
-        "popupHidden": "{actor}: реакция «{item}» на атаку ({attacker})",
+        "popup": "{actor}: ответное действие «{item}» на атаку ({attacker}). {before} → {after}",
+        "popupHidden": "{actor}: ответное действие «{item}» на атаку ({attacker})",
         "someone": "неизвестное существо"
       }
     },
