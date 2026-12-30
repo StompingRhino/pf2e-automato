@@ -6,7 +6,7 @@ import { noReactions } from "../inline-effect.mjs";
 import { gapFeet } from "../aura.mjs";
 import { esc, whisper, ownerQueue, useOnce } from "./lib.mjs";
 import { defineHint, hintButtons } from "../reaction-hint.mjs";
-import { isHit, meleeCandidates, askStrikes, rollStrike, rollDamage } from "./strikes.mjs";
+import { isHit, meleeCandidates, askStrikes, rollStrike, rollDamage, scenario } from "./strikes.mjs";
 import { unchecked } from "./melee-reach.mjs";
 import { whyNot } from "./impulse-gate.mjs";
 import { preyUuids } from "./prey-share.mjs";
@@ -213,7 +213,7 @@ async function claimed(message, alt, action) {
 const refuse = (text) => { ui.notifications.warn(text); return { ok: false, reason: "cancelled" }; };
 
 /** «Использовать» у нажавшего: «уходит» — карточка реакции штатным путём; иначе Удар ближнего боя по спровоцировавшему, при попадании — урон. */
-async function useStrike(message) {
+const useStrike = scenario(async (message) => {
   const alt = !!game.keyboard?.isModifierActive?.("Alt");   // в момент нажатия, не после окна оружия
   const data = dataOf(message), actor = await fromUuid(data.actor);
   if (data.leave) {
@@ -239,7 +239,7 @@ async function useStrike(message) {
   });
   if (res?.ok !== false && degree != null && isHit(degree)) await rollDamage(actor, s, setup.map, target, degree === 3);   // Удар уже был: сбой урона реакцию не возвращает
   return res;
-}
+});
 
 defineHint("strike", {
   other: (h) => h.target,

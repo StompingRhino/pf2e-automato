@@ -5,13 +5,14 @@ import { rollTask } from "./chat.mjs";
 import { decide } from "./reaction-hint.mjs";
 import { parseMarker, rollOfRow } from "./saves.mjs";
 import { toolbeltMessageTargets } from "./compat.mjs";
-import { collectTasks, tasksOf, turnEnv, rolledKeys, ownResultKey, resultLine, tbRowOf, tbBroken } from "./turn-model.mjs";
+import { collectTasks, tasksOf, turnEnv, rolledKeys, ownResultKey, resultLine, tbRowOf, tbBroken, strikeState, strikeResult, strikeCardOpen, damagedAttack, rerollPoints, isAttack, isStrikeCard, broken, STRIKE_BUTTONS } from "./turn-model.mjs";
 
 export const TAB = "pafTurn";
 const busy = new Set();   // id задач, чьё действие ещё идёт
 const muted = new Set();   // id сообщений, чьи уведомления заглушены: после решения они не всплывают при перерисовке
 const started = new Set();   // бои, начало которых уже было
-let picked = null, last = null;   // выбор из «Потом»; последний свой итог: {messageId, key, seen: задачи на тот момент}
+let picked = null, last = null;   // выбор из «Потом»; последний свой итог: {messageId, key (null — промах Удара), seen: задачи на тот момент}
+let pressing = null, marking = null;   // атака, чей «Урон» нажат из вкладки; запись её отметки damaged
 let shown = new Set();   // задачи последней отрисовки
 
 /** Вкладка на экране: открыта в раскрытой панели или вынесена в окно. */
@@ -45,10 +46,84 @@ function context() {
     now.roll = own ? L(own) : L("turn.tab.roll", { stat: now.statLabel });
     now.broken = tbBroken.has(now.messageId);
   }
-  if (now) Object.assign(now, { isSave: now.type === "save", off: noGm || busy.has(now.id), single: now.choices?.length === 1, choices: now.choices?.map((c) => ({ arg: c.arg, label: now.choices.length === 1 ? L(`turn.tab.verb.${now.verb}`) : c.name })) });
+  if (now?.type === "strike") Object.assign(now, { isStrike: true, off: busy.has(now.id), single: now.buttons.length === 1, inLog: !!logEl(now.messageId), rerollLabel: now.reroll ? L("turn.tab.reroll", { n: now.reroll }) : null });
+  if (now && !now.isStrike) Object.assign(now, { isSave: now.type === "save", off: noGm || busy.has(now.id), single: now.choices?.length === 1, choices: now.choices?.map((c) => ({ arg: c.arg, label: now.choices.length === 1 ? L(`turn.tab.verb.${now.verb}`) : c.name })) });
   // «Кто — что»: имя выделяем
   const waiting = others.map((s) => { const i = s.indexOf(" — "); return i < 0 ? { who: s } : { who: s.slice(0, i), what: s.slice(i) }; });
-  return { noGm, now, later, waiting, named, empty: !now && !others.length, result: last && resultLine(game.messages.get(last.messageId), last.key, env) };
+  return { noGm, now, later, waiting, named, empty: !now && !others.length, result: resultContext(env) };
+}
+
+/** Строка своего итога и переброс по ней. */
+function resultContext(env) {
+  const message = last && game.messages.get(last.messageId);
+  if (!message) return null;
+  const line = last.key ? resultLine(message, last.key, env) : strikeResult(message, game.user, env);
+  if (!line) return null;
+  let n = 0;
+  if (!last.key) n = rerollPoints(message);
+  else {
+    const r = message.flags[MOD].use.state.challenge.results[last.key];
+    if (r.rollMessageId) n = rerollPoints(game.messages.get(r.rollMessageId));
+    // спасбросок Toolbelt: сообщения броска нет — можно ли перебросить, знает только его строка
+    else if (tbLink(message, last.key, "a.reroll")) n = fromUuidSync(message.flags[MOD].use.targets?.find((t) => t.key === last.key)?.uuid)?.actor?.getResource?.("hero-points")?.value ?? 0;
+  }
+  return { ...line, rerollLabel: n ? L("turn.tab.reroll", { n }) : null, off: busy.has("result") };
+}
+
+const logEl = (id) => [ui.chat?.element, ui.chat?.popout?.element].map((e) => e?.querySelector(`.message[data-message-id="${id}"]`)).find(Boolean) ?? null;
+
+/** Кнопка selector в строке цели key у Toolbelt (в root или в логе) | null. */
+function tbLink(message, key, selector, root = logEl(message.id)) {
+  const row = root && tbRowOf(toolbeltMessageTargets(message), key);
+  if (!row) return null;
+  return [...root.querySelectorAll(".pf2e-toolbelt-target-targetRows:not(.pf2e-toolbelt-target-damage) .target-row")]
+    .filter((el) => el.querySelector(".name")?.textContent.trim() === row.name)[row.nth]?.querySelector(selector) ?? null;
+}
+
+/** «Урон» нажимает кнопку pf2e на карточке атаки в логе и ждёт бросок; нет кнопки или броска — кнопки возвращаются на карточку. */
+export async function damage(task, outcome) {
+  const message = game.messages.get(task.messageId), origin = message.flags.pf2e.origin?.uuid;
+  const button = logEl(message.id)?.querySelector(STRIKE_BUTTONS.map((s) => `${s}[data-outcome="${outcome}"]`).join(","));
+  let ok = false;
+  if (button) {
+    let done, timer;
+    const wait = new Promise((r) => { done = r; });
+    const arm = () => { clearTimeout(timer); timer = setTimeout(done, 15_000, false); };
+    // пока открыто окно урона pf2e, срок не идёт; закрыли без броска — это отмена (null), а не сбой
+    const hooks = Object.entries({
+      createChatMessage: (m) => { if (m.isAuthor && m.flags?.pf2e?.context?.type === "damage-roll" && m.flags.pf2e.origin?.uuid === origin) done(true); },
+      renderDamageModifierDialog: () => clearTimeout(timer),
+      closeDamageModifierDialog: (app) => (app.isRolled ? arm() : done(null))
+    }).map(([name, fn]) => [name, Hooks.on(name, fn)]);
+    arm();
+    pressing = message.id;
+    try { button.click(); ok = await wait; await marking; }
+    finally { pressing = null; clearTimeout(timer); for (const [name, id] of hooks) Hooks.off(name, id); }
+  }
+  if (ok !== false) return;
+  broken.add(message.id);
+  ui.notifications.warn(L("turn.tab.broken"));
+  rerenderStrikes(message.actor?.uuid);
+}
+
+/** Бросок урона автора отмечает свою атаку (и у ведущего: урон по атаке игрока тоже закрывает задачу). */
+async function markDamaged(message) {
+  const own = pressing && game.messages.get(pressing);
+  const attack = own && own.flags.pf2e.origin?.uuid === message.flags.pf2e.origin?.uuid ? own : damagedAttack(game.messages.contents, message, attackOf);
+  if (attack && !attack.author?.isGM && attack.canUserModify(game.user, "update") && !attack.flags[MOD]?.damaged) await attack.setFlag(MOD, "damaged", true);
+}
+
+async function reroll(id) {
+  const message = game.messages.get(id);
+  if (rerollPoints(message)) await game.pf2e.Check.rerollFromMessage(message, { resource: "hero-points" });
+}
+
+async function rerollResult() {
+  const message = last && game.messages.get(last.messageId);
+  if (!message) return;
+  const rollId = last.key ? message.flags[MOD].use.state.challenge.results[last.key].rollMessageId : message.id;
+  if (rollId) return reroll(rollId);
+  tbLink(message, last.key, "a.reroll")?.click();   // окно выбора переброса — у Toolbelt, результат за игрока не выбираем
 }
 
 /** Бросок: при спасбросках Toolbelt жмём кнопку его строки (он пишет результат, перебрасывает и считает урон), иначе обычный путь карточки. */
@@ -56,10 +131,8 @@ async function roll(task) {
   const message = game.messages.get(task.messageId);
   const row = turnEnv().toolbelt && !message?.flags?.[MOD]?.use?.rule?.onUse?.check && tbRowOf(toolbeltMessageTargets(message), task.key);
   if (!row) return rollTask(task.messageId, task.key, task.tokenUuid);
-  const sel = `.message[data-message-id="${message.id}"]`;
-  const find = (root) => [...root.querySelectorAll(".pf2e-toolbelt-target-targetRows:not(.pf2e-toolbelt-target-damage) .target-row")]
-    .filter((el) => el.querySelector(".name")?.textContent.trim() === row.name)[row.nth]?.querySelector('a.roll[data-action="roll-save"]');
-  let root = ui.chat.element?.querySelector(sel), link = root && find(root);
+  const find = (root) => tbLink(message, task.key, 'a.roll[data-action="roll-save"]', root);
+  let root = logEl(message.id), link = root && find(root);
   if (!link) {
     root = await message.renderHTML();   // сообщения нет в логе: Toolbelt дорисовывает строки асинхронно
     for (let i = 0; i < 30 && !(link = find(root)); i++) await new Promise((r) => setTimeout(r, 100));
@@ -89,6 +162,14 @@ async function act(target) {
   if (turn === "log") return showInLog(id);
   if (turn === "pick") { picked = id; return void ui[TAB].render(); }
   if (busy.has(id)) return;
+  if (turn === "reresult") {
+    busy.add(id);
+    ui[TAB].render();
+    try { await rerollResult(); }
+    catch (e) { console.error(`${MOD} | turn reroll`, e); ui.notifications.error(L("chat.failed", { reason: e.message })); }
+    finally { busy.delete(id); ui[TAB].render(); }
+    return;
+  }
   const task = game.messages.get(id.split(":")[0]) && collectTasks(game.messages.contents, game.user, null, id).now;
   if (task?.id !== id) return;
   busy.add(id);
@@ -97,7 +178,9 @@ async function act(target) {
     if (turn === "roll") {
       const res = await roll(task);
       if (res?.ok === false && res.reason !== "no-gm") ui.notifications.warn(L("chat.failed", { reason: res.error ?? res.reason }));
-    } else await decide(game.messages.get(task.messageId), turn, arg);
+    } else if (turn === "damage") await damage(task, arg);
+    else if (turn === "reroll") await reroll(task.messageId);
+    else await decide(game.messages.get(task.messageId), turn, arg);
   } catch (e) {
     console.error(`${MOD} | turn ${turn}`, e);
     ui.notifications.error(L("chat.failed", { reason: e.message }));
@@ -123,6 +206,17 @@ export function onRender(message, html, env = null) {
     const box = root.querySelector(".paf-card-actions");
     if (box) { box.classList.add("paf-turn-moved"); box.after(movedLink()); }
   }
+  if (isAttack(message) || isStrikeCard(message)) {
+    env ??= turnEnv();
+    const state = isAttack(message) && strikeState(message, game.user, env);
+    // без задачи прячем только по известной причине: сбой разбора кнопки не отнимает
+    if (isAttack(message) ? tasks.length || state?.damaged || (state?.auto && !state.miss) : strikeCardOpen(message, game.user, env)) {
+      const buttons = [...root.querySelectorAll(STRIKE_BUTTONS.join(","))];
+      for (const b of buttons) b.classList.add("paf-turn-hidden");
+      // ссылка на вкладку — только где есть задача: у брошенного и модульного урона переезжать нечему
+      if (buttons.length && (tasks.length || !isAttack(message))) buttons.at(-1).parentElement.after(movedLink());
+    }
+  }
   const marker = message.isAuthor && parseMarker(message.flags?.pf2e?.context?.options);
   if (tasks.length || marker) muted.add(message.id);
   if (muted.has(message.id)) root.classList.add("paf-turn-task");
@@ -140,8 +234,15 @@ function rerender(test = () => true) {
   for (const m of game.messages.contents) if (m.flags?.[MOD]?.use && test(m.flags[MOD].use)) redraw(m);
 }
 
-export function init() {
-  Hooks.on("pf2e-automato.turnSince", () => { rerender(); ui[TAB]?.render(); });
+/** Кнопки урона на карточках атаки и Удара уходят и возвращаются без изменения самих сообщений. */
+function rerenderStrikes(actorUuid = null) {
+  for (const m of game.messages.contents) if ((isAttack(m) || isStrikeCard(m)) && (!actorUuid || m.actor?.uuid === actorUuid)) redraw(m);
+}
+
+let attackOf = null;   // events.attackOf
+export function init(deps) {
+  attackOf = deps.attackOf;
+  Hooks.on("pf2e-automato.turnSince", () => { rerender(); rerenderStrikes(); ui[TAB]?.render(); });
   const { HandlebarsApplicationMixin } = foundry.applications.api, { AbstractSidebarTab, Sidebar } = foundry.applications.sidebar;
   CONFIG.ui[TAB] = class TurnTab extends HandlebarsApplicationMixin(AbstractSidebarTab) {
     static tabName = TAB;
@@ -172,10 +273,17 @@ export function init() {
 
 export function ready() {
   if (game.user.isActiveGM && !S.get("turnSince")) S.set("turnSince", Date.now());
+  Hooks.on("createChatMessage", (m) => {
+    if (m.isAuthor && m.flags?.pf2e?.context?.type === "damage-roll") marking = markDamaged(m).catch((e) => console.error(`${MOD} | turn damaged`, e));
+  });
   if (game.user.isGM) return;
+  const strikes = (m) => { if (["attack-roll", "damage-roll"].includes(m.flags?.pf2e?.context?.type)) rerenderStrikes(m.actor?.uuid); };
+  for (const h of ["createChatMessage", "updateChatMessage", "deleteChatMessage"]) Hooks.on(h, strikes);
   for (const c of game.combats) if (c.started) started.add(c.id);
   const refresh = foundry.utils.debounce(() => ui[TAB]?.render(), 100);
-  for (const h of ["createChatMessage", "deleteChatMessage", "updateActor", "userConnected"]) Hooks.on(h, refresh);
+  for (const h of ["createChatMessage", "deleteChatMessage", "updateActor", "userConnected", "changeSidebarTab"]) Hooks.on(h, refresh);
+  Hooks.on("renderChatMessageHTML", (m) => { if (isAttack(m)) refresh(); });   // атака появилась в логе — «Урон» вместо «Показать в чате»
+  Hooks.on("createChatMessage", (m) => { if (isAttack(m) && strikeResult(m, game.user)) last = { messageId: m.id, key: null, seen: shown }; });
   Hooks.on("updateChatMessage", (m, ch) => {
     const keys = rolledKeys(ch);
     const key = keys.length ? ownResultKey(m, keys, game.user) : null;
@@ -183,11 +291,14 @@ export function ready() {
     refresh();
   });
   Hooks.on("updateCombat", (c, ch) => {
-    if ("turn" in ch || "round" in ch) last = null;
+    if ("turn" in ch || "round" in ch) { last = null; rerenderStrikes(); }
     // сама вкладка открывается только при начале боя и только в раскрытой панели
     if (c.started && !started.has(c.id)) { started.add(c.id); if (ui.sidebar.expanded) ui.sidebar.changeTab(TAB, "primary"); }
     refresh();
   });
-  Hooks.on("deleteCombat", (c) => { rerender((use) => use.at?.combat === c.id); refresh(); });
+  Hooks.on("deleteCombat", (c) => { rerender((use) => use.at?.combat === c.id); rerenderStrikes(); refresh(); });
+  // актёр вошёл в бой или вышел из него: его атаки без штампа хода меняют состояние
+  for (const h of ["createCombatant", "deleteCombatant"]) Hooks.on(h, (c) => { rerenderStrikes(c.actor?.uuid); refresh(); });
+  Hooks.on("pf2e-automato.strikesDone", () => { rerenderStrikes(); refresh(); });
   ui[TAB]?.render();
 }

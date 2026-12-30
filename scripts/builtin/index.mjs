@@ -14,6 +14,7 @@ import * as doubleSlice from "./double-slice.mjs";
 import * as fakeOut from "./fake-out.mjs";
 import * as intimidatingStrike from "./intimidating-strike.mjs";
 import * as bladeDance from "./blade-dance.mjs";
+import { scenario } from "./strikes.mjs";
 import * as oneShot from "./one-shot-one-kill.mjs";
 import * as shieldBlock from "./shield-block.mjs";
 import * as basicDamage from "./basic-damage.mjs";
@@ -56,12 +57,12 @@ import * as formToken from "../form-token.mjs";
 const DIALOG_MS = 180000;
 
 export const BUILTIN = {
-  "twin-feint": { run: twinFeint.run, player: true, timeoutMs: DIALOG_MS },
+  "twin-feint": { run: scenario(twinFeint.run), player: true, timeoutMs: DIALOG_MS },
   "dirty-trick": { run: dirtyTrick.run },
-  "double-slice": { run: doubleSlice.run, player: true, timeoutMs: DIALOG_MS },
-  "blade-dance": { run: bladeDance.run, timeoutMs: DIALOG_MS },
+  "double-slice": { run: scenario(doubleSlice.run), player: true, timeoutMs: DIALOG_MS },
+  "blade-dance": { run: scenario(bladeDance.run), timeoutMs: DIALOG_MS },
   "fake-out": { run: fakeOut.run, finish: fakeOut.finish, player: true, timeoutMs: DIALOG_MS },
-  "intimidating-strike": { run: intimidatingStrike.run, finish: intimidatingStrike.finish, player: true, timeoutMs: DIALOG_MS },
+  "intimidating-strike": { run: scenario(intimidatingStrike.run), finish: intimidatingStrike.finish, player: true, timeoutMs: DIALOG_MS },
   // окно «Магии крови» у игрока-заклинателя: ГМ шлёт сюда runPlayerBuiltin (blood-magic.mjs onMessage), выбор возвращается ГМу
   "blood-magic-pick": { run: bloodMagic.pick, player: true, timeoutMs: DIALOG_MS },
   // тот же обработчик, что и в хуке, но по правилу на заклинании (scope.message — карточка каста)

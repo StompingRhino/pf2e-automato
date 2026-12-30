@@ -219,7 +219,7 @@ a.inline-check.paf-check-text > i { display: none; }
 .chat-message .pf2e-automato .paf-bulk > button.paf-ghost { justify-self: center; }
 /* ===== Вкладка «Ход» (scripts/turn-tab.mjs) ===== */
 /* кнопка переехала во вкладку: с карточки игрока уходят кнопки подсказки и ссылки броска Toolbelt (строки, итоги и переброс остаются) */
-.paf-card .paf-turn-moved { display: none; }
+.paf-card .paf-turn-moved, .paf-turn-hidden { display: none !important; }
 .paf-card .paf-turn-link { display: block; margin: 0 10px 10px; }
 .paf-turn-own .pf2e-toolbelt-target-targetRows a.roll[data-action="roll-save"] { display: none !important; }
 body.paf-turn-on #chat-notifications .message.paf-turn-task { display: none !important; }
@@ -267,3 +267,4 @@ body.paf-turn-on #chat-notifications .message.paf-turn-task { display: none !imp
 .chat-message .paf-rc-off { opacity: .6; cursor: help; text-decoration: line-through; }
 .chat-message .paf-recharge[aria-disabled=true] { opacity: .5; cursor: not-allowed; }
 .chat-message button.paf-locked[aria-disabled=true] { opacity: .45; cursor: not-allowed; }
+.chat-message .message-content button.paf-turn-link { height: auto; min-height: 24px; padding: 0 4px; font-weight: 400; color: #5b5048; background: transparent; border-color: transparent; }   /* на карточке pf2e — ссылка модуля */

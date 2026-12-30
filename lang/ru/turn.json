@@ -27,6 +27,10 @@
         "tbMissing": "Строка Toolbelt не найдена — бросьте на карточке в журнале.",
         "result": "{stat}: {total} — {degree}",
         "resultHidden": "{stat}: {total}",
+        "show": "Показать в чате",
+        "reroll": "Перебросить (очко героя: {n})",
+        "broken": "Бросить урон из вкладки не вышло — кнопка на карточке в чате.",
+        "strike": { "hit": "Атака {total} — попадание", "crit": "Атака {total} — критическое попадание", "miss": "Атака {total} — промах", "attack": "Атака {total}", "on": "· цель: {name}" },
         "upTo": "до {n}",
         "deg": { "criticalFailure": "крит. провал", "failure": "провал", "success": "успех", "criticalSuccess": "крит. успех" },
         "lbl": {

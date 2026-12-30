@@ -119,7 +119,9 @@ export const EXTERNAL = {
     damageRoll: "a.inline-roll[data-damage-roll]",
     anyDamageButton: "button[data-action$='-damage']",
     revertDamage: "[data-action=revertDamage]",
-    statements: "span.statements"
+    statements: "span.statements",
+    strikeDamage: "button[data-action='strike-damage']",
+    blastDamage: "button[data-action='elemental-blast-damage']"
   },
   flags: {   // пути для updateSource/update (с префиксом flags.) и для объекта flags (без него — flagKeys)
     tbSkip: "flags.pf2e-toolbelt.targetHelper.skip",
@@ -177,6 +179,15 @@ export const automationsCovers = (o) => groupsCovering(getIndex(), o).length > 0
 export const automationsGroups = (o) => groupsCovering(getIndex(), o);
 export function shouldYield(rule, o) {
   return !!(rule?.yield ?? S.get("yieldToAutomations")) && automationsCovers(o);
+}
+
+/** Workbench сам бросает урон после атаки этого вида (настройка мира "none|all|gm|players" + клиентская autoRollDamageFor<kind>) — клиент игрока. */
+export function workbenchAutoDamage(kind = "Strike") {
+  const id = EXTERNAL.flags.wbNoAutoDamage.scope;
+  try {
+    if (!globalThis.game?.modules?.get(id)?.active) return false;
+    return ["all", "players"].includes(game.settings.get(id, "autoRollDamageAllow")) && !!game.settings.get(id, `autoRollDamageFor${kind}`);
+  } catch { return false; }
 }
 
 export function toolbeltTargetHelper() {

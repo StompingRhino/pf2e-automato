@@ -1,8 +1,8 @@
 // Двойной взмах: два Удара по одной цели (одно MAP на оба, у второго включён double-slice-second), при двух попаданиях — один
 // общий бросок урона (сумма по типам, урон за точность один раз). Урон модуль не применяет — только карточка pf2e с кнопками.
-import { L } from "../util.mjs";
+import { L, MOD } from "../util.mjs";
 import { esc, whisper } from "./lib.mjs";
-import { isHit, twoWeaponCandidates, askStrikes, rollStrike, rollDamage, mapLabel } from "./strikes.mjs";
+import { isHit, twoWeaponCandidates, askStrikes, rollStrike, rollDamage, mapLabel, isLive } from "./strikes.mjs";
 import { farFor } from "./melee-reach.mjs";
 
 export { isHit, twoWeaponCandidates as candidates };
@@ -88,7 +88,11 @@ export async function run(scope) {
     await rollDamage(actor, items[h.idx], mapIdx, target, h.crit, true);
   } else if (plan.mode === "both") {
     const [r1, r2] = await Promise.all(plan.hits.map((h) => rollDamage(actor, items[h.idx], mapIdx, target, h.crit, false)));
-    if (r1 && r2) await postCombined(scope, [a, b], [r1, r2], plan, target, mapIdx, name);
+    if (r1 && r2) {
+      await postCombined(scope, [a, b], [r1, r2], plan, target, mapIdx, name);
+      // общий бросок несёт предмет только первого оружия — занятыми помечаем обе атаки сами
+      for (const m of game.messages?.contents ?? []) if (m.isAuthor && isLive(m.flags?.pf2e?.context?.options)) await m.setFlag(MOD, "damaged", true);
+    }
   }
   await whisper(actor, L("builtin.double.next", { name, map: mapLabel(a, nextMap(mapIdx)) }), "double-slice");
 }

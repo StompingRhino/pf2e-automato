@@ -52,11 +52,24 @@ export async function askStrikes(cands, n, labels) {
 /** Strike берём заново: после переключателя/временного эффекта актёр пересобран. */
 const fresh = (actor, s) => actor.system.actions.find((a) => a.item?.id === s.item.id && (a.item.altUsageType ?? null) === (s.item.altUsageType ?? null)) ?? s;
 
+/** Опция броска: урон по этому Удару бросит сам модуль — вкладка «Ход» задачи урона не строит. */
+export const AUTO_DAMAGE = "pf2e-automato:auto-damage";
+
+let depth = 0, run = null;   // идущие сценарии этого клиента и опция-метка их бросков
+/** Сценарий с составным Ударом: пока он идёт, урон по его атакам — дело модуля. Конец, в том числе по ошибке, возвращает кнопки без урона. */
+export const scenario = (fn) => async (...args) => {
+  if (!depth++) run = `pf2e-automato:auto-run:${Date.now()}`;
+  try { return await fn(...args); }
+  finally { if (!--depth) { run = null; globalThis.Hooks?.callAll?.("pf2e-automato.strikesDone"); } }
+};
+export const isLive = (options) => !!run && !!options?.includes(run);
+export const running = () => !!run;
+
 /** Бросок Удара вариантом i (0..2) по документу токена цели. -> { roll, degree }. */
 export async function rollStrike(actor, strike, i, target, options = []) {
   const s = fresh(actor, strike);
   let msg = null;
-  const roll = await s.variants[Math.min(i, s.variants.length - 1)].roll({ target: { document: target }, options, callback: (_r, _o, m) => { msg = m; } });
+  const roll = await s.variants[Math.min(i, s.variants.length - 1)].roll({ target: { document: target }, options: [...options, AUTO_DAMAGE, ...(run ? [run] : [])], callback: (_r, _o, m) => { msg = m; } });
   // удержанный ради переброса бросок (hold.mjs) — не итог: ждём выпуск или переброс
   return { roll, degree: await settledDegree(msg, roll?.options?.degreeOfSuccess ?? null) };
 }

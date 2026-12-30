@@ -1,6 +1,7 @@
 <div class="paf-turn">
   {{#if noGm}}<p class="paf-turn-warn"><i class="fa-solid fa-triangle-exclamation"></i> {{localize "PF2E_AUTOMATO.turn.tab.noGm"}}</p>{{/if}}
-  {{#if result}}<p class="paf-turn-result{{#if result.degree}} paf-{{result.degree}}{{/if}}" role="status">{{result.text}}</p>{{/if}}
+  {{#if result}}<p class="paf-turn-result{{#if result.degree}} paf-{{result.degree}}{{/if}}" role="status">{{result.text}}</p>
+  {{#if result.rerollLabel}}<button type="button" data-turn="reresult" data-id="result" {{#if result.off}}disabled{{/if}}><i class="fa-solid fa-circle-h" aria-hidden="true"></i> {{result.rerollLabel}}</button>{{/if}}{{/if}}
   {{#if now}}
     <section>
       <div class="paf-turn-head">
@@ -16,6 +17,11 @@
         {{else}}{{#each now.notes}}<p class="paf-turn-meta paf-turn-note"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>{{label}}: <b>{{text}}</b></p>{{/each}}{{/if}}
         {{#if now.broken}}<p class="paf-turn-warn">{{localize "PF2E_AUTOMATO.turn.tab.tbMissing"}}</p>
         {{else}}<button type="button" class="paf-turn-go" data-turn="roll" data-id="{{now.id}}" {{#if now.off}}disabled{{/if}}><i class="fa-solid fa-dice-d20" aria-hidden="true"></i> {{now.roll}}</button>{{/if}}
+      {{else if now.isStrike}}
+        <p class="paf-turn-meta">{{#if named}}<b>{{now.actorName}}</b> · {{/if}}{{{now.line}}}</p>
+        {{#if now.inLog}}{{#each now.buttons}}<button type="button" {{#if ../now.single}}class="paf-turn-go"{{/if}} data-turn="damage" data-id="{{../now.id}}" data-arg="{{outcome}}" {{#if ../now.off}}disabled{{/if}}>{{localize label}}</button>{{/each}}
+        {{else}}<button type="button" data-turn="log" data-id="{{now.messageId}}">{{localize "PF2E_AUTOMATO.turn.tab.show"}}</button>{{/if}}
+        {{#if now.rerollLabel}}<button type="button" data-turn="reroll" data-id="{{now.id}}" {{#if now.off}}disabled{{/if}}><i class="fa-solid fa-circle-h" aria-hidden="true"></i> {{now.rerollLabel}}</button>{{/if}}
       {{else}}
         <p class="paf-turn-meta">{{#if named}}<b>{{now.actorName}}</b> · {{/if}}{{{now.line}}}</p>
         {{#if now.bar}}<div class="paf-turn-bar">{{#each now.bar}}{{#unless @first}}<span class="paf-turn-arrow">→</span>{{/unless}}<span class="paf-{{degree}}">{{text}}</span>{{/each}}</div>{{/if}}

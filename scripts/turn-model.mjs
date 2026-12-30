@@ -4,13 +4,15 @@
 import { MOD, DEGREES } from "./util.mjs";
 import { testPartial } from "./predicate.mjs";
 import { S } from "./settings.mjs";
-import { toolbeltMessageTargets } from "./compat.mjs";
+import { toolbeltMessageTargets, workbenchAutoDamage, EXTERNAL } from "./compat.mjs";
+import { combatOf } from "./builtin/lib.mjs";
+import { AUTO_DAMAGE, isLive, running } from "./builtin/strikes.mjs";
 import { buildViewModel, defaultEnv, stepText, shownSteps, condText, effectName } from "./chat.mjs";
 import { textOfMods } from "./inline-effect.mjs";
 import { useRank, opposed, optionsOf } from "./apply.mjs";
 import { stageDelta } from "./affliction.mjs";
 import { hintIn, reactionWindowText, choicesOf, seenName, masked, esc } from "./reaction-hint.mjs";
-import { isCounterGate } from "./hold.mjs";
+import { isCounterGate, isHeld, isCancelled } from "./hold.mjs";
 import { challengeSteps, resolveFormula } from "./rules.mjs";
 import { damageMultiplier } from "./saves.mjs";
 
@@ -21,6 +23,10 @@ export const turnEnv = () => Object.assign(Object.create(defaultEnv()), {
   hasCombat: (id) => !!game.combats?.get(id),
   tbList: (message) => (S.get("useToolbeltTargetHelper") ? toolbeltMessageTargets(message) : null),
   currentCombat: () => game.combat?.id ?? null,
+  feed: () => game.messages.contents,
+  // формат штампа act.turn (impulse-gate.turnKey; его модуль сюда не тянем)
+  turnKey: (message) => { const c = message.actor && combatOf(game.combats, message.actor); return c?.started ? `${c.id}:${c.round}:${c.turn}` : null; },
+  workbench: () => workbenchAutoDamage(),
   // враждебен ли адресат автору (как applyOps: по disposition токенов) | null — токена нет
   hostile: (use, key) => {
     const author = docOf(use.token), target = docOf(use.targets?.find((t) => t.key === key)?.uuid);
@@ -338,6 +344,94 @@ function hintTask(message, user, env) {
   }];
 }
 
+// ---- свой ход: Удар и Стихийный взрыв ----
+
+/** Карточки, где кнопку урона нажать не вышло (turn-tab.press): задачи нет, кнопки на месте. */
+export const broken = new Set();
+/** Кнопки урона pf2e на броске атаки и на карточке Удара: по этому списку их и прячут, и нажимают. */
+export const STRIKE_BUTTONS = [EXTERNAL.selectors.strikeDamage, EXTERNAL.selectors.blastDamage];
+const OUTCOMES = { success: ["success", "PF2E.DamageLabel"], criticalSuccess: ["critical-success", "PF2E.CriticalDamageLabel"] };
+
+export const isAttack = (m) => m?.flags?.pf2e?.context?.type === "attack-roll";
+const attacker = (m) => m.actor?.uuid ?? m.flags?.pf2e?.origin?.actor ?? null;
+const attackItem = (m) => (m.flags?.pf2e?.origin?.uuid ?? m.item?.uuid)?.split(".").at(-1);
+export const isStrikeCard = (m) => String(m?.content ?? "").includes('data-action="strike-damage"');
+
+function laterAttack(message, env) {
+  const feed = env.feed(), i = feed.findIndex((m) => m.id === message.id);
+  return i >= 0 && feed.slice(i + 1).some((m) => /^(spell-)?attack-roll$/.test(m.flags?.pf2e?.context?.type) && attacker(m) === attacker(message));
+}
+
+/**
+ * Свой бросок атаки, пока его урон — дело игрока, -> { outcome (null — игроку неизвестен), miss, damaged, auto } | null.
+ * Кнопки урона прячутся при любом состоянии, кроме null и miss; задача — только без damaged и auto.
+ * auto — урон бросит модуль; сценарий оборвался — null (кнопки на месте). Переброс вне сценария — обычный Удар.
+ */
+export function strikeState(message, user, env) {
+  if (!isAttack(message) || !user || user.isGM || message.author?.id !== user.id || !env.turnSince) return null;
+  const roll = message.rolls?.[0]?.options;
+  if (!roll?.damaging || !roll.identifier || isHeld(message) || isCancelled(message) || env.workbench?.()) return null;
+  const ctx = message.flags.pf2e.context, outcome = env.metagame.results && !message.blind ? ctx.outcome ?? null : null;
+  const state = { outcome, miss: outcome === "failure" || outcome === "criticalFailure", damaged: !!message.flags[MOD]?.damaged, auto: isLive(ctx.options) || (!ctx.isReroll && !!ctx.options?.includes(AUTO_DAMAGE)) };
+  if (state.damaged) return state;
+  if (broken.has(message.id) || (state.auto && !isLive(ctx.options))) return null;
+  if ((message.timestamp ?? 0) < env.turnSince) return null;
+  const turn = message.flags[MOD]?.act?.turn, now = env.turnKey(message);
+  // в бою — до смены хода; вне боя — до следующей атаки того же актёра
+  if (turn ? turn !== now : now || laterAttack(message, env)) return null;
+  return state;
+}
+
+function strikeLine(message, state, env, mark = (s) => s) {
+  const uuid = message.flags.pf2e.context.target?.token, token = docOf(uuid), name = token && seenName(token);
+  const kind = state.miss ? "miss" : state.outcome === "success" ? "hit" : state.outcome === "criticalSuccess" ? "crit" : "attack";
+  const text = env.t(`turn.tab.strike.${kind}`, { total: message.blind ? "?" : message.rolls[0].total });
+  return name ? `${text} ${env.t("turn.tab.strike.on", { name: mark(name) })}` : text;
+}
+
+/** Строка итога своего промаха (задачи по нему нет, кнопки урона на карточке остаются) | null. */
+export function strikeResult(message, user, env = null) {
+  env ??= turnEnv();
+  const state = strikeState(message, user, env);
+  return state?.miss && !state.auto ? { degree: state.outcome, text: strikeLine(message, state, env) } : null;
+}
+
+/** Сколько очков героя можно потратить на переброс этого броска (у фамильяра — очки мастера). */
+export function rerollPoints(message) {
+  const a = message?.actor, owner = a?.type === "familiar" ? a.master : a;
+  return message?.isRerollable && owner?.type === "character" ? owner.getResource?.("hero-points")?.value ?? 0 : 0;
+}
+
+function strikeTasks(message, user, env) {
+  const state = strikeState(message, user, env);
+  if (!state || state.miss || state.damaged || state.auto) return [];
+  const outcomes = state.outcome ? [OUTCOMES[state.outcome]] : Object.values(OUTCOMES);
+  return [{
+    id: `${message.id}:strike`, type: "strike", messageId: message.id, reaction: false, at: message.timestamp ?? 0,
+    actorUuid: attacker(message), actorName: message.actor?.name, title: message.item?.name ?? "",
+    line: strikeLine(message, state, env, (s) => `<b>${esc(s)}</b>`),
+    buttons: outcomes.map(([outcome, label]) => ({ outcome, label })), reroll: rerollPoints(message)
+  }];
+}
+
+/** Карточка Удара с листа: есть ли открытая задача того же актёра и оружия. */
+export function strikeCardOpen(card, user, env) {
+  const item = /data-identifier="([^".]+)\./.exec(card.content)?.[1], actor = card.actor?.uuid;
+  return !!item && !!actor && env.feed().some((m) => isAttack(m) && attacker(m) === actor && attackItem(m) === item && strikeTasks(m, user, env).length > 0);
+}
+
+/**
+ * Атака, урон по которой брошен сообщением message | null. attackOf — из events.mjs: его передаёт main (статический импорт замкнул бы цикл через chat.mjs). Занятые атаки помнит флаг damaged (он переживает
+ * объединение урона Toolbelt), поэтому прежние броски урона и отмеченные атаки в ленту не идут.
+ */
+export function damagedAttack(feed, message, attackOf) {
+  const ctx = message?.flags?.pf2e?.context;
+  if (ctx?.type !== "damage-roll" || ctx.isReroll) return null;
+  const at = feed.findIndex((m) => m.id === message.id), before = feed.slice(0, at < 0 ? feed.length : at).filter((m) => isAttack(m) && !m.flags[MOD]?.damaged && (!running() || isLive(m.flags.pf2e.context?.options))).slice(-50);   // attackOf смотрит столько же; урон идущего сценария (общий бросок Двойного среза) — только по его атакам
+  const found = attackOf(before.map((m) => ({ id: m.id, actor: m.actor, item: m.item, flags: { pf2e: m.flags.pf2e } })), message);
+  return before.find((m) => m.id === found?.id) ?? null;
+}
+
 /**
  * Один разбор сообщения за проход: { tasks, card (модель карточки спасброска для «Другие»), covered }.
  * covered — все свои цели карточки в задачах или уже с итогом: ссылки броска Toolbelt на ней лишние.
@@ -346,9 +440,10 @@ function hintTask(message, user, env) {
 export function analyze(message, user, env = null) {
   const none = { tasks: [], card: null, covered: false };
   try {
-    if (!user || user.isGM || !message?.flags?.[MOD]) return none;
+    if (!user || user.isGM || !(message?.flags?.[MOD] || isAttack(message))) return none;
     env ??= turnEnv();
     if (!env.turnSince) return none;
+    if (isAttack(message)) return { ...none, tasks: strikeTasks(message, user, env) };
     const card = saveCard(message, user, env);
     if (!card) {
       // карточка уже не задача (бой кончился, прошлая сессия), но записанные итоги остаются — кнопка Toolbelt по ним лишняя
@@ -383,18 +478,19 @@ function othersOf(message, card, user, env) {
   return out;
 }
 
-/** -> { now, later, others, named (задачи у нескольких своих актёров — подписываем имя) }: сначала реакции (у них таймер), затем по времени; picked — id, поднятый игроком из «Потом». */
+/** -> { now, later, others, named (задачи у нескольких своих актёров — подписываем имя) }: сначала реакции (у них таймер), затем спасброски по времени, затем свой ход (новые раньше); picked — id, поднятый игроком из «Потом». */
 export function collectTasks(messages, user, env = null, picked = null) {
   env ??= turnEnv();
   const tasks = [], others = [];
   for (const m of messages) {
-    if (!m.flags?.[MOD]) continue;
+    if (!m.flags?.[MOD] && !isAttack(m)) continue;
     const { tasks: own, card } = analyze(m, user, env);
     tasks.push(...own);
     if (!card) continue;
     try { others.push(...othersOf(m, card, user, env)); } catch (e) { console.error(`${MOD} | turn others`, e); }
   }
-  tasks.sort((a, b) => b.reaction - a.reaction || a.at - b.at);
+  const rank = (t) => (t.reaction ? 0 : t.type === "strike" ? 2 : 1);
+  tasks.sort((a, b) => rank(a) - rank(b) || (a.type === "strike" ? b.at - a.at : a.at - b.at));
   const named = new Set(tasks.map((t) => t.actorUuid)).size > 1;
   const i = Math.max(0, tasks.findIndex((t) => t.id === picked));
   const [now = null] = tasks.splice(i, 1);
