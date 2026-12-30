@@ -730,10 +730,10 @@ const targetOf = (m) => {
   if (!token || (t.actor ?? token.actor?.uuid) === attacker(m)) return null;
   return seenName(token) || null;
 };
-/** Итог этих бросков модуль уже применил сам — переброс его не пересчитает. Освобождение с листа отличаем от своего по метке броска (escape.ESCAPE_OPT). */
+/** Итог этих бросков модуль уже применил сам — переброс его не пересчитает. Освобождение с листа отличаем от своего по метке броска (escape.ESCAPE_OPT, fake-out.FAKE_OUT_OPT). */
 function spent(m) {
   const options = m.flags.pf2e.context.options ?? [];
-  return ["action:retch", "action:dirty-trick", "suffocating", "pf2e-automato:escape"].some((o) => options.includes(o));
+  return ["action:retch", "action:dirty-trick", "suffocating", "pf2e-automato:escape", "pf2e-automato:fake-out"].some((o) => options.includes(o));
 }
 
 function attackResult(m, env) {

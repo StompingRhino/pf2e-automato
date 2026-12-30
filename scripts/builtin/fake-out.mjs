@@ -6,6 +6,8 @@ import { esc, effectSource, UNTIL_TURN_END } from "./lib.mjs";
 
 export const AID_DC = 15;
 const SLUG = "af-fake-out-aid";
+/** Метка броска: бонус по нему ставит модуль — вкладка «Ход» переброс не предлагает (turn-model spent). */
+export const FAKE_OUT_OPT = "pf2e-automato:fake-out";
 
 /** Чистая: бонус обстоятельства по степени «Помочь»; крит. успех — +2, у мастера +3, у легенды +4 (rank 0..4). */
 export const aidBonus = (degree, rank = 0) => (degree === 3 ? (rank >= 4 ? 4 : rank === 3 ? 3 : 2) : ({ 2: 1, 1: 0, 0: -1 })[degree] ?? 0);
@@ -54,7 +56,7 @@ export async function run(scope) {
   const mods = pick.hurt ? [new game.pf2e.Modifier({ label: name, slug: "fake-out", modifier: 1, type: "circumstance" })] : [];
   const roll = await game.pf2e.Check.roll(new game.pf2e.CheckModifier(name, strike, mods), {
     actor, token: me?.document ?? null, type: "check", dc: { value: AID_DC }, skipDialog: true,
-    options: new Set([...actor.getRollOptions(["all", "attack-roll"]), ...(strike.options ?? []), ...strike.item.getRollOptions("item")]),
+    options: new Set([FAKE_OUT_OPT, ...actor.getRollOptions(["all", "attack-roll"]), ...(strike.options ?? []), ...strike.item.getRollOptions("item")]),
     domains: [], title: `${name}: ${strike.item.name}`
   });
   const degree = roll?.degreeOfSuccess ?? null;

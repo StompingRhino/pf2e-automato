@@ -42,6 +42,7 @@ test("«Результат»: итог, уже применённый модул
   const whisper = { id: "w", flags: { [MOD]: { escape: { actor: "Actor.me" } } }, author: { id: "gm" }, isContentVisible: false };
   assert.equal(result(whisper, roll(["action:escape"], undefined, "skill-check")).rollId, "r", "Освобождение с листа при живом шёпоте");
   assert.equal(result(whisper, roll(["action:escape", "pf2e-automato:escape"], undefined, "skill-check")).rollId, null, "бросок escapeAct");
+  assert.equal(result(roll(["pf2e-automato:fake-out"])).rollId, null, "бросок Притворного выпада модуля");
 });
 
 test("«Результат» нескольких целей: тон только при одной степени у всех", () => {

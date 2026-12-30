@@ -70,7 +70,8 @@ export const BUILTIN = {
   // окно доли добычи (союзник) у игрока-владельца: ГМ шлёт сюда runPlayerBuiltin через askOwner (lib.mjs)
   "share-pick": { run: preyShare.pick, player: true, timeoutMs: DIALOG_MS },
   "gear-shield": { run: gear.pickShield, player: true, timeoutMs: DIALOG_MS },
-  "form-token-pick": { run: formToken.pick, player: true, timeoutMs: DIALOG_MS }
+  "form-token-pick": { run: formToken.pick, player: true, timeoutMs: DIALOG_MS },
+  "onyx-pick": { run: onyxDog.pick, player: true, timeoutMs: DIALOG_MS }
 };
 
 // Обработчики по сообщениям чата без правила: кровь — тег заклинания, статуэтка — карточка предмета (kind "card" конвейер не исполняет).

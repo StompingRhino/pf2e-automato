@@ -3,7 +3,8 @@
 // ИЗМЕНЕНИЕ МИРА: создаётся актёр Guard Dog (flags.pf2e-automato.summon); удаляется вместе с токеном при отзыве (кнопка у ГМа и владельца,
 // истечение 6 ч игрового времени, dismiss()).
 import { MOD, L, callGM } from "../util.mjs";
-import { ask, castOrigin, whisper, esc, cardButton } from "./lib.mjs";
+import { ask, askHere, askOwner, castOrigin, whisper, esc, cardButton } from "./lib.mjs";
+import { altHeld } from "./impulse-gate.mjs";
 
 export const FIGURINE = "Compendium.pf2e.equipment-srd.Item.BANLXq8FhwqsDu0v";
 export const GUARD_DOG = "Compendium.pf2e.pathfinder-monster-core.Actor.KHTYbQgR5hnFZdGL";
@@ -32,17 +33,36 @@ export async function onMessage(message) {
   if (origin?.type !== "equipment") return;
   const item = await fromUuid(origin.uuid);
   if (!isFigurine(item) || !item.actor) return;
-  const owner = item.actor;
-  const left = cooldownLeft(game.time.worldTime, item.getFlag(MOD, "summonedAt"));
-  const note = left ? `<p><b>${L("builtin.onyx.cooldown", { days: Math.ceil(left / 86400) })}</b></p>` : "";
-  const yes = await ask(L("builtin.onyx.title"), `<p>${L("builtin.onyx.prompt", { name: esc(owner.name) })}</p>${note}`,
-    [{ id: "yes", label: L("builtin.onyx.yes") }, { id: "no", label: L("builtin.onyx.no") }]);
+  const owner = item.actor, author = message.author;
+  // окно — тому, кто использовал статуэтку; призывает всегда ведущий (этот клиент)
+  const player = author && !author.isGM && author.active && owner.testUserPermission(author, "OWNER") ? author : null;
+  const yes = await askOwner(owner, "onyx-pick", { item: item.uuid }, async () => recharged(await ask(...dialog(owner, item)), item), player);
   if (yes !== "yes") return;
   const sp = message.speaker ?? {};
   const scene = (sp.scene && game.scenes.get(sp.scene)) ?? canvas.scene;
-  const ownerToken = scene?.tokens.get(sp.token) ?? owner.getActiveTokens(true, true)[0];
+  const ownerToken = scene?.tokens.get(sp.token) ?? scene?.tokens.find((t) => t.actor?.id === owner.id) ?? owner.getActiveTokens(true, true)[0];   // с листа без токена: токен хозяина на сцене сообщения, не только на сцене ведущего
   if (!scene || !ownerToken) return void ui.notifications.warn(L("builtin.onyx.noToken"));
   await summon(owner, item, ownerToken, scene);
+}
+
+function dialog(owner, item) {
+  const left = cooldownLeft(game.time.worldTime, item.getFlag(MOD, "summonedAt"));
+  const note = left ? `<p><b>${L("builtin.onyx.cooldownBlocked", { days: Math.ceil(left / 86400) })}</b></p>` : "";
+  return [L("builtin.onyx.title"), `<p>${L("builtin.onyx.prompt", { name: esc(owner.name) })}</p>${note}`,
+    [{ id: "yes", label: L("builtin.onyx.yes") }, { id: "no", label: L("builtin.onyx.no") }]];
+}
+
+/** У игрока (runPlayerBuiltin) -> "yes" | "no" | null. Закрывается раньше, чем askOwner сдастся и откроет окно ведущему: двух окон не бывает. */
+export async function pick(scope) {
+  return recharged((await askHere(...dialog(scope.actor, scope.item), 170000))?.action ?? null, scope.item);
+}
+
+/** «once per week»: «Призвать» до перезарядки — отказ с предупреждением, Alt на клике обходит (§1.1). Проверка на клиенте, где нажали. */
+export function recharged(action, item) {
+  const left = cooldownLeft(game.time.worldTime, item.getFlag(MOD, "summonedAt"));
+  if (action !== "yes" || !left || altHeld()) return action;
+  ui.notifications.warn(L("builtin.onyx.cooldownBlocked", { days: Math.ceil(left / 86400) }));
+  return "no";
 }
 
 export async function summon(owner, item, ownerToken, scene) {

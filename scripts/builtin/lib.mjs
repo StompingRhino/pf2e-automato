@@ -155,14 +155,15 @@ export function messageTargets(message) {
 
 /**
  * Выбор принадлежит игроку-владельцу: окно у него (runPlayerBuiltin, реестр builtin/index.mjs), нет игрока онлайн или он не ответил — окно ведущего (local()).
- * packed — { targets: [uuid] }; возвращает то, что вернул обработчик, либо local().
+ * player — кого спросить (null — сразу ведущего); по умолчанию первый владелец в сети. packed — { targets: [uuid] }; возвращает то, что вернул обработчик, либо local().
  */
-export async function askOwner(actor, bid, packed, local) {
-  const player = game.users.find((u) => !u.isGM && u.active && actor.testUserPermission?.(u, "OWNER"));
+export async function askOwner(actor, bid, packed, local, player = game.users.find((u) => !u.isGM && u.active && actor.testUserPermission?.(u, "OWNER"))) {
   if (player) {
+    let timer;
     try {
-      return await Promise.race([socket.executeAsUser("runPlayerBuiltin", player.id, bid, { actor: actor.uuid, ...packed }), new Promise((_, r) => setTimeout(() => r(new Error("timeout")), 180000))]);
+      return await Promise.race([socket.executeAsUser("runPlayerBuiltin", player.id, bid, { actor: actor.uuid, ...packed }), new Promise((_, r) => { timer = setTimeout(() => r(new Error("timeout")), 180000); })]);
     } catch (e) { console.warn(`${MOD} | ${bid}: окно у игрока не вышло, спрашиваем ведущего`, e); }
+    finally { clearTimeout(timer); }
   }
   return local();
 }

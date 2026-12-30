@@ -239,7 +239,7 @@
       "onyx": {
         "title": "Onyx Dog",
         "prompt": "Activate {name}'s figurine: summon a Guard Dog nearby (up to 6 hours)?",
-        "cooldown": "Less than a week since the last activation (days left: {days}).",
+        "cooldownBlocked": "The figurine can be activated once per week (days left: {days}). Alt+click Summon to do it anyway.",
         "yes": "Summon",
         "no": "Cancel",
         "noToken": "Onyx Dog: the owner has no token on the scene.",
