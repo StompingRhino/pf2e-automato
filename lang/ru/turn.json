@@ -11,7 +11,90 @@
       "needEscapeDC": "Введите СЛ освобождения",
       "escaped": "{name} освобождается",
       "dc": "СЛ",
-      "needDC": "Введите СЛ источника тошноты"
+      "needDC": "Введите СЛ источника тошноты",
+      "tab": {
+        "title": "Ход",
+        "later": "Потом",
+        "empty": "Сейчас от вас ничего не требуется.",
+        "roll": "Бросить: {stat}", "rollSave": { "fortitude": "Бросить Стойкость", "reflex": "Бросить Реакцию", "will": "Бросить Волю" },
+        "inLog": "Карточка в журнале",
+        "moved": "Кнопка — во вкладке «Ход»",
+        "noGm": "Ведущего нет в сети: действия недоступны.",
+        "gmDamage": "Ведущий — урон: {item}",
+        "gmApply": "Ведущий — эффекты: {item}",
+        "gmDamageMany": "Ведущий — урон ×{n}",
+        "gmApplyMany": "Ведущий — эффекты ×{n}",
+        "tbMissing": "Строка Toolbelt не найдена — бросьте на карточке в журнале.",
+        "result": "{stat}: {total} — {degree}",
+        "resultHidden": "{stat}: {total}",
+        "upTo": "до {n}",
+        "deg": { "criticalFailure": "крит. провал", "failure": "провал", "success": "успех", "criticalSuccess": "крит. успех" },
+        "lbl": {
+          "stage": "стадия {delta}",
+          "stageSame": "стадия без изменений",
+          "remove": "снять: {what}",
+          "persistent": "{formula} продолж. ({type})",
+          "affliction": "{name}, стадия {stage}",
+          "speed": "Скорость {amount} фт",
+          "to": {
+            "ac": "{amount} к КБ",
+            "saving-throw": "{amount} к спасброскам",
+            "attack-roll": "{amount} к атакам",
+            "damage": "{amount} к урону",
+            "perception": "{amount} к Восприятию",
+            "skill-check": "{amount} к навыкам",
+            "fortitude": "{amount} к Стойкости",
+            "reflex": "{amount} к Реакции",
+            "will": "{amount} к Воле"
+          },
+          "move": {
+            "push": "оттолкнуть на {distance} фт",
+            "pull": "притянуть до {distance} фт",
+            "choose": "сдвинуть на {distance} фт"
+          },
+          "hold": {
+            "release": "атака проходит",
+            "cancel": "атака отменяется",
+            "end": "атака проходит, защита кончается"
+          }
+        },
+        "cond": { "if": "если {what}", "and": " и ", "or": " или ", "not": "не {what}", "enemy": "цель — враг", "ally": "цель — союзник", "choice": "выбрано «{what}»", "actions": "потрачено действий: {n}", "trait": "у цели черта «{what}»", "state": "у цели состояние «{what}»", "check": "проверка — {what}" },
+        "dur": {
+          "end": "до конца след. хода",
+          "start": "до начала след. хода",
+          "now": "до конца хода",
+          "endOf": "до конца след. хода ({name})",
+          "startOf": "до начала след. хода ({name})",
+          "nowOf": "до конца хода ({name})",
+          "source": "источника",
+          "sustain": "пока поддерживается",
+          "rounds": {
+            "one": "на {n} раунд",
+            "few": "на {n} раунда",
+            "many": "на {n} раундов",
+            "other": "на {n} раунда"
+          },
+          "minutes": "на {n} мин",
+          "hours": "на {n} ч",
+          "days": "на {n} дн."
+        },
+        "andWorse": "{degree} и хуже",
+        "andBetter": "{degree} и лучше",
+        "from": "источник",
+        "against": "против",
+        "verb": { "use": "Использовать", "strike": "Ударить", "block": "Блокировать", "reroll": "Перебросить" },
+        "line": {
+          "attack": "{name} атакует · {bonus} к КБ",
+          "leave": "{name} уходит из досягаемости",
+          "strike": "Цель: {name}",
+          "damaged": "{name} сейчас получит урон",
+          "damagedSelf": "Вы сейчас получите урон",
+          "failed": "{name} проваливает проверку",
+          "failedSelf": "Вы проваливаете проверку"
+        },
+        "waiting": "Ждём",
+        "baseMod": "Базовый модификатор"
+      }
     }
   }
 }

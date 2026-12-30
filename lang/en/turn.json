@@ -11,7 +11,90 @@
       "needEscapeDC": "Enter the escape DC",
       "escaped": "{name} breaks free",
       "dc": "DC",
-      "needDC": "Enter the DC of the sickened source"
+      "needDC": "Enter the DC of the sickened source",
+      "tab": {
+        "title": "Turn",
+        "later": "Later",
+        "empty": "Nothing is required of you right now.",
+        "roll": "Roll: {stat}", "rollSave": { "fortitude": "Roll Fortitude", "reflex": "Roll Reflex", "will": "Roll Will" },
+        "inLog": "Card in the log",
+        "moved": "The button is in the Turn tab",
+        "noGm": "No GM online: actions are unavailable.",
+        "gmDamage": "GM — damage: {item}",
+        "gmApply": "GM — effects: {item}",
+        "gmDamageMany": "GM — damage ×{n}",
+        "gmApplyMany": "GM — effects ×{n}",
+        "tbMissing": "Toolbelt row not found: roll from the card in the log.",
+        "result": "{stat}: {total} — {degree}",
+        "resultHidden": "{stat}: {total}",
+        "upTo": "up to {n}",
+        "deg": { "criticalFailure": "crit fail", "failure": "failure", "success": "success", "criticalSuccess": "crit success" },
+        "lbl": {
+          "stage": "stage {delta}",
+          "stageSame": "stage unchanged",
+          "remove": "removes {what}",
+          "persistent": "{formula} persistent ({type})",
+          "affliction": "{name}, stage {stage}",
+          "speed": "Speed {amount} ft",
+          "to": {
+            "ac": "{amount} to AC",
+            "saving-throw": "{amount} to saves",
+            "attack-roll": "{amount} to attacks",
+            "damage": "{amount} to damage",
+            "perception": "{amount} to Perception",
+            "skill-check": "{amount} to skills",
+            "fortitude": "{amount} to Fortitude",
+            "reflex": "{amount} to Reflex",
+            "will": "{amount} to Will"
+          },
+          "move": {
+            "push": "push {distance} ft",
+            "pull": "pull {distance} ft",
+            "choose": "move {distance} ft"
+          },
+          "hold": {
+            "release": "attack goes through",
+            "cancel": "attack is lost",
+            "end": "attack goes through, ward ends"
+          }
+        },
+        "cond": { "if": "if {what}", "and": " and ", "or": " or ", "not": "not {what}", "enemy": "the target is an enemy", "ally": "the target is an ally", "choice": "“{what}” is chosen", "actions": "actions spent: {n}", "trait": "the target has the “{what}” trait", "state": "the target is “{what}”", "check": "the check is {what}" },
+        "dur": {
+          "end": "until the end of the next turn",
+          "start": "until the start of the next turn",
+          "now": "until the end of the turn",
+          "endOf": "until the end of {name}'s next turn",
+          "startOf": "until the start of {name}'s next turn",
+          "nowOf": "until the end of {name}'s turn",
+          "source": "the source",
+          "sustain": "while sustained",
+          "rounds": {
+            "one": "for {n} round",
+            "few": "for {n} rounds",
+            "many": "for {n} rounds",
+            "other": "for {n} rounds"
+          },
+          "minutes": "for {n} min",
+          "hours": "for {n} h",
+          "days": "for {n} d"
+        },
+        "andWorse": "{degree} or worse",
+        "andBetter": "{degree} or better",
+        "from": "from",
+        "against": "against",
+        "verb": { "use": "Use", "strike": "Strike", "block": "Block", "reroll": "Reroll" },
+        "line": {
+          "attack": "{name} attacks · {bonus} to AC",
+          "leave": "{name} is leaving your reach",
+          "strike": "Target: {name}",
+          "damaged": "{name} is about to take damage",
+          "damagedSelf": "You are about to take damage",
+          "failed": "{name} is failing a check",
+          "failedSelf": "You are failing a check"
+        },
+        "waiting": "Waiting",
+        "baseMod": "Base modifier"
+      }
     }
   }
 }

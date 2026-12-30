@@ -454,7 +454,7 @@ test("тик: на конце интервала — одна карточка (
   const use = cards()[0].flags[MOD].use, ch = use.rule.onUse.challenge, meta = carrierOf(v).flags[MOD].meta.affliction;
   assert.deepEqual([ch.statistic, ch.dc, use.dc, use.item.name], ["fortitude", { value: 22 }, 22, "Spider Venom"]);
   assert.deepEqual(Object.keys(ch.byDegree).sort(), ["criticalFailure", "criticalSuccess", "failure", "success"]);
-  assert.deepEqual(ch.byDegree.success, [{ to: "target", stageDelta: { slug: "spider-venom" } }]);
+  assert.deepEqual(ch.byDegree.success, [{ to: "target", stageDelta: { slug: "spider-venom", virulent: false, streak: 0, stage: 1, last: 3 } }]);
   assert.deepEqual([meta.pending.key, meta.nextAt], [`e2:${carrierOf(v).uuid}:affliction`, 1012]);
   now = 1012;
   await run.tick(v, "e3");   // карточка без результата: нового броска нет

@@ -2,13 +2,15 @@
 import { MOD, L, DEGREES, callGM, damageLabel, sluggify, condValued } from "./util.mjs";
 import { placeUnder } from "./damage-button.mjs";
 import { modeOf, effectiveMode, S } from "./settings.mjs";
-import { automationsGroups, toolbeltTargetHelper } from "./compat.mjs";
+import { automationsGroups, toolbeltTargetHelper, EXTERNAL } from "./compat.mjs";
+import { analyze, turnEnv, tbBroken } from "./turn-model.mjs";
 import * as saves from "./saves.mjs";
 import * as checks from "./checks.mjs";
 import * as cast from "./cast.mjs";
 import { visionActive, zoneCells } from "./vision.mjs";
 import { hintsView, hintList } from "./hints.mjs";
-import { whenHuman, testPredicate } from "./predicate.mjs";
+import { whenHuman, testPredicate, testPartial } from "./predicate.mjs";
+import * as apply from "./apply.mjs";
 import { isCounterGate } from "./hold.mjs";
 import { markFar } from "./range.mjs";
 import { isActiveStep, activateOf, challengeSteps, allChallengeSteps, derivedSelfOnly } from "./rules.mjs";
@@ -48,8 +50,9 @@ const visibleToken = (key, use) => {
 };
 const nameOfUuid = (uuid) => { try { return fromUuidSync(uuid)?.name; } catch { return null; } };
 
-const defaultEnv = () => ({
+export const defaultEnv = () => ({
   t: L,
+  actorOf: (key, use) => tokenDocOf(key, use)?.actor?.uuid ?? null,
   mode: modeOf,
   vision: visionActive,
   visCells: zoneCells,
@@ -83,8 +86,43 @@ const defaultEnv = () => ({
   damageLabel,
   checkDc: (key, use) => checks.checkDcOf(use, tokenDocOf(key, use)?.actor, use.rule.onUse.check),
   skipped: (key, use, ch) => !saves.challengeApplies(ch, tokenDocOf(key, use)?.actor, use.actor, !!use.state?.challenge?.results?.[key]),
-  immune: (key, use) => checks.hasImmunity(tokenDocOf(key, use)?.actor, (use.rule.onUse.challenge ?? use.rule.onUse.check).immunity, use.actor)
+  immune: (key, use) => checks.hasImmunity(tokenDocOf(key, use)?.actor, (use.rule.onUse.challenge ?? use.rule.onUse.check).immunity, use.actor),
+  rollHeld: saves.rollHeld,
+  // опции для `when` в тексте плана: цель — по ключу строки; не вышло собрать — условие «неизвестно»
+  stepOptions: (use, message, key, degree) => {
+    try {
+      const target = key ? tokenDocOf(key, use)?.actor ?? null : null, a = use.actor ? fromUuidSync(use.actor) : null;
+      return { set: apply.whenSet({ use, message, selfActor: a?.actor ?? a, originItem: use.item?.uuid ? fromUuidSync(use.item.uuid) : null, degree }, target), target: !!target };
+    } catch { return null; }
+  }
 });
+
+/**
+ * Шаги для показа: `when` вычисляется здесь же. Не выполнено — шага нет; узнать нечем (выбор, урон, цель не найдена) — пометка «при условии».
+ * Сырой предикат игроку не показываем: он остаётся только в мастерской и отчёте листа.
+ */
+export function shownSteps(steps, env, use, message, key = null, degree = null) {
+  if (!steps.some((s) => s.when)) return steps;
+  const o = env.stepOptions?.(use, message, key, degree) ?? null, set = new Set(o?.set);
+  const n = message.flags?.[MOD]?.cast?.actions, CAST = "origin:item:cast:actions:";
+  if (n) set.add(`${CAST}${n}`);
+  if (degree != null) set.add(`outcome:${DEGREES[degree]}`);
+  // проверка по чужому NPC до броска: его черт игрок не знает — план их не выдаёт
+  const secret = key != null && !!use.rule?.onUse?.check && !use.state?.challenge?.results?.[key] && !globalThis.game?.user?.isGM && !env.isPc?.(key, use);
+  const unknown = (x) => x.startsWith(CAST) ? ![...set].some((s) => s.startsWith(CAST))
+    : x.startsWith("outcome:") ? degree == null
+    : x.startsWith("choice:") && [...set].some((s) => s.startsWith("choice:")) ? false   // выбор уже сделан и передан в опциях
+    : !o || /^(choice|damage|check|action|attack)(:|$)/.test(x) || ((secret || !o.target) && /^target(:|$)/.test(x));
+  return steps.flatMap((step) => {
+    if (!step.when) return [step];
+    const ok = testPartial(step.when, set, unknown);
+    if (ok === false) return [];
+    const { when, ...rest } = step;
+    if (ok) return [rest];
+    const open = step.when.filter((s) => testPartial([s], set, unknown) === null);
+    return [{ ...rest, maybe: true, open: open.length ? open : step.when }];   // open — нерешённые части условия: вкладка «Ход» называет их словами
+  });
+}
 
 /* ---------- чистые части ---------- */
 
@@ -118,7 +156,7 @@ export function planByActions(steps, n, awaiting = false) {
 }
 
 /** Документ эффекта не переведён («Spell Effect: Frostbite») — называем по предмету карточки (он уже на языке игрока). */
-function effectName(name, env) {
+export function effectName(name, env) {
   const m = env.itemName && !/[а-яё]/i.test(name ?? "") && /^(?:(?:[A-Za-z]+ )?Effect|Stance):\s+(.+)$/.exec(name ?? "");
   if (!m) return name;
   // эффект назван не как сам предмет — хвост оставляем, иначе два разных эффекта одного предмета стали бы неразличимы
@@ -156,7 +194,7 @@ export function stepText(a, env, defTo) {
   const p = a.persistent;
   if (a.choose) return t(`chat.stepChoose.${a.choose.from}`, { options: (a.choose.options ?? []).map((o) => o.label ?? o.value).join(" / ") });
   const to = { self: "Self", target: "Target", party: "Party", allies: "Allies", chosen: "Chosen" }[a.to ?? defTo] ?? "Target", rank = a.rank ? `[${t("chat.stepRank", { range: a.rank.min != null && a.rank.max != null ? (a.rank.min === a.rank.max ? a.rank.min : `${a.rank.min}–${a.rank.max}`) : a.rank.min != null ? `${a.rank.min}+` : `≤${a.rank.max}` })}] ` : "";
-  const when = a.when ? ` [${t("chat.stepWhen", { when: whenHuman(a.when) })}]` : "", say = (key, what) => rank + t(`chat.${key}${to}`, { what, range: a.range }) + when;
+  const when = a.maybe ? ` (${t("chat.stepMaybe")})` : a.when ? ` [${t("chat.stepWhen", { when: whenHuman(a.when) })}]` : "", say = (key, what) => rank + (env.bare && key === "step" && to === "Target" ? what : t(`chat.${key}${to}`, { what, range: a.range })) + when;   // bare: цель — сам читающий
   if (a.removeCondition) return say("stepRemove", env.conditionLabel(a.removeCondition.slug));
   if (a.removeEffect) {
     const raw = a.removeEffect.uuid ? env.uuidName(a.removeEffect.uuid) ?? a.removeEffect.uuid : a.removeEffect.slug, own = effectName(raw, env);
@@ -188,10 +226,11 @@ function describeStep(rule, stepKey, env) {
   const on = rule.onUse ?? {};
   if (stepKey === "zone" && on.zone) return env.t("chat.stepZone", { what: zoneWhat(on.zone, env) });
   let m = /^(?:apply\.|u)?(\d+)$/.exec(stepKey);
-  if (m && on.apply?.[m[1]]) return stepText(on.apply[m[1]], env, "self");
+  const say = ({ when, ...a }, to) => stepText({ ...a, maybe: !!when }, env, to);
+  if (m && on.apply?.[m[1]]) return say(on.apply[m[1]], "self");
   m = /^c(\d)\.(\d+)$/.exec(stepKey);
   const a = m && challengeSteps(on.challenge ?? on.check, DEGREES[m[1]])[m[2]];
-  return a ? stepText(a, env, "target") : stepKey;
+  return a ? say(a, "target") : stepKey;
 }
 
 const vsLabel = (vs, env, showDc) => !vs ? "" : vs.dc != null ? (showDc ? env.t("chat.dc", { dc: vs.dc }) : env.t("chat.dcHidden"))
@@ -293,7 +332,8 @@ export function buildViewModel(message, user, env = null) {
       const dcN = ck && (isGM || meta.dcs || (ck.vs?.dc == null && env.isPc?.(key, use))) ? (r?.dc ?? env.checkDc(key, use)) : null;
       const seen = !r || isGM || meta.results;   // степень и всё, что её выдаёт (pf2e скрывает и от владельца)
       const seenTotal = seen || env.isOwner(key, use, user);   // бросок публичный: владельцу число оставляем
-      const plan = seen ? steps.filter(planned(modeApply === "off")).map((a) => stepText(a, env, "target")) : [];
+      const held = !r && !!env.rollHeld?.(message, key);
+      const plan = seen ? shownSteps(steps.filter(planned(modeApply === "off")), env, use, message, key, r?.degree).map((a) => stepText(a, env, "target")) : [];
       if (imm) plan.push(t("checks.immunityPlan", { name: imm.label ?? use.item?.name ?? imm.slug }));
       // скрытые итоги: судим по всем степеням и не гасим — исчезнувшая строка выдала бы результат
       if (use.confidence === "low" && modeApply !== "off" && !state.counter?.reverted && (!resultsSeen || (!ap && !immune))) owed ||= r && resultsSeen ? others(steps) || !!imm : !!ch.immunity || DEGREES.some((d) => others(challengeSteps(ch, d)));
@@ -309,7 +349,7 @@ export function buildViewModel(message, user, env = null) {
         changed: r?.changedAfterApply ? t("chat.changed") : null,
         applied: ap && seen ? ap.ops?.length && ap.ops.every((x) => x.op === "kept") ? t("chat.kept") : t("chat.applied", { degree: t(`chat.degree.${DEGREES[ap.degree]}`) }) : null,
         plan,
-        canRoll: !r && !immune && !state.awaitingActions && modeChallenge !== "off" && !(modeChallenge === "auto" && !state.challenge?.rollTried?.[key] && (ck ? env.isActorPc && !env.isActorPc(use.actor) : env.isPc && !env.isPc(key, use))) && ck?.roll !== "system" && (ck ? (isGM || env.isActorOwner(use.actor, user)) : !env.toolbelt && (isGM || env.isOwner(key, use, user))),
+        canRoll: !r && !held && !immune && !state.awaitingActions && modeChallenge !== "off" && !(modeChallenge === "auto" && !state.challenge?.rollTried?.[key] && (ck ? env.isActorPc && !env.isActorPc(use.actor) : env.isPc && !env.isPc(key, use))) && ck?.roll !== "system" && (ck ? (isGM || env.isActorOwner(use.actor, user)) : !env.toolbelt && (isGM || env.isOwner(key, use, user))),
         canApply: isGM && !!r && !ap && !immune && !state.counter?.reverted && (effects(steps) || !!imm) && (modeApply === "button" || (modeApply === "auto" && (!!state.challenge?.autoTried?.[key] || deferred))),   // auto применяет сам; после попытки (сбой, «Отменить») кнопка возвращается
         canUndo: isGM && !!ap,
         waiting: !r && !immune,
@@ -393,7 +433,7 @@ export function buildViewModel(message, user, env = null) {
     const keptName = (k) => use.targets?.find((x) => x.key === k)?.name ?? (k === "self" ? env.uuidName(use.actor) : env.tokenName(k, use)) ?? k;
     const noneToApply = on.apply.every((a) => a.note || (allFar && a.to === "target"));   // шаги только на цели — применять нечего, кнопку не показываем
     vm.useApply = {
-      plan: planByActions(on.apply, message.flags?.[MOD]?.cast?.actions, state.awaitingActions).filter(planned(env.mode("effect") === "off")).map((a) => stepText(a, env, "self")),
+      plan: shownSteps(planByActions(on.apply, message.flags?.[MOD]?.cast?.actions, state.awaitingActions).filter(planned(env.mode("effect") === "off")), env, use, message, use.targets?.length === 1 ? use.targets[0].key : null).map((a) => stepText(a, env, "self")),
       done: !done ? null : !kept.length ? t("chat.applyDone") : kept.length === doneKeys.length ? t("chat.kept") : t("chat.applyDoneKept", { names: kept.map(keptName).join(", ") }),
       text: t(on.apply.some((a) => a.damage) ? "chat.applyUse" : "chat.applyEffects"),
       noTargets: !done && on.targets === "selected" && on.apply.some((a) => a.to === "target") && !(use.targets?.length) ? t("checks.noTargets") : null,
@@ -471,7 +511,14 @@ export function buildDamagedViewModel(message, user, env = null) {
 
 /* ---------- DOM ---------- */
 
-async function renderBlock(message, html) {
+/** Чистая: убрать из модели карточки кнопки броска строк keys (они во вкладке «Ход») и поставить на их месте ссылку. */
+export function moveToTab(vm, keys) {
+  for (const r of vm.challenge.rows) if (keys.has(r.key)) r.rollHere = false;
+  if (keys.has(vm.challenge.rollMain?.key)) vm.challenge.rollMain = null;
+  vm.challenge.moved = true;
+}
+
+export async function renderBlock(message, html) {
   const root = html?.querySelector?.(".message-content");
   if (!root) return;
   const vm = isCounterGate(message) ? null : buildViewModel(message, game.user);   // сотворение удержано/сорвано контрзаклинанием: блока спасбросков и применения нет
@@ -482,6 +529,12 @@ async function renderBlock(message, html) {
   root.classList.toggle("paf-tb-off", !!vm?.challenge?.ownRolls);
   root.classList.toggle("paf-tb-rows", !!vm?.challenge?.keepTbRows);
   root.classList.toggle("paf-tb-aim", !!vm?.challenge?.keepTbAim);
+  // бросок, который стал задачей вкладки «Ход», с карточки игрока уходит (у ведущего задач нет)
+  const own = showVm && vm.challenge && !game.user.isGM ? analyze(message, game.user, turnEnv()) : null;
+  // строку Toolbelt не нашли — вкладка отсылает на карточку, «кнопка во вкладке» на ней была бы неправдой
+  const moved = new Set(own && !tbBroken.has(message.id) ? own.tasks.flatMap((t) => t.keys ?? []) : []);
+  root.classList.toggle("paf-turn-own", !!own?.covered);
+  if (moved.size) moveToTab(vm, moved);
   if (!showVm && !reaction) return void drop();
   template ??= await foundry.applications.handlebars.getTemplate(TEMPLATE);   // до ready() (F5) шаблона ещё нет
   drop();
@@ -521,6 +574,7 @@ async function renderBlock(message, html) {
   const sheet = !showVm && root.querySelector(":scope > .paf-card .paf-sheet"), buttons = reaction && sheet?.querySelector(":scope > .paf-card-actions");
   if (buttons) buttons.before(block); else (sheet || root).append(block);   // исход атаки — над кнопками подсказки
   placeUnder(html, det);   // кнопки «Урон» (damage-button.mjs) — под спасбросками
+  if (moved.size) for (const b of html.querySelectorAll(EXTERNAL.selectors.spellSave)) b.hidden = true;
   const rc = html.querySelector(".paf-recharge-box");
   if (rc?.parentNode === root) root.append(rc);   // «Перезарядка» (recharge-button.mjs) — в самом конце карточки, после блока модуля
 }
@@ -541,7 +595,8 @@ async function onClick(ev, messageId) {
 
 async function dispatch(d, id) {
   switch (d.action) {
-    case "roll-save": return rollSave(id, d.token);
+    case "roll-save": return rollTask(id, d.token);
+    case "turn-tab": return void ui.pafTurn?.activate();
     case "aim": {
       const use = game.messages.get(id)?.flags?.[MOD]?.use, force = game.user.isGM && !!game.keyboard?.isModifierActive?.("Alt");
       const all = [...game.user.targets].map((x) => ({ uuid: x.document.uuid }));
@@ -573,11 +628,11 @@ async function dispatch(d, id) {
 }
 
 // PC — бросок своим клиентом (результат придёт из saving-throw-сообщения), остальные — через ГМа.
-async function rollSave(messageId, key) {
+export async function rollTask(messageId, key, tokenUuid = null) {
   if (key === "all") return callGM("rollSaveFor", messageId, key);   // «Бросить за всех»: только ведущему (права rollSaveFor)
   const message = game.messages.get(messageId);
   const use = message?.flags?.[MOD]?.use;
-  const tokenDoc = use && tokenDocOf(key, use);
+  const tokenDoc = use && (tokenDocOf(key, use) ?? (tokenUuid ? fromUuidSync(tokenUuid) : null));   // цель только из списка Toolbelt в снимке не числится
   const actor = tokenDoc?.actor;
   const ck = use?.rule?.onUse?.check;
   if (ck) {   // бросает автор: PC — локально, NPC — через ГМа

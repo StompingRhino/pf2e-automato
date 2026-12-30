@@ -10,6 +10,7 @@ import * as use from "./use.mjs";
 import * as saves from "./saves.mjs";
 import * as macros from "./macros.mjs";
 import * as chat from "./chat.mjs";
+import * as turnTab from "./turn-tab.mjs";
 import * as reactions from "./reactions.mjs";
 import { hintIn, skipHint } from "./reaction-hint.mjs";
 import { claimStrike, releaseStrike } from "./builtin/reactive-strike.mjs";
@@ -157,7 +158,7 @@ Hooks.once("socketlib.ready", () => {
 Hooks.once("setup", () => leader.start());
 
 Hooks.once("init", () => {
-  settings.init(); compat.init(); zone.init(); areaCleanup.init(); height.init(); saves.init(); use.init(); actions.init(); chat.init(); reactions.init(); sheet.init(); badge.init(); vision.init(); invis.init(); workshop.init(); hud.init(); damageGate.init(); damageButton.init(); rechargeButton.init(); turnConditions.init(); escape.init(); events.init(); counterspell.init(); sustain.init(); sightGate.init(); cast.init(); migrateActivate.init(); affliction.init(); conditionHold.init(); summon.init(); initNexus(); initFormToken();
+  settings.init(); compat.init(); zone.init(); areaCleanup.init(); height.init(); saves.init(); use.init(); actions.init(); chat.init(); reactions.init(); sheet.init(); badge.init(); vision.init(); invis.init(); workshop.init(); hud.init(); damageGate.init(); damageButton.init(); rechargeButton.init(); turnConditions.init(); escape.init(); events.init(); counterspell.init(); sustain.init(); sightGate.init(); cast.init(); migrateActivate.init(); affliction.init(); conditionHold.init(); summon.init(); initNexus(); initFormToken(); turnTab.init();
   game.modules.get(MOD).api = {
     // контракт plan.md §2 main
     attachZone: zone.attachZone, sweepZone: zone.sweepZone, closeZone: zone.closeZone, expireZones: zone.expireZones,
@@ -177,7 +178,7 @@ Hooks.once("init", () => {
 });
 
 Hooks.once("ready", async () => {
-  await rules.ready(); await chat.ready(); compat.ready(); cast.ready();
+  await rules.ready(); await chat.ready(); compat.ready(); cast.ready(); turnTab.ready();
   // При каждом переходе в лидеры (первый — после ready, потом — когда прежний лидер закрыт/перезагружен): подхватить его работу.
   leader.onLead(async () => {
     if (!guardActiveGM()) return;

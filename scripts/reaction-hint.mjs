@@ -10,20 +10,20 @@
 //   spec.accepts(message) — флаг общий с другими сообщениями
 //   spec.asks — текст карточки это вопрос: после решения он уходит, остаётся строка итога
 //   spec.other(h) — uuid второго участника (h.targetName — его имя): у игрока скрытое имя заменяется при показе
-// По концу хода здесь закрываются только окна; подсказки гасят по ходу сами виды (damaged, failed).
+// По концу хода здесь закрываются окна и гаснут reaction и strike; damaged и failed гасят свои подсказки сами.
 // Данные: itemName (название с листа) или choices: [{ name, arg }] — по кнопке на каждый вариант.
 import { MOD, L, queue, callGM, isActiveGM } from "./util.mjs";
 import { S } from "./settings.mjs";
 import { cardButton } from "./card.mjs";
 
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 /** Имя токена с учётом скрытых имён pf2e; masked — текст увидят игроки. */
 export const seenName = (doc, masked = !game.user.isGM) => (masked && game.pf2e?.settings?.tokens?.nameVisibility && doc?.playersCanSeeName === false && !doc.actor?.hasPlayerOwner
   ? L("reactions.unknown") : doc?.name ?? "");
 
 /** Скрытое от этого пользователя имя второго участника в готовом тексте (сообщение общее с ГМом — прячем на клиенте). html — текст внутри разметки. */
-function masked(x, user, text, html = false) {
+export function masked(x, user, text, html = false) {
   const name = x.h.targetName ?? x.h.attackerName, doc = name && x.spec.other && globalThis.fromUuidSync?.(x.spec.other(x.h));
   const shown = doc ? seenName({ name, playersCanSeeName: doc.playersCanSeeName, actor: doc.actor }, !user.isGM) : name;
   if (shown === name) return text;
@@ -33,17 +33,24 @@ function masked(x, user, text, html = false) {
 const kinds = new Map();
 export const defineHint = (flag, spec) => kinds.set(flag, spec);
 
+/** Сообщение, вызвавшее подсказку (атака, урон, бросок, сотворение). */
+const triggerOf = (h) => h.attack ?? h.message ?? h.cast;
+const triggerGone = (h) => !!triggerOf(h) && globalThis.game?.messages?.has?.(triggerOf(h)) === false;
+
 /** -> { flag, spec, h, state, actor } | null */
 export function hintIn(message) {
   for (const [flag, spec] of kinds) {
     const h = message?.flags?.[MOD]?.[flag];
     if (!h || (spec.accepts && !spec.accepts(message))) continue;
-    return { flag, spec, h, state: spec.state?.(h) ?? (h.used ? "used" : h.state ?? "pending"), actor: spec.actor?.(h) ?? h.actor };
+    const raw = spec.state?.(h) ?? (h.used ? "used" : h.state ?? "pending");   // raw — что записано; state — с учётом удалённого триггера
+    let state = raw;
+    if (state === "pending" && triggerGone(h)) state = "expired";
+    return { flag, spec, h, state, raw, actor: spec.actor?.(h) ?? h.actor };
   }
   return null;
 }
 
-const choicesOf = (h) => h.choices ?? [{ name: h.itemName }];
+export const choicesOf = (h) => h.choices ?? [{ name: h.itemName }];
 const useLabel = (c) => L("reactions.use", { name: c.name });
 const useClass = (h) => (choicesOf(h).length > 1 ? "" : "paf-primary");   // равноправные варианты не выделяются (DESIGN.md)
 
@@ -75,7 +82,7 @@ export function closePrompt(message, state) {
   if (x.spec.close) return x.spec.close(message, state);
   return queue(x.spec.queue?.(x.h) ?? `reaction-owner:${x.actor}`, async () => {
     const fresh = game.messages.get(message.id), now = hintIn(fresh);
-    if (now?.state !== "pending") return { ok: true, skipped: true };
+    if (now?.raw !== "pending") return { ok: true, skipped: true };
     await fresh.update({ [`flags.${MOD}.${now.flag}.state`]: state });
     return { ok: true };
   });
@@ -88,8 +95,19 @@ export async function expire(test) {
   for (const m of [...game.messages.contents]) {
     if (!String(m.content ?? "").includes("data-af-reaction")) continue;
     const x = hintIn(m);
-    if (x?.state === "pending" && test(x)) await closePrompt(m, "expired");
+    if (x?.raw === "pending" && test(x, m)) await closePrompt(m, "expired");
   }
+}
+
+const itemOf = (h) => h.itemName ?? choicesOf(h).map((c) => c.name).join();
+
+/** ГМ: реакция за раунд одна — новая подсказка гасит прежние того же актёра и предмета. Один триггер (урон по области двум союзникам) — это выбор, остаются все. */
+const SUPERSEDES = new Set(["reaction", "strike", "shieldBlock"]);
+export async function supersede(message) {
+  const x = hintIn(message);
+  if (x?.state !== "pending" || x.spec.costs?.(x.h) === false) return;   // бесплатные и NPC без трекера не ограничены одной
+  if (!SUPERSEDES.has(x.flag)) return;   // damaged/failed/eventHint держат урон, бросок или сотворение: гашение отпустило бы прежнее без решения игрока
+  await expire((o, m) => o.actor === x.actor && itemOf(o.h) === itemOf(x.h) && (!triggerOf(x.h) || triggerOf(o.h) !== triggerOf(x.h)) && m.timestamp < message.timestamp);
 }
 
 /** Реакция актёра потрачена (чем угодно, в т. ч. с листа) — его подсказки гаснут. Возврат реакции (снятие флага) — нет. */
@@ -156,6 +174,7 @@ const resolved = new Set();   // id подсказок, которые эта в
 function showWindow(message) {
   const text = reactionWindowText(message, game.user);
   if (!text || windows.has(message.id)) return;
+  if (document.body?.classList?.contains("paf-turn-on")) return;   // вкладка «Ход» на экране — решение уже там
   const id = message.id, x = hintIn(message);
   const { DialogV2 } = foundry.applications.api;
   const app = new DialogV2({
@@ -163,13 +182,13 @@ function showWindow(message) {
     classes: ["paf-dialog", "paf-stack"],
     position: { width: 340, left: Math.max(0, innerWidth - 340 - 320), top: Math.max(0, innerHeight - 190 - 120 * windows.size) },   // не накладывать друг на друга
     modal: false,
-    content: `<p>${esc(text)}</p><p class="hint">${esc(L("reactions.windowNote"))}</p>`,
+    content: `<p>${esc(text)}</p><p class="hint">${esc(L(game.user.isGM ? "reactions.windowNote" : "reactions.windowNoteTab"))}</p>`,
     buttons: [
       ...choicesOf(x.h).map((c, i) => ({ action: `use-${i}`, label: useLabel(c), class: useClass(x.h), callback: () => { decide(message, "use", c.arg); } })),
       { action: "skip", label: L("reactions.skip"), class: "paf-ghost", default: true, callback: () => { if (skipDecides(message, game.user)) decide(message, "skip"); } }
     ]
   });
-  windows.set(id, { app, actor: x.actor, sig: sigOf(x.h), timer: setTimeout(() => closeWindow(id), WINDOW_TTL) });
+  windows.set(id, { app, trigger: triggerOf(x.h), actor: x.actor, sig: sigOf(x.h), timer: setTimeout(() => closeWindow(id), WINDOW_TTL) });
   const origClose = app.close.bind(app);
   app.close = (opts) => { const w = windows.get(id); if (w) { clearTimeout(w.timer); windows.delete(id); } return origClose(opts); };
   // окно не должно красть фокус (Enter в чате иначе нажмёт кнопку): возвращаем его туда, где он был
@@ -203,12 +222,21 @@ function onUpdate(m) {
 export function init() {
   const run = (p) => p.catch((e) => console.error(`${MOD} | reaction hint`, e));
   // createChatMessage срабатывает только на свежесозданное сообщение (F5/прокрутка чата его не повторяют)
-  Hooks.on("createChatMessage", (m) => { if (game.user && S.get("reaction.showWindow")) showWindow(m); });
+  Hooks.on("createChatMessage", (m) => {
+    if (game.user && S.get("reaction.showWindow")) showWindow(m);
+    if (isActiveGM()) run(supersede(m));
+  });
   Hooks.on("renderChatMessageHTML", bind);
   Hooks.on("updateChatMessage", onUpdate);
-  Hooks.on("deleteChatMessage", (m) => closeWindow(m.id));
+  // окно закрывается и по удалению того, что его вызвало
+  Hooks.on("deleteChatMessage", (m) => { for (const [id, w] of [...windows]) if (id === m.id || w.trigger === m.id) closeWindow(id);
+    if (isActiveGM()) run(expire((x) => triggerOf(x.h) === m.id));   // пишем в флаг: карточка подсказки перерисуется сама
+  });
   Hooks.on("updateCombat", (_c, ch) => {
-    if ("turn" in ch || "round" in ch) for (const id of [...windows.keys()]) closeWindow(id);
+    if (!("turn" in ch || "round" in ch)) return;
+    for (const id of [...windows.keys()]) closeWindow(id);
+    // реакция на атаку и Реактивный удар законны только в момент триггера (damaged и failed гаснут сами)
+    if (isActiveGM()) run(expire((x) => x.flag === "reaction" || x.flag === "strike"));
   });
   Hooks.on("updateActor", (a, ch) => run(onSpent(a, ch)));
 }

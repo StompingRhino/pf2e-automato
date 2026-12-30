@@ -10,7 +10,7 @@ import { moveOrder, areaPoint } from "./move.mjs";
 import { challengeWho, challengeSteps } from "./rules.mjs";
 import { testPredicate } from "./predicate.mjs";
 import { runMacros } from "./macros.mjs";
-import { isHeld, isCounterGate } from "./hold.mjs";
+import { isHeld, isCounterGate, isRerollHold } from "./hold.mjs";
 import { runCheck, findCheckByOrigin, applyImmunity, isCheck, isImmune, recordOneRoll } from "./checks.mjs";
 
 const MARKER = new RegExp(`^${MOD}:([^:]+):([^:]+)$`);
@@ -44,6 +44,23 @@ export function parseMarker(options) {
     if (m) return { messageId: m[1], tokenKey: m[2] };
   }
   return null;
+}
+
+/**
+ * Бросок этой строки удержан (hold.mjs): итога ещё нет, но бросок уже есть — второй не даём. По маркеру, без него — по предмету и токену.
+ * ponytail: перебор чата на каждую строку без итога; индекс по маркеру, если станет заметно.
+ */
+export function rollHeld(message, key) {
+  const use = useOf(message);
+  if (use?.kind === "roll" && isHeld(message)) return true;   // само действие и есть удержанный бросок
+  return (globalThis.game?.messages?.contents ?? []).some((m) => isRerollHold(m) && rollOfRow(m, message, key));
+}
+
+/** Бросок m — по строке key карточки message: по маркеру, без него — по предмету и токену. */
+export function rollOfRow(m, message, key) {
+  const use = useOf(message), ctx = m.flags?.pf2e?.context, mk = parseMarker(ctx?.options);
+  if (mk) return mk.messageId === message.id && (!!use?.rule?.onUse?.check?.oneRoll || mk.tokenKey === key);
+  return ctx?.type === "saving-throw" && m.flags.pf2e.origin?.uuid === use?.item?.uuid && m.speaker?.token === key;
 }
 
 export function damageMultiplier(degree, basic) {
@@ -224,7 +241,7 @@ export async function runChallenge(message, { only, keys } = {}) {
     const actor = token.actor;
     if (!actor || (every && isPcActor(actor))) continue;
     const rk = `${message.id}:${key}`;
-    if (rolling.has(rk) || useOf(message).state?.challenge?.results?.[key]) continue;
+    if (rolling.has(rk) || useOf(message).state?.challenge?.results?.[key] || rollHeld(message, key)) continue;
     rolling.add(rk);
     try {
       const r = await rollSave(actor, ch, { message, tokenKey: key, token, dc, skipDialog: true, messageMode: S.get("challenge.messageMode") });

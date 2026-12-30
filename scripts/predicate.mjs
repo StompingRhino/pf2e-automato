@@ -61,6 +61,24 @@ export function parseWhen(text) {
   return s.split(",").map((x) => x.trim()).filter(Boolean);
 }
 
+/** true | false | null. null — исход зависит от опций, которые здесь не узнать (isUnknown). Сравнения чисел с неизвестным операндом — тоже null. */
+export function testPartial(p, opts, isUnknown) {
+  const free = new Set();
+  let blind = false;
+  const walk = (s) => {
+    if (typeof s === "string") { if (isUnknown(s)) free.add(s); return; }
+    for (const [k, v] of Object.entries(s)) {
+      if (k in OPS || k === "eq") blind ||= isUnknown(String(v[0]));
+      else [v].flat().forEach(walk);
+    }
+  };
+  (p ?? []).forEach(walk);
+  if (blind || free.size > 6) return null;
+  const base = [...opts].filter((o) => !free.has(o)), list = [...free];
+  const all = Array.from({ length: 2 ** list.length }, (_, mask) => testPredicate(p, [...base, ...list.filter((_o, i) => mask & (1 << i))]));
+  return all.every((r) => r === all[0]) ? all[0] : null;
+}
+
 /** Предикат -> читаемая строка для чата и плашек (язык-нейтральная): «feat:x, !target:trait:undead, (a | b), self:level ≥ 5». */
 export function whenHuman(p) {
   const OPS = { gt: ">", gte: "≥", lt: "<", lte: "≤", eq: "=" }, JOIN = { and: " & ", or: " | ", nor: " nor ", nand: " nand ", xor: " xor ", iff: " ⇔ " };

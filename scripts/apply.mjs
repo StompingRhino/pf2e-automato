@@ -424,13 +424,17 @@ export function alliesIn(actor, token, range, rel = "isAllyOf", withSelf = false
 }
 
 /** Набор roll options для `when` (как getRollOptions у pf2e-automations): опции броска и origin сообщения + outcome + цель (target:*) + опции автора и предмета. */
-export async function whenOptions({ use, message, selfActor, targetDoc, originItem, degree, rollOptions }) {
+export async function whenOptions(args) {
+  const first = inRange(args.use.targets)[0]?.uuid;
+  return whenSet(args, actorOf(args.targetDoc ?? (first ? await fromUuid(first) : null)));
+}
+
+/** То же синхронно, цель уже найдена (t — актёр | null): для текста плана (chat.mjs). */
+export function whenSet({ use, message, selfActor, originItem, degree, rollOptions }, t) {
   const set = new Set([...(rollOptions ?? []), ...(use.rollOptions ?? []), ...(message.flags?.pf2e?.origin?.rollOptions ?? [])]);   // use.rollOptions — сообщение активации (без origin)
   // бросок проверки (use.kind "roll"): опции самого броска (check:statistic:*, action:*); target:* — только живые, ниже. Читаем с сообщения, в снимок не копируем: переброс = новое сообщение
   if (use.kind === "roll") for (const o of message.flags?.pf2e?.context?.options ?? []) if (!/^target(?::|$)/.test(o)) set.add(o);
   if (degree != null) set.add(`outcome:${DEGREES[degree]}`);
-  const first = inRange(use.targets)[0]?.uuid;
-  const t = actorOf(targetDoc ?? (first ? await fromUuid(first) : null));
   if (t) { set.add("target"); for (const o of t.getSelfRollOptions?.("target") ?? []) set.add(o); if (selfActor && t.uuid === selfActor.uuid) set.add("target:self"); }   // target:self — автор действует на самого себя (Возложение рук: бонус к КБ только другому)
   for (const o of selfActor?.getRollOptions?.() ?? []) set.add(o);
   for (const o of originItem?.getRollOptions?.("item") ?? []) set.add(o);

@@ -105,6 +105,8 @@ export function init() {
     reg(key, { type: String, default: def, choices, ...(ON_CHANGE[key] && { onChange: (v) => Hooks.callAll(`pf2e-automato.${ON_CHANGE[key]}`, v) }) });
   }
   game.settings.register(MOD, "modesSplit", { scope: "world", config: false, type: Boolean, default: false });
+  // вкладка «Ход»: с какого момента сообщения становятся задачами (пишет ведущий на первом запуске); 0 — задач нет
+  game.settings.register(MOD, "turnSince", { scope: "world", config: false, type: Number, default: 0, onChange: () => Hooks.callAll("pf2e-automato.turnSince") });
   reg("sustain.parse", { type: Boolean, default: true });   // Sustain из чата pf2e засчитывается якорю автора
   reg("yieldToAutomations", { type: Boolean, default: true });
   reg("useToolbeltTargetHelper", { type: Boolean, default: true });

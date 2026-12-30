@@ -274,7 +274,7 @@ async function rollCard(item, m, evId) {
     return true;
   });
   if (!go) return;
-  const id = await hostChallenge({ owner, other: actor, challenge: afflictionChallenge(m), key, name: m.def.name, build, text: "events.affliction" });
+  const id = await hostChallenge({ owner, other: actor, challenge: afflictionChallenge({ ...m, stage: item.system.badge.value }), key, name: m.def.name, build, text: "events.affliction" });
   if (id) await queue(`actor:${actor.uuid}`, () => item.update({ [flagPath("meta", "affliction", "pending")]: { key, msg: id } }, DIRECT));
 }
 

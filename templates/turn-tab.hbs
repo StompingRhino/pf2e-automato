@@ -1,0 +1,36 @@
+<div class="paf-turn">
+  {{#if noGm}}<p class="paf-turn-warn"><i class="fa-solid fa-triangle-exclamation"></i> {{localize "PF2E_AUTOMATO.turn.tab.noGm"}}</p>{{/if}}
+  {{#if result}}<p class="paf-turn-result{{#if result.degree}} paf-{{result.degree}}{{/if}}" role="status">{{result.text}}</p>{{/if}}
+  {{#if now}}
+    <section>
+      <div class="paf-turn-head">
+        <button type="button" class="paf-turn-title" data-turn="log" data-id="{{now.messageId}}" data-tooltip="PF2E_AUTOMATO.turn.tab.inLog">{{now.title}}&nbsp;<i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></button>
+        {{#if now.isSave}}{{#if now.dcValue}}<span class="paf-turn-dc"><small>{{localize "PF2E_AUTOMATO.turn.dc"}}</small>{{now.dcValue}}</span>{{/if}}
+        {{else}}{{#if now.glyph}}<span class="action-glyph" role="img" aria-label="{{localize "PF2E_AUTOMATO.reactions.windowTitle"}}">{{now.glyph}}</span>{{/if}}{{/if}}
+      </div>
+      {{#if now.isSave}}
+        <p class="paf-turn-meta">{{#if named}}<b>{{now.actorName}}</b> · {{/if}}{{now.statLabel}}{{#if now.mod}} <b data-tooltip="PF2E_AUTOMATO.turn.tab.baseMod">{{now.mod}}</b>{{/if}}{{#if now.source}} · {{#if now.check}}{{localize "PF2E_AUTOMATO.turn.tab.against"}}{{else}}{{localize "PF2E_AUTOMATO.turn.tab.from"}}{{/if}}: <b>{{now.source}}</b>{{/if}}</p>
+        <div class="paf-turn-bar" role="list">{{#each now.bar}}<span class="paf-{{degree}}" role="listitem" aria-label="{{label}}: {{text}}" data-tooltip="{{label}}">{{text}}</span>{{/each}}</div>
+        {{#if now.ticks}}<div class="paf-turn-ticks">{{#each now.ticks}}<span>{{this}}</span>{{/each}}</div>{{/if}}
+        {{#if now.notes.[0].row}}<ul class="paf-turn-degrees">{{#each now.notes}}<li class="paf-{{degree}}"><span>{{label}}</span>{{#if full}}<div>{{text}}</div>{{else}}<b>{{text}}</b>{{/if}}</li>{{/each}}</ul>
+        {{else}}{{#each now.notes}}<p class="paf-turn-meta paf-turn-note"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>{{label}}: <b>{{text}}</b></p>{{/each}}{{/if}}
+        {{#if now.broken}}<p class="paf-turn-warn">{{localize "PF2E_AUTOMATO.turn.tab.tbMissing"}}</p>
+        {{else}}<button type="button" class="paf-turn-go" data-turn="roll" data-id="{{now.id}}" {{#if now.off}}disabled{{/if}}><i class="fa-solid fa-dice-d20" aria-hidden="true"></i> {{now.roll}}</button>{{/if}}
+      {{else}}
+        <p class="paf-turn-meta">{{#if named}}<b>{{now.actorName}}</b> · {{/if}}{{{now.line}}}</p>
+        {{#if now.bar}}<div class="paf-turn-bar">{{#each now.bar}}{{#unless @first}}<span class="paf-turn-arrow">→</span>{{/unless}}<span class="paf-{{degree}}">{{text}}</span>{{/each}}</div>{{/if}}
+        {{#each now.choices}}<button type="button" {{#if ../now.single}}class="paf-turn-go"{{/if}} data-turn="use" data-id="{{../now.id}}" {{#if arg}}data-arg="{{arg}}"{{/if}} {{#if ../now.off}}disabled{{/if}}>{{#if ../now.glyph}}<span class="action-glyph" aria-hidden="true">{{../now.glyph}}</span> {{/if}}{{label}}</button>{{/each}}
+        <button type="button" class="paf-turn-link" data-turn="skip" data-id="{{now.id}}" {{#if now.off}}disabled{{/if}}>{{localize "PF2E_AUTOMATO.reactions.skip"}}</button>
+      {{/if}}
+    </section>
+  {{/if}}
+  {{#if later.length}}
+    <section class="paf-turn-foot">
+      {{#each later}}<button type="button" class="paf-turn-line" data-turn="pick" data-id="{{id}}"><i class="fa-solid fa-clock" aria-hidden="true"></i><span>{{localize "PF2E_AUTOMATO.turn.tab.later"}}: <b>{{title}}</b>{{#if ../named}} · {{actorName}}{{/if}}</span></button>{{/each}}
+    </section>
+  {{/if}}
+  {{#if waiting.length}}
+    <p class="paf-turn-line{{#unless later.length}} paf-turn-foot{{/unless}}"><i class="fa-solid fa-hourglass" aria-hidden="true"></i><span>{{localize "PF2E_AUTOMATO.turn.tab.waiting"}}: {{#each waiting}}{{#unless @first}} · {{/unless}}<b>{{who}}</b>{{what}}{{/each}}</span></p>
+  {{/if}}
+  {{#if empty}}<p class="paf-turn-meta">{{localize "PF2E_AUTOMATO.turn.tab.empty"}}</p>{{/if}}
+</div>

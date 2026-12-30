@@ -1,0 +1,447 @@
+// Вкладка «Ход»: задачи не хранятся, а выводятся из флагов сообщения и пользователя — каждый клиент считает своё.
+// tasksOf — единственный ответ «есть ли задача»: по нему и вкладка показывает, и карточка игрока прячет кнопку.
+// Условий по времени здесь нет: карточка с течением времени не перерисовывается, и игрок остался бы без кнопки.
+import { MOD, DEGREES } from "./util.mjs";
+import { testPartial } from "./predicate.mjs";
+import { S } from "./settings.mjs";
+import { toolbeltMessageTargets } from "./compat.mjs";
+import { buildViewModel, defaultEnv, stepText, shownSteps, condText, effectName } from "./chat.mjs";
+import { textOfMods } from "./inline-effect.mjs";
+import { useRank, opposed, optionsOf } from "./apply.mjs";
+import { stageDelta } from "./affliction.mjs";
+import { hintIn, reactionWindowText, choicesOf, seenName, masked, esc } from "./reaction-hint.mjs";
+import { isCounterGate } from "./hold.mjs";
+import { challengeSteps, resolveFormula } from "./rules.mjs";
+import { damageMultiplier } from "./saves.mjs";
+
+const docOf = (uuid) => { try { return uuid ? fromUuidSync(uuid) : null; } catch { return null; } };
+
+export const turnEnv = () => Object.assign(Object.create(defaultEnv()), {
+  turnSince: S.get("turnSince"),
+  hasCombat: (id) => !!game.combats?.get(id),
+  tbList: (message) => (S.get("useToolbeltTargetHelper") ? toolbeltMessageTargets(message) : null),
+  currentCombat: () => game.combat?.id ?? null,
+  // враждебен ли адресат автору (как applyOps: по disposition токенов) | null — токена нет
+  hostile: (use, key) => {
+    const author = docOf(use.token), target = docOf(use.targets?.find((t) => t.key === key)?.uuid);
+    return author && target ? opposed(author.disposition, target.disposition) : null;
+  },
+  traitLabel: (slug) => { const k = CONFIG.PF2E?.creatureTraits?.[slug]; return k ? game.i18n.localize(k) : null; },
+  // сдвиги степени бросающего (Уклончивость и т. п.) и то, что о его броске известно
+  // ponytail: только свои сдвиги актёра; opposingDegreeOfSuccessAdjustments противника и incapacitation не учтены — добавить, если шкала разойдётся с броском
+  shifts: (use, actorUuid, stat) => {
+    const doc = docOf(actorUuid), actor = doc?.actor ?? doc, domains = stat && actor?.getStatistic?.(stat)?.check?.domains;
+    if (!domains) return null;
+    const item = docOf(use.item?.uuid);
+    const set = new Set([...actor.getRollOptions(domains), ...(item?.getRollOptions?.("item") ?? [])]);
+    const known = item ? /^(self|item):/ : /^self:/;
+    return { records: domains.flatMap((d) => actor.synthetics?.degreeOfSuccessAdjustments?.[d] ?? []), set, unknown: (x) => !set.has(x) && !known.test(x) };
+  },
+  // без токена (повтор, зона, недуг) имя берём у актёра: NPC при скрытых именах pf2e игроку не называем
+  sourceName: (use) => {
+    const token = docOf(use.token);
+    if (token) return seenName(token);
+    const a = docOf(use.actor);
+    if (!a) return null;
+    return seenName(a.token ?? { name: a.name, playersCanSeeName: false, actor: a });
+  }
+});
+
+/** Карточки, где нужную строку Toolbelt найти не удалось: их кнопки не прячем. */
+export const tbBroken = new Set();
+
+const plain = (s) => [s].flat();
+
+/** Итоговая степень для каждой выпавшей (как pf2e: сначала сдвиг "all", затем своей степени) | null — сдвиг условный, вычислить нечем. */
+export function finalDegrees({ records = [], set = new Set(), unknown = () => true } = {}) {
+  const sure = {}, blur = new Set();
+  for (const r of records) {
+    const ok = r.predicate?.length ? testPartial([...r.predicate], set, unknown) : true;
+    for (const k of ["all", ...DEGREES]) {
+      if (!r.adjustments[k] || ok === false) continue;
+      if (ok) { sure[k] = r.adjustments[k]; blur.delete(k); } else blur.add(k);
+    }
+  }
+  return DEGREES.map((degree, d) => {
+    for (const k of ["all", degree]) {
+      if (blur.has(k)) return null;
+      const n = sure[k]?.amount;
+      if (!n || (d === 3 && n === 1) || (d === 0 && n === -1)) continue;
+      return typeof n === "string" ? DEGREES.indexOf(n) : Math.min(3, Math.max(0, d + n));
+    }
+    return d;
+  });
+}
+
+/** Формула шага с подставленными кругом и уровнем | null — подставить нечем. */
+function formulaOf(f, use, message) {
+  if (!f.includes("@")) return f;
+  const item = docOf(use.item?.uuid), doc = docOf(use.actor), actorLevel = (doc?.actor ?? doc)?.level;
+  if ((/@item/.test(f) && !item && !message.flags?.pf2e?.origin?.castRank) || (/@actor/.test(f) && !actorLevel)) return null;
+  const rank = useRank(message, item);
+  return resolveFormula(f, { rank, level: item?.type === "spell" ? rank : item?.level ?? rank, actorLevel });
+}
+
+function modLabel(m, env) {
+  const amount = (n) => `${n < 0 ? "−" : "+"}${Math.abs(n)}`;
+  if (m.speed) return env.t("turn.tab.lbl.speed", { amount: amount(m.speed.value) });
+  if (!m.bonus) return textOfMods([m], { t: env.t });
+  const { target, value } = m.bonus, data = { amount: amount(value) };
+  return ["ac", "saving-throw", "attack-roll", "damage", "perception", "skill-check", "fortitude", "reflex", "will"].includes(target)
+    ? env.t(`turn.tab.lbl.to.${target}`, data) : `${env.statLabel(target)} ${data.amount}`;
+}
+
+/** Короткий ярлык шага: название со значением, без «на цель» и типа модификатора | null — сократить нечем. */
+function labelOf(a, env, use, message, degree) {
+  if (a.choose || a.choice) return null;
+  const t = env.t, named = (name) => name && effectName(name, env).replace(/^(эффект( заклинания)?|(spell )?effect):\s*/i, "").replace(/^(?:эффект „(.+?)“|effect “(.+?)”)/, "$1$2");
+  if (a.condition?.policy === "reduce") return `${env.conditionLabel(a.condition.slug)} −${a.condition.value ?? 1}`;
+  if (a.condition) return condText(env, a.condition);
+  if (a.removeCondition) return t("turn.tab.lbl.remove", { what: env.conditionLabel(a.removeCondition.slug) });
+  if (a.removeEffect) { const what = named(a.removeEffect.uuid && env.uuidName(a.removeEffect.uuid)); return what ? t("turn.tab.lbl.remove", { what }) : null; }
+  if (a.persistent?.dc && a.persistent.dc !== 15) return null;   // своя СЛ чистой проверки — только полным текстом
+  if (a.persistent) { const formula = formulaOf(a.persistent.formula, use, message), type = a.persistent.damageType; return formula ? t("turn.tab.lbl.persistent", { formula, type: env.damageLabel?.(type) ?? type }) : null; }
+  if (a.effect?.mods) return a.effect.mods.map((m) => modLabel(m, env)).join(", ");
+  if (a.effect) {
+    const name = named(env.uuidName(a.effect.uuid)), { badge, by = 1 } = a.effect;
+    if (!name || !badge) return name || null;
+    return badge === "increment" ? `${name} +${by}` : badge === "decrement" ? `${name} −1` : null;
+  }
+  if (a.affliction) { const { def, stage } = a.affliction; return t("turn.tab.lbl.affliction", { name: /[а-яё]/i.test(def.name) ? def.name : env.itemName ?? def.name, stage }); }
+  if (a.stageDelta) {
+    const { virulent, streak, locked, stage, last } = a.stageDelta;
+    if (virulent === undefined) return null;   // старая карточка: счётчика и вирулентности в ней нет
+    let { delta } = stageDelta(degree, virulent, streak);
+    if (locked && delta < 0) { if (stage == null) return null; delta = Math.max(delta, 1 - stage); }
+    if (delta > 0 && stage != null && stage + delta > last) return null;   // выше последней: стадия на месте, эффекты повторяются
+    return delta ? t("turn.tab.lbl.stage", { delta: `${delta < 0 ? "−" : "+"}${Math.abs(delta)}` }) : t("turn.tab.lbl.stageSame");
+  }
+  if (a.visibility) return t(`chat.visLevel.${a.visibility.level}`);
+  if (a.move) return t(`turn.tab.lbl.move.${a.move.mode}`, { distance: a.move.distance });
+  if (a.hold) return t(`turn.tab.lbl.hold.${a.hold}`);
+  return null;
+}
+
+/** Срок шага хвостом ярлыка | "" — срока нет | null — вид не распознан (степень пойдёт целиком).
+ *  Чей «след. ход» — из duration.of (нет поля — автора); not reader: дописываем имя. */
+function durationOf(a, env, reader, nameOf) {
+  if (a.visibility) return (a.visibility.until ?? []).map((u) => env.t(`chat.visUntil.${u}`)).join(env.t("turn.tab.cond.or"));
+  if (a.sustain) return env.t("turn.tab.dur.sustain");
+  const d = a.duration;
+  if (!d) return "";
+  const dice = typeof d.value === "string", n = d.value;
+  if (!(dice ? /^\d+d\d+$/.test(n) : Number.isInteger(n) && n >= 0)) return null;
+  if (d.unit === "rounds" && d.expiry) {
+    if (!["turn-start", "turn-end"].includes(d.expiry) || !(n === 1 || (n === 0 && d.expiry === "turn-end"))) return n > 1 || dice ? rounds(n, env) : null;
+    const key = n === 0 ? "now" : d.expiry === "turn-end" ? "end" : "start", of = d.of ?? "origin";
+    return of === reader ? env.t(`turn.tab.dur.${key}`) : env.t(`turn.tab.dur.${key}Of`, { name: nameOf(of) });
+  }
+  if (!n) return null;
+  if (d.unit === "rounds") return rounds(n, env);
+  return ["minutes", "hours", "days"].includes(d.unit) ? env.t(`turn.tab.dur.${d.unit}`, { n }) : null;
+}
+const rounds = (n, env) => {
+  const cat = typeof n === "string" ? "few" : new Intl.PluralRules(env.lang ?? "ru").select(n);
+  return env.t(`turn.tab.dur.rounds.${["one", "few", "many"].includes(cat) ? cat : "other"}`, { n });
+};
+
+/** Название варианта выбора из шагов правила | null. */
+function choiceLabel(use, value) {
+  const on = use.rule.onUse, lists = [on.apply, ...Object.values((on.challenge ?? on.check)?.byDegree ?? {})];
+  const o = lists.flatMap((l) => l ?? []).flatMap((a) => a.choose?.options ?? []).find((x) => x.value === value);
+  const label = o && optionsOf({ options: [{ ...o, when: null }] })[0].label;
+  return label && label !== value ? label : null;
+}
+
+/** Нерешённое условие словами | null — сказать нечем (сырой предикат игроку не показываем). */
+function condWords(s, env, use) {
+  const cw = (key, data) => env.t(`turn.tab.cond.${key}`, data), word = (key, what) => (what ? cw(key, { what }) : null);
+  if (typeof s !== "string") {
+    if (s.or) { const list = s.or.map((x) => condWords(x, env, use)); return list.every(Boolean) ? list.join(cw("or")) : null; }
+    return typeof s.not === "string" && s.not.startsWith("choice:") ? word("not", condWords(s.not, env, use)) : null;
+  }
+  let m;
+  if ((m = /^choice:(.+)$/.exec(s))) return word("choice", choiceLabel(use, m[1]));
+  if ((m = /cast:actions:(\d+)$/.exec(s))) return cw("actions", { n: m[1] });
+  if ((m = /^target:trait:(.+)$/.exec(s))) return word("trait", env.traitLabel?.(m[1]));
+  if ((m = /^target:condition:([^:]+)(?::(\d+))?$/.exec(s))) return word("state", [env.conditionLabel(m[1]), m[2]].filter(Boolean).join(" "));
+  if ((m = /^check:statistic:(.+)$/.exec(s))) return word("check", env.statLabel(m[1]));
+  return null;
+}
+
+/** Пометка к шагу, который подействует не наверняка: «(если …)», а условие не назвать — «(при условии)». */
+function doubt(a, env, use) {
+  if (!a.maybe && !a.who) return "";
+  const list = [...(a.who ? [env.t(`turn.tab.cond.${a.who}`)] : []), ...(a.maybe ? a.open ?? [null] : []).map((s) => condWords(s, env, use))];
+  return ` (${list.every(Boolean) ? env.t("turn.tab.cond.if", { what: list.join(env.t("turn.tab.cond.and")) }) : env.t("chat.stepMaybe")})`;
+}
+
+/** План по всем степеням: ярлыки и урон, не сводимый к множителю. Хоть один шаг не сокращается (или разбор low) — степень полным текстом (full). */
+function outcomes(use, ch, basic, env, message, key, names) {
+  const check = !!use.rule.onUse.check, off = env.mode("apply") === "off";
+  const local = Object.assign(Object.create(env), { itemName: use.item?.name, itemSlug: use.slug, bare: !check });
+  const rank = useRank(message, docOf(use.item?.uuid)), hostile = env.hostile?.(use, key) ?? null;
+  // сделанный выбор автора (шаг choose) — в опции `when`
+  const chosen = (use.state?.apply?.self?.ops ?? []).filter((o) => o.op === "chose" && !o.actor && !o.effect).map((o) => `choice:${o.value}`);
+  if (chosen.length) local.stepOptions = (...args) => { const o = env.stepOptions?.(...args); return o && { ...o, set: new Set([...o.set, ...chosen]) }; };
+  return [...DEGREES].reverse().map((degree) => {
+    const d = DEGREES.indexOf(degree), parts = [], dmg = [];
+    let full = false;
+    // спасбросок бросает цель: шаги на автора ей не последствие; проверку бросает автор — ему важны все
+    const steps = challengeSteps(ch, degree).filter((a) => (check || (a.to ?? "target") === "target") && (off || !(a.note && a.when))
+      && !(a.rank && (rank < (a.rank.min ?? rank) || rank > (a.rank.max ?? rank))))
+      // who (враг/союзник автора) известно — шаг либо действует без оговорки, либо не действует вовсе
+      .flatMap((a) => {
+        if (!a.who || (a.to ?? "target") !== "target" || hostile == null) return [a];
+        const { who, ...rest } = a;
+        return (who === "enemy") === hostile ? [rest] : [];
+      });
+    const shown = shownSteps(steps, local, use, message, key, d);
+    for (const a of shown) {
+      let label = null, dur = "";
+      if (use.confidence !== "low") {
+        const to = a.to ?? "target";
+        if (a.damage) {
+          const type = a.damage.damageType, heal = type === "healing", own = to === "target" && !heal && !a.maybe && !a.who;   // урон под невычисленным условием — ярлыком с пометкой, не в шкалу
+          if (basic && own && a.damage.basic) continue;   // уже в шкале множителем
+          const formula = formulaOf(a.damage.formula, use, message);
+          if (formula && own) { dmg.push(formula); continue; }
+          if (formula) { label = env.t(heal ? "chat.stepHeal" : "chat.stepDamage", { formula, type: env.damageLabel?.(type) ?? type }); dur = ""; }
+        } else if (!(a.visibility && env.vision?.() === false)) {
+          label = labelOf(a, local, use, message, d);
+          dur = durationOf(a, local, check ? "origin" : "target", (of) => names[of] ?? env.t("turn.tab.dur.source"));
+        }
+      }
+      if (label == null || dur == null) { full = true; continue; }
+      // получатель не цель (только у проверки: у спасброска такие шаги отсеяны)
+      if (check && a.to && a.to !== "target") {
+        const who = a.to[0].toUpperCase() + a.to.slice(1);
+        label = a.removeCondition || a.removeEffect ? stepText({ ...a, maybe: false, when: undefined }, local, "target") : env.t(`chat.step${who}`, { what: label, range: a.range });
+      }
+      parts.push({ label: label + doubt(a, local, use), dur });
+    }
+    // общий на все ярлыки срок — один раз в конце строки
+    const same = parts.length > 1 && parts.every((p) => p.dur && p.dur === parts[0].dur);
+    // хвост в конце строки — всегда общий срок: ярлыки без своего срока при разных сроках уходят в конец
+    if (!same) parts.sort((a, b) => !a.dur - !b.dur);
+    const short = [...new Set(parts.map((p) => (same || !p.dur ? p.label : `${p.label} ${p.dur}`)))].join(", ") + (same ? ` ${parts[0].dur}` : "");
+    const text = full ? shown.map(({ maybe, ...a }) => stepText(a, local, "target") + doubt({ ...a, maybe }, local, use)).join(", ") : short;
+    return { degree, label: env.t(`chat.degree.${degree}`), text, full, dmg: dmg.join("+") };
+  });
+}
+
+/** Полоса исходов (крит. провал → крит. успех): множитель урона, формула или короткое имя исхода; пороги итога — только при видимой СЛ. */
+function scaleOf(basic, byDegree, plan, dc, env, final) {
+  const bar = DEGREES.map((degree, d) => {
+    const to = final[d], m = to == null ? null : damageMultiplier(to, basic) ?? (byDegree ? byDegree[DEGREES[to]] ?? 0 : null);
+    const mult = m == null ? null : m ? `×${m === 0.5 ? "½" : m}` : "—", dmg = plan.find((o) => o.degree === DEGREES[to ?? d]).dmg;
+    return { degree, label: env.t(`chat.degree.${degree}`), text: [dmg && mult === "—" ? null : mult, dmg].filter(Boolean).join(" +") || env.t(`turn.tab.deg.${DEGREES[to ?? d]}`) };
+  });
+  const ticks = dc == null ? null : [env.t("turn.tab.upTo", { n: dc - 10 }), `${dc - 9}–${dc - 1}`, `${dc}–${dc + 9}`, `${dc + 10}+`];
+  return { bar, ticks };
+}
+
+/** Ярлыки по степеням: набор у всех один — одной записью («Провал и хуже: …»), разные или есть полный текст — списком (row). */
+function notesOf(plan, env) {
+  const list = DEGREES.map((degree) => plan.find((o) => o.degree === degree)).filter((o) => o.text);
+  if (list.some((o) => o.full) || list.some((o) => o.text !== list[0].text)) return list.map((o) => ({ ...o, row: true }));
+  if (!list.length) return [];
+  const ds = list.map((o) => DEGREES.indexOf(o.degree)), label = (d) => env.t(`chat.degree.${DEGREES[d]}`);
+  const lo = ds[0], hi = ds.at(-1), run = ds.length > 1 && hi - lo === ds.length - 1;
+  return [{ ...list[0], label: run && lo === 0 ? env.t("turn.tab.andWorse", { degree: label(hi) }) : run && hi === 3 ? env.t("turn.tab.andBetter", { degree: label(lo) }) : ds.map(label).join(", ") }];
+}
+
+/** Цели ведёт Toolbelt — подставляем его список в снимок (как saves.challengeTargets). */
+function withTbTargets(message, use, env) {
+  const list = !use.rule.onUse?.check && env.tbList(message);
+  if (!list) return use;
+  const far = new Set((use.targets ?? []).filter((t) => t.far).map((t) => t.key));
+  const targets = list.filter((t) => !far.has(t.id)).map((t) => ({ key: t.id, uuid: t.uuid, name: t.name }));
+  const state = use.rule.onUse?.targets === "area" ? { ...use.state, area: { ...use.state?.area, keys: targets.map((t) => t.key) } } : use.state;
+  return { ...use, targets, state };
+}
+
+/** Карточка спасброска глазами этого пользователя -> { use, ck, ch, vm } | null (задач и строк «Другие» из неё нет). */
+function saveCard(message, user, env) {
+  let use = message.flags?.[MOD]?.use;
+  if (!use?.rule || use.state?.yielded || isCounterGate(message)) return null;
+  if (use.at?.combat ? !env.hasCombat(use.at.combat) : (use.createdAt ?? 0) < env.turnSince) return null;
+  let card = message;
+  const shown = withTbTargets(message, use, env);
+  if (shown !== use) {
+    use = shown;
+    card = { id: message.id, author: message.author, flags: { ...message.flags, [MOD]: { ...message.flags[MOD], use } } };
+  }
+  const vm = buildViewModel(card, user, Object.assign(Object.create(env), { toolbelt: false }));
+  if (!vm?.challenge) return null;
+  const ck = use.rule.onUse.check;
+  return { use, ck, ch: use.rule.onUse.challenge ?? ck, vm };
+}
+
+function saveTasks(message, user, env, c) {
+  const { use, ck, ch, vm } = c;
+  let rows = vm.challenge.rows.filter((r) => r.canRoll && (!ck || env.actorOf(r.key, use)));
+  if (!rows.length) return [];
+  const stats = plain((ck ?? ch).statistic), basic = !!vm.challenge.basic, source = env.sourceName(use);
+  const one = ck?.oneRoll ? [rows] : rows.map((r) => [r]);   // oneRoll: один бросок на все цели — одна задача, кнопки строк прячутся все
+  return one.map((group) => {
+    const r = group[0], actorUuid = ck ? use.actor : env.actorOf(r.key, use);
+    // СЛ-строка есть, только когда игроку она видна (buildViewModel: metagame.dcs); при разных СЛ одного броска — ни одной
+    const dc = vm.challenge.dc ?? (group.every((x) => x.dc === r.dc) ? r.dc : null), dcValue = Number(dc?.match(/\d+/)?.[0]) || null;
+    const seen = (x) => { const doc = docOf(use.targets?.find((t) => t.key === x.key)?.uuid); return doc ? seenName(doc, !user.isGM) : x.name; };
+    // чей «след. ход», если не бросающего: автор (для проверки — цель)
+    const plan = outcomes(use, ch, basic, env, message, r.key, ck ? { target: seen(r) } : { origin: source });
+    return {
+      ...scaleOf(basic && use.confidence !== "low", use.confidence !== "low" ? ch.damageByDegree : null, plan, dcValue, env, finalDegrees(env.shifts?.(use, actorUuid, ck?.mod != null ? null : stats[0]) ?? undefined)), notes: notesOf(plan, env), dcValue, check: !!ck,
+      id: `${message.id}:${r.key}`, type: "save", messageId: message.id, key: r.key, keys: group.map((x) => x.key), reaction: false, at: message.timestamp ?? 0,
+      actorUuid, tokenUuid: use.targets?.find((t) => t.key === r.key)?.uuid ?? null, actorName: ck ? env.uuidName(use.actor) ?? source : r.name,
+      title: use.item?.name ?? vm.title,
+      source: ck ? group.map(seen).join(", ") : use.actor && use.actor !== actorUuid ? source : null,
+      dc, statistic: ck?.mod != null ? null : stats[0], statLabel: stats.map(env.statLabel).join(" / ")
+    };
+  });
+}
+
+/** Вид подсказки: строка «кто что делает», полоса «было → станет», символ действия и глагол кнопки. */
+function hintView(x, message, user, env, text) {
+  const { flag, h } = x, b = (s) => `<b>${esc(s)}</b>`;
+  const line = (key, data) => env.t(`turn.tab.line.${key}`, data);
+  const name = masked(x, user, h.targetName ?? h.attackerName ?? ""), self = flag === "shieldBlock" ? !h.guard : flag === "failed" ? h.roller === h.actor : h.self;   // как в popup вида
+  const on = (key) => (self ? line(`${key}Self`) : line(key, { name: b(name) }));
+  const view = { glyph: "R", verb: "use", line: esc(text), bar: null };
+  if (flag === "reaction") {
+    const who = env.seesAttacker(h) !== false && name ? name : env.t("chat.reaction.someone");
+    view.line = line("attack", { name: b(who), bonus: b(`+${h.bonus}`) });
+    // цвет — глазами защищающегося: попадание по нему — «провал»
+    const cell = (d) => ({ degree: DEGREES[3 - d], text: env.t(`reactions.degree.${DEGREES[d]}`).replace(/^./, (c) => c.toUpperCase()) });
+    if (env.metagame.results && h.before !== h.after) view.bar = [cell(h.before), cell(h.after)];
+  } else if (flag === "strike") {
+    view.line = line(h.leave ? "leave" : "strike", { name: b(name) });
+    if (!h.leave) view.verb = "strike";
+  } else if (flag === "shieldBlock") { view.line = on("damaged"); view.verb = "block"; }
+  else if (flag === "damaged") view.line = on("damaged");
+  else if (flag === "failed") { view.line = on("failed"); view.verb = "reroll"; if (!h.reaction) view.glyph = null; }
+  else if (h.free) view.glyph = null;
+  return view;
+}
+
+function hintTask(message, user, env) {
+  const x = hintIn(message);
+  if (x?.state !== "pending" || !String(message.content ?? "").includes("data-af-reaction")) return [];
+  if ((message.timestamp ?? 0) < env.turnSince || !env.isActorOwner(x.actor, user)) return [];
+  const text = reactionWindowText(message, user, env);
+  if (text == null) return [];
+  return [{
+    ...hintView(x, message, user, env, text),
+    id: `${message.id}:hint`, type: "hint", messageId: message.id, reaction: true, at: message.timestamp ?? 0, actorUuid: x.actor,
+    actorName: x.h.guardName ?? x.h.actorName ?? env.uuidName(x.actor), title: x.h.itemName ?? choicesOf(x.h)[0].name, text, choices: choicesOf(x.h)
+  }];
+}
+
+/**
+ * Один разбор сообщения за проход: { tasks, card (модель карточки спасброска для «Другие»), covered }.
+ * covered — все свои цели карточки в задачах или уже с итогом: ссылки броска Toolbelt на ней лишние.
+ * У ведущего задач нет; ошибка в модели — тоже нет: кнопка остаётся на карточке.
+ */
+export function analyze(message, user, env = null) {
+  const none = { tasks: [], card: null, covered: false };
+  try {
+    if (!user || user.isGM || !message?.flags?.[MOD]) return none;
+    env ??= turnEnv();
+    if (!env.turnSince) return none;
+    const card = saveCard(message, user, env);
+    if (!card) {
+      // карточка уже не задача (бой кончился, прошлая сессия), но записанные итоги остаются — кнопка Toolbelt по ним лишняя
+      const use = message.flags[MOD].use, own = (use?.targets ?? []).filter((t) => env.isOwner(t.key, use, user));
+      return { ...none, tasks: hintTask(message, user, env), covered: !!own.length && own.every((t) => !!use.state?.challenge?.results?.[t.key]) };
+    }
+    const tasks = saveTasks(message, user, env, card), keys = new Set(tasks.flatMap((t) => t.keys));
+    // ведёт модуль: задача, удержанный бросок, записанный итог или бросок самого модуля за NPC
+    const { use } = card, mode = env.mode("challenge");
+    const led = (r) => !r.waiting || keys.has(r.key) || !env.isOwner(r.key, use, user) || !!env.rollHeld?.(message, r.key)
+      || (mode === "auto" && !env.isPc(r.key, use) && !use.state?.challenge?.rollTried?.[r.key]);
+    const covered = mode !== "off" && !tbBroken.has(message.id) && card.vm.challenge.rows.length > 0 && card.vm.challenge.rows.every(led);
+    return { tasks, card, covered };
+  } catch (e) { console.error(`${MOD} | turn tasks`, e); return none; }
+}
+
+export const tasksOf = (message, user, env = null) => analyze(message, user, env).tasks;
+
+/** Незавершённое чужое — только из того, что этот клиент и так видит (чужие подсказки — шёпоты, их здесь нет). */
+function othersOf(message, card, user, env) {
+  if (message.visible === false) return [];
+  const { use, ck, ch, vm } = card, stat = plain((ck ?? ch).statistic).map(env.statLabel).join(" / ");
+  const waiting = vm.challenge.rows.filter((r) => r.waiting && (ck ? env.isActorPc(use.actor) && !env.isActorOwner(use.actor, user) : env.isPc(r.key, use) && !env.isOwner(r.key, use, user)));
+  if (ck && waiting.length) return [`${env.uuidName(use.actor)} — ${stat}`];
+  const out = waiting.map((r) => `${r.name} — ${stat}`);
+  // строки ведущего — только по текущему бою: по старым карточкам урон могли так и не нанести, и они висели бы вечно
+  if (use.at?.combat && use.at.combat === env.currentCombat() && vm.challenge.rows.length && vm.challenge.resolved) {
+    const item = use.item?.name ?? "";
+    if (vm.path?.some((s) => s.id === "damage" && !s.done)) out.push({ gm: "gmDamage", item });
+    else if (vm.challenge.summary != null && !vm.challenge.settled) out.push({ gm: "gmApply", item });
+  }
+  return out;
+}
+
+/** -> { now, later, others, named (задачи у нескольких своих актёров — подписываем имя) }: сначала реакции (у них таймер), затем по времени; picked — id, поднятый игроком из «Потом». */
+export function collectTasks(messages, user, env = null, picked = null) {
+  env ??= turnEnv();
+  const tasks = [], others = [];
+  for (const m of messages) {
+    if (!m.flags?.[MOD]) continue;
+    const { tasks: own, card } = analyze(m, user, env);
+    tasks.push(...own);
+    if (!card) continue;
+    try { others.push(...othersOf(m, card, user, env)); } catch (e) { console.error(`${MOD} | turn others`, e); }
+  }
+  tasks.sort((a, b) => b.reaction - a.reaction || a.at - b.at);
+  const named = new Set(tasks.map((t) => t.actorUuid)).size > 1;
+  const i = Math.max(0, tasks.findIndex((t) => t.id === picked));
+  const [now = null] = tasks.splice(i, 1);
+  return { now, later: tasks, others: foldOthers(others, env), ...(named && { named }) };
+}
+
+/** Одинаковые строки — одной; долг ведущего — строка на вид: одна карточка по названию, несколько — числом. */
+function foldOthers(others, env) {
+  const lines = [...new Set(others.filter((x) => typeof x === "string"))];
+  for (const kind of ["gmDamage", "gmApply"]) {
+    const own = others.filter((x) => x.gm === kind);
+    if (own.length) lines.push(own.length === 1 ? env.t(`turn.tab.${kind}`, { item: own[0].item }) : env.t(`turn.tab.${kind}Many`, { n: own.length }));
+  }
+  return lines;
+}
+
+/** Ключи целей, чей итог (с числом) записан этим апдейтом: сброс служебных полей итога — не новый бросок. */
+export const rolledKeys = (changes) => Object.entries(changes?.flags?.[MOD]?.use?.state?.challenge?.results ?? {}).filter(([, r]) => r?.total != null).map(([k]) => k);
+
+/** Свой ключ среди только что записанных итогов карточки (для строки итога) | null. */
+export function ownResultKey(message, keys, user, env = null) {
+  let use = message.flags?.[MOD]?.use;
+  if (!use?.rule || user.isGM) return null;
+  env ??= turnEnv();
+  use = withTbTargets(message, use, env);
+  return keys.find((k) => (use.rule.onUse?.check ? env.isActorOwner(use.actor, user) : env.isOwner(k, use, user))) ?? null;
+}
+
+/** «Рефлекс: 18 — успех»: из записанного итога; при скрытых результатах (метаигра) — без степени. */
+export function resultLine(message, key, env = null) {
+  const use = message?.flags?.[MOD]?.use, r = use?.state?.challenge?.results?.[key];
+  if (!r) return null;
+  env ??= turnEnv();
+  const ch = use.rule.onUse.challenge ?? use.rule.onUse.check, stat = plain(ch.statistic).map(env.statLabel).join(" / ");
+  if (env.metagame && !env.metagame.results) return { degree: null, text: env.t("turn.tab.resultHidden", { stat, total: r.total }) };
+  const degree = DEGREES[r.degree];
+  return { degree, text: env.t("turn.tab.result", { stat, total: r.total, degree: env.t(`chat.degree.${degree}`) }) };
+}
+
+/**
+ * Строку спасброска у Toolbelt опознаём по имени токена и номеру среди одноимённых -> {name, nth} | null. Номер — в порядке строк Toolbelt у игрока
+ * (createTargetsRows): скрытых токенов нет; свои, затем с игроком-владельцем, затем по имени.
+ */
+export function tbRowOf(targets, tokenId) {
+  const hidden = (t) => !!t.hidden || (!t.hasPlayerOwner && !!t.scene?.tokenVision && !!t.actor?.hasCondition?.("unnoticed", "undetected"));
+  const rows = (targets ?? []).filter((t) => !hidden(t))
+    .sort((a, b) => !!b.isOwner - !!a.isOwner || !!b.hasPlayerOwner - !!a.hasPlayerOwner || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const t = rows.find((x) => x.id === tokenId);
+  return t ? { name: t.name, nth: rows.filter((x) => x.name === t.name).indexOf(t) } : null;
+}

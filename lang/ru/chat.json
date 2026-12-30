@@ -95,6 +95,7 @@
       "stepOption": "включить опцию {option}",
       "stepOptionOff": "выключить опцию {option}",
       "stepWhen": "если {when}",
+      "stepMaybe": "при условии",
       "stepRank": "круг {range}",
       "perRank": "{dice} за круг",
       "varRank": "круг",

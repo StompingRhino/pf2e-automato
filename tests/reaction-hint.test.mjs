@@ -195,13 +195,20 @@ test("переброс атаки вернул решённую подсказк
   assert.equal(apps.length, n + 1);
 });
 
-test("конец хода: окно закрыто, кнопки в чате живут (урон ещё не нанесён)", async () => {
+test("конец хода: окно закрыто; реакция на атаку и Реактивный удар гаснут, «Блок щитом» живёт (урон ещё не нанесён)", async () => {
   const w = world(), a = w.actor("a");
   const hints = [shield(w, a), strike(w, a), w.message({ flags: { [MOD]: { reaction: { actor: a.uuid, used: false } } } })];
   await fire("createChatMessage", hints[0]);
   await fire("updateCombat", w.combat, { turn: 1 });
   assert.equal(apps.at(-1).closed, true);
-  assert.deepEqual(hints.map(state), ["pending", "pending", "pending"]);
+  assert.deepEqual(hints.map(state), ["pending", "expired", "expired"]);
+});
+
+test("вкладка «Ход» на экране: окно реакции не открывается", async () => {
+  const w = world(), a = w.actor("a"), before = apps.length;
+  document.body.classList = { contains: (c) => c === "paf-turn-on" };
+  try { await fire("createChatMessage", strike(w, a)); } finally { delete document.body.classList; }
+  assert.equal(apps.length, before);
 });
 
 test("урон нанесён — гаснут «Блок» и прикрытие этой пары, другие остаются", async () => {

@@ -95,6 +95,7 @@
       "stepOption": "turn on option {option}",
       "stepOptionOff": "turn off option {option}",
       "stepWhen": "if {when}",
+      "stepMaybe": "conditional",
       "stepRank": "rank {range}",
       "perRank": "{dice} per spell rank",
       "varRank": "rank",

@@ -8,6 +8,11 @@
         "value": "roboto",
         "createdAt": "2026-10-22T01:48:49.472Z",
         "reason": "user chose a native pf2e look; pf2e system CSS defines --sans-serif: Roboto (systems/pf2e/styles/pf2e.css)"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "pathfinder2eactions",
+        "createdAt": "2026-12-30T01:47:32.542Z"
       }
     ]
   }

@@ -91,7 +91,7 @@ export function dueOf(m, now) {
 
 /** Испытание карточки недуга: каждая степень — внутренний шаг stageDelta (сдвиг считает apply по степени и streak носителя). */
 export function afflictionChallenge(m) {
-  const step = { to: "target", stageDelta: { slug: m.slug } };
+  const step = { to: "target", stageDelta: { slug: m.slug, virulent: !!m.def.virulent, streak: m.streak ?? 0, ...(m.locked && { locked: true }), ...(m.stage && { stage: m.stage, last: m.def.stages.length }) } };   // virulent и streak — для ярлыка вкладки «Ход»; сдвиг apply считает по носителю
   return {
     statistic: m.statistic, dc: { value: m.dc }, basic: false, rollerRole: "target", ...(m.traits?.length && { traits: [...m.traits] }),
     byDegree: { criticalFailure: [step], failure: [step], success: [step], criticalSuccess: [step] }

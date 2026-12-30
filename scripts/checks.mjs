@@ -2,7 +2,7 @@
 // Чистые функции (defenseDc, hasImmunity, ...) не трогают Foundry — tests/checks.test.mjs.
 import { MOD, L, DEGREES, flagPath, degreeFromTotal, isActiveGM, afterDice } from "./util.mjs";
 import { S } from "./settings.mjs";
-import { useOf, safeUuid, marker, isPcActor, challengeOf, challengeTargets, recordResult, markTried } from "./saves.mjs";
+import { useOf, safeUuid, marker, isPcActor, challengeOf, challengeTargets, recordResult, markTried, rollHeld } from "./saves.mjs";
 import { applyEffect } from "./apply.mjs";
 import { isHeld, isCounterGate } from "./hold.mjs";
 import { effectSource, addEffect, ask } from "./builtin/lib.mjs";
@@ -121,7 +121,7 @@ async function runOneRoll(message, ck, author, only) {
   const res = () => useOf(message).state?.challenge?.results ?? {};
   const pending = (await challengeTargets(message)).filter((t) => !res()[t.key] && !hasImmunity(t.token?.actor, ck.immunity, author.uuid));
   const rk = `${message.id}:*`;
-  if (!pending.length || rolling.has(rk)) return [];
+  if (!pending.length || rolling.has(rk) || rollHeld(message, pending[0].key)) return [];
   rolling.add(rk);
   const fail = async () => { if (!only) for (const t of pending) await markTried(message.id, "rollTried", t.key); return []; };
   try {
@@ -176,7 +176,7 @@ export async function runCheck(message, { only } = {}) {
   for (const { key, token } of await challengeTargets(message)) {
     if (only && only !== key) continue;
     const rk = `${message.id}:${key}`;
-    if (rolling.has(rk) || useOf(message).state?.challenge?.results?.[key]) continue;
+    if (rolling.has(rk) || useOf(message).state?.challenge?.results?.[key] || rollHeld(message, key)) continue;
     rolling.add(rk);
     try {
       const r = await rollCheck(author, ck, { message, tokenKey: key, target: token, skipDialog: true, askMap: !!only, messageMode: S.get("challenge.messageMode") });

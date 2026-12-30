@@ -424,6 +424,7 @@ async function execEntry(ev, owner, { item, rule }, { i, entry }, sink, free) {
     const { mine, theirs } = splitSteps(entry);
     // реакция: сначала «Использовать / Пропустить», потом выбор цели (если он есть); тратится после выбора
     const hint = entry.cost ? { itemName: item.name, popup: reactionPrompt(owner, item, entry, other && other !== owner ? otherToken ?? other : null, free), free,
+      ...(ev.message?.id && { message: ev.message.id }),
       ...(other && other !== owner && { target: (otherToken ?? other).uuid, targetName: (otherToken ?? other).name }) } : null;
     const pick = mine.findIndex((s) => s.choose && s.choose.from !== "options" && s.choose.from !== "conditions");
     try {

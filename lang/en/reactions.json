@@ -7,6 +7,7 @@
       "used": "Used: the outcome of this attack was recalculated.",
       "windowTitle": "Reaction",
       "windowNote": "The buttons stay in chat.",
+      "windowNoteTab": "You can also decide in the Turn tab.",
       "unknown": "unknown creature",
       "spent": "The reaction is already spent this round.",
       "forbidden": "An effect forbids using reactions.",

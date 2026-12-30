@@ -17,6 +17,7 @@ import { castOrigin, itemSlug, paHas } from "./builtin/lib.mjs";
 import { kindOf } from "./builtin/spellshape.mjs";
 import { SLUG as SPIRIT_LINK } from "./builtin/spirit-link.mjs";
 import { isCounterGate } from "./hold.mjs";
+import { tasksOf } from "./turn-model.mjs";
 
 const SEL = EXTERNAL.selectors;
 
@@ -287,7 +288,9 @@ export async function quenchChecks(message, html) {
     && (use.state?.challenge?.results?.[key] || !(ch.immunity && hasImmunity(token.actor, ch.immunity, use.actor)))).length;
   // сообщение активации без origin: message.item нет — предмет берём из снимка
   const item = message.item ?? (use.item?.uuid ? fromUuidSync(use.item.uuid) : null);
-  const stats = automatedStats({ use, item, mode: modeOf("challenge"), toolbelt: S.get("useToolbeltTargetHelper") && toolbeltTargetHelper().checks,
+  // своя задача во вкладке «Ход» — ссылка гаснет и при бросках Toolbelt
+  const toolbelt = S.get("useToolbeltTargetHelper") && toolbeltTargetHelper().checks && !tasksOf(message, game.user).some((t) => t.type === "save");
+  const stats = automatedStats({ use, item, mode: modeOf("challenge"), toolbelt,
     held: isCounterGate(message), targets, text: html.querySelector(".card-content")?.textContent });
   for (const a of checksToQuench(links, stats)) {
     a.querySelector("[data-pf2-repost]")?.remove();

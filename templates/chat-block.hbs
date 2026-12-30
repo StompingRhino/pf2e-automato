@@ -81,6 +81,7 @@
       {{#each vm.path}}<li{{#if current}} aria-current="step"{{/if}}>{{#unless @first}}<i class="fa-solid fa-chevron-right" aria-hidden="true"></i>{{/unless}}{{#if done}}<i class="fa-solid fa-check" role="img" aria-label="{{localize "PF2E_AUTOMATO.chat.path.done"}}"></i> {{/if}}{{#if current}}<i class="fa-solid fa-caret-right" aria-hidden="true"></i> {{/if}}{{label}}</li>{{/each}}
     </ol>
     {{/if}}
+    {{#if vm.challenge.moved}}<p class="paf-note"><button type="button" class="paf-ghost" data-action="turn-tab">{{localize "PF2E_AUTOMATO.turn.tab.moved"}}</button></p>{{/if}}
     {{#if vm.challenge.rollMain}}<p class="paf-note"><button type="button" class="paf-primary paf-main" data-action="roll-save" data-token="{{vm.challenge.rollMain.key}}"><i class="fa-solid fa-dice-d20"></i> {{vm.challenge.rollMain.text}}</button></p>{{/if}}
   {{/if}}
   {{#each vm.cast}}

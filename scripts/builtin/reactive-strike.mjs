@@ -49,9 +49,9 @@ const canReact = (holder, src) => holder !== src && holder.actor?.hitPoints?.val
 // У NPC реакций бывает несколько (как в impulse-gate): проверяем и тратим только у персонажа.
 const isPc = (actor) => actor?.type === "character";
 
-async function hint(holder, src, item, trigger) {
+async function hint(holder, src, item, trigger, message) {
   if (isPc(holder.actor) && !(await import("../reactions.mjs")).reactionAvailable(holder.actor)) return;
-  const data = { actor: holder.actor.uuid, target: src.document.uuid, item: item.name, reaction: item.uuid, itemName: item.name, actorName: holder.actor.name, targetName: src.name, ...(!isPc(holder.actor) && { npc: true }) };
+  const data = { actor: holder.actor.uuid, target: src.document.uuid, item: item.name, reaction: item.uuid, itemName: item.name, actorName: holder.actor.name, targetName: src.name, message, ...(!isPc(holder.actor) && { npc: true }) };
   return whisper(holder.actor, L("builtin.reactive.hint", { holder: esc(holder.actor.name), source: esc(src.name), trigger: esc(trigger), item: item.uuid }),
     "reactive-strike", { strike: data }, hintButtons(data));
 }
@@ -146,7 +146,7 @@ export async function onMessage(message) {
     for (const holder of canvas.tokens.placeables) {
       const item = holder.actor?.items.find((i) => reactionOf(i) === "oldTraining");
       if (!item || victim === holder || opposed(holder.document.disposition, victim.document.disposition) || !canReact(holder, src)) continue;
-      await hint(holder, src, item, L("builtin.reactive.damage", { ally: victim.name }));
+      await hint(holder, src, item, L("builtin.reactive.damage", { ally: victim.name }), message.id);
     }
     return;
   }
@@ -159,7 +159,7 @@ export async function onMessage(message) {
   for (const holder of canvas.tokens.placeables) {
     const item = holder.actor?.items.find((i) => reactionOf(i) === "strike");
     if (!item || !canReact(holder, src)) continue;
-    await hint(holder, src, item, L(`builtin.reactive.${trigger}`));
+    await hint(holder, src, item, L(`builtin.reactive.${trigger}`), message.id);
   }
 }
 
