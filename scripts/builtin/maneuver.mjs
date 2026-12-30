@@ -10,6 +10,7 @@ import { askMap } from "../checks.mjs";
 import { mechOf } from "../mech.mjs";
 import { isCounterGate } from "../hold.mjs";
 import { unchecked } from "./maneuver-gate.mjs";
+import { cantActBlocked } from "./cant-act.mjs";
 
 /** slug заклинания -> манёвры, из которых игрок выбирает один за сотворение. */
 export const SPELLS = {
@@ -60,8 +61,9 @@ async function roll(message, slug, ev) {
   const targets = messageTargets(message);
   if (targets.length !== 1) return void ui.notifications.warn(L("builtin.maneuver.needTarget", { name: item.name }));
   let target = docOf(targets[0]);
-  if (!ev?.altKey) {   // дальность заклинания: вне неё действия нет (обход Alt — решение ГМа)
+  if (!ev?.altKey) {   // дальность заклинания: вне неё действия нет (Alt обходит)
     const src = message.token?.object ?? actor.getActiveTokens?.()[0];
+    if (modeOf("limits") !== "off" && cantActBlocked(actor, slug, [...(item.traits ?? [])])) return;
     const far = markFar([{ uuid: target.uuid }], src, itemRange(item, message.flags?.pf2e?.origin?.rollOptions))[0]?.far;
     if (far) return void ui.notifications.warn(L("builtin.maneuver.far", { name: target.name, d: Math.round(far.d), r: far.r }));
   }

@@ -1,7 +1,7 @@
 // Удержание состояния недугом (plan-affliction-linger-hold.md §3.3): пока недуг идёт, его состояние нельзя снять и снизить ниже floor.
 // Носитель недуга хранит meta.affliction.held = { slug: { floor, id } } — id конкретного документа состояния на актёре.
 // pf2e сам не даёт удалить обёрнутое состояние (GrantItem restrict) — для них держим только снижение значения; «голые» (UNLINKED) — и удаление, и снижение.
-// Обход: Alt в момент операции (решение ГМа) и unchecked() для операций самого модуля. Образец — builtin/melee-reach.mjs.
+// Обход: Alt в момент операции (у всех) и unchecked() для операций самого модуля. Образец — builtin/melee-reach.mjs.
 import { L, MOD, flagPath, forcedReplace } from "./util.mjs";
 import { modeOf } from "./settings.mjs";
 import { UNLINKED } from "./affliction.mjs";

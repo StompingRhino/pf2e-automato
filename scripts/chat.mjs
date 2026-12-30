@@ -489,9 +489,10 @@ export function buildReactionViewModel(message, user, env = null) {
   const degree = (k) => t(`reactions.degree.${DEGREES[r[k]]}`);   // «попадание/промах», как в окне
   const actor = r.actorName ?? env.uuidName(r.actor) ?? "";
   const attacker = r.attackerName && (user.isGM || env.seesAttacker?.(r) !== false) ? r.attackerName : t("chat.reaction.someone");
+  const shifts = showDegrees && r.before !== r.after;   // «промах → промах» не пишем
   return {
-    text: showDegrees ? t("chat.reaction.hint", { item, before: degree("before"), after: degree("after") }) : null,   // скрытые итоги: строки нет, кнопка говорит сама
-    popup: showDegrees
+    text: shifts ? t("chat.reaction.hint", { item, before: degree("before"), after: degree("after") }) : null,   // скрытые итоги: строки нет, кнопка говорит сама
+    popup: shifts
       ? t("chat.reaction.popup", { item, actor, attacker, before: degree("before"), after: degree("after") })
       : t("chat.reaction.popupHidden", { item, actor, attacker }),
     canUse: !r.used && (r.state ?? "pending") === "pending" && (!!user.isGM || (!!r.actor && env.isActorOwner(r.actor, user)))

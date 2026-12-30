@@ -7,7 +7,7 @@
 //   частота из текста (rules/use-limits.json, ключ freq) — счётчик на флаге актёра fq_<id>, сброс — отдых; Исцеляющий фамильяр — только в вашем пространстве;
 //   Рубящий шквал — две цели только при двух свободных руках;
 //   требования к автору (rules/use-limits.json): прошлое действие — успешный Удар (штамп act на сообщениях), держит существо, свободная рука.
-// Делаем как досягаемость (melee-reach.mjs): действия нет, предупреждение; Alt при клике — решение ГМа; unchecked() — свои сценарии модуля.
+// Делаем как досягаемость (melee-reach.mjs): действия нет, предупреждение; Alt при клике обходит (у всех); unchecked() — свои сценарии модуля.
 // Точки: (1) SpellcastingEntry#cast до списания слота/фокуса, (2) preCreateChatMessage — карточка использования любого пути (лист, cast.mjs).
 // Атаку Стихийным взрывом без ауры pf2e не даёт сам («No kinetic gate», pf2e.mjs:24492).
 // Файл по-прежнему зовётся impulse-gate: roundKey импортирует kinetic-aura.mjs (не наш файл).
@@ -22,6 +22,7 @@ export { targetsCreature };
 import { usesLeft, withUse, tracksFor, clock } from "../cast.mjs";
 import { familiarsOf, familiarToken } from "../familiar.mjs";
 import { AURA_SLUG } from "./kinetic-aura.mjs";
+import { cantActBlocked } from "./cant-act.mjs";
 import { mechOf, rechargeEntry, isUseItem, USE_ITEMS } from "../mech.mjs";
 import { critRecharges, isBreath, rollDice, rollData, rechargeLeft, hitOf, lastAct, reqFails, holdsFrom, breaksRage, raging, instinctElements, cellsOverlap, STARTERS, quickTempered } from "./limit-text.mjs";
 
@@ -365,6 +366,8 @@ export function targetBlocked(actor, item, onUse, name = item?.name) {
 /** true — действие блокировано (предупреждение показано). */
 export function blocked(actor, item, name = item?.name) {
   if (skips.get(key(actor, item)) || altHeld()) return false;
+  // пассивку «в чат» отправляют и без сознания — это не действие
+  if (modeOf("limits") !== "off" && item?.system?.actionType?.value !== "passive" && cantActBlocked(actor, item?.slug, traitsOf(item))) return true;
   let why = null;
   if (modeOf("limits") !== "off") try { why = check(actor, item); } catch (e) { console.warn(`${MOD} | use-limits`, e); }
   if (why) ui.notifications.warn(L(`builtin.limit.${why.reason}`, { name, ...why.vars }));   // названия — как на листе (перевод)
@@ -546,6 +549,7 @@ async function wrapCast(orig, spell, ...rest) {
 // ConsumablePF2e#consume зовёт castEmbeddedSpell() без await и списывает предмет, что бы ни вышло (pf2e.mjs:51380) — отказ только до consume.
 export async function wrapConsume(orig, ...rest) {
   const actor = this.actor, cast = ["scroll", "spell-gem", "wand"].includes(this.category) && !!this.system.spell;
+  if (actor && !altHeld() && modeOf("limits") !== "off" && cantActBlocked(actor, this.slug, traitsOf(this))) return;
   if (actor && cast) {
     const spell = this.embeddedSpell;
     if (spell) {

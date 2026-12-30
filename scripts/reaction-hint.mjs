@@ -29,7 +29,9 @@ export function masked(x, user, text, html = false) {
   const name = x.h.targetName ?? x.h.attackerName, doc = name && x.spec.other && globalThis.fromUuidSync?.(x.spec.other(x.h));
   const shown = doc ? seenName({ name, playersCanSeeName: doc.playersCanSeeName, actor: doc.actor }, !user.isGM) : name;
   if (shown === name) return text;
-  return text.replaceAll(html ? name.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") : name, shown);
+  const seek = html ? name.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") : name;
+  // только имя целиком: «Кот» не должен менять «Котёл»
+  return text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${seek.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "gu"), () => shown);
 }
 
 const kinds = new Map();

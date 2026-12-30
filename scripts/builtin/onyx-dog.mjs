@@ -1,8 +1,8 @@
 // X5. Ониксовая собака: «отправка в чат» статуэтки = активация. Импортируем Guard Dog из Monster Core мировым актёром
 // (токену неприсоединённого актёра нужен мировой актёр), ставим токен рядом с владельцем, помечаем флагом модуля.
-// ИЗМЕНЕНИЕ МИРА: создаётся актёр Guard Dog (flags.pf2e-automato.summon); удаляется вместе с токеном при отзыве (кнопка у ГМа,
+// ИЗМЕНЕНИЕ МИРА: создаётся актёр Guard Dog (flags.pf2e-automato.summon); удаляется вместе с токеном при отзыве (кнопка у ГМа и владельца,
 // истечение 6 ч игрового времени, dismiss()).
-import { MOD, L } from "../util.mjs";
+import { MOD, L, callGM } from "../util.mjs";
 import { ask, castOrigin, whisper, esc, cardButton } from "./lib.mjs";
 
 export const FIGURINE = "Compendium.pf2e.equipment-srd.Item.BANLXq8FhwqsDu0v";
@@ -83,12 +83,15 @@ export async function expire(worldTime) {
   for (const a of game.actors.filter((x) => x.getFlag(MOD, "summon")?.expires <= worldTime)) await dismiss(a.id);
 }
 
-/** Кнопка «Отозвать» в шёпоте (только ГМ). */
+/** Кнопка «Отозвать» в шёпоте: владелец жмёт у себя, удаляет ведущий (права проверяет обработчик dismissDog). */
 export function bindDismiss(message, html) {
-  if (!game.user.isGM) return;
   const root = html instanceof HTMLElement ? html : html?.[0];
   root?.querySelectorAll?.("[data-af-dismiss]").forEach((b) => b.addEventListener("click", async () => {
     b.disabled = true;
-    await dismiss(b.dataset.afDismiss).catch((e) => ui.notifications.error(String(e?.message ?? e)));
+    const r = await callGM("dismissDog", b.dataset.afDismiss);
+    if (r?.ok) return;
+    b.disabled = false;
+    if (r?.reason === "forbidden") ui.notifications.warn(L("builtin.onyx.forbidden"));
+    else if (r?.reason !== "no-gm") ui.notifications.warn(L("chat.failed", { reason: r?.error ?? r?.reason }));
   }));
 }

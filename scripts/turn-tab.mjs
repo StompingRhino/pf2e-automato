@@ -13,7 +13,7 @@ import { parseMarker, rollOfRow } from "./saves.mjs";
 import { toolbeltMessageTargets } from "./compat.mjs";
 import { isCard } from "./damage-button.mjs";
 import { collectTasks, tasksOf, turnEnv, lastResult, tbRowOf, tbBroken, strikeState, strikeCardOpen, damagedAttack, rerollPoints, isAttack, isStrikeCard, broken, STRIKE_BUTTONS,
-  cardOpen, cardCss, consumed, isStepCard, logEl, turnKeyOf, CARD_STEPS, stale, summoning } from "./turn-model.mjs";
+  cardOpen, cardCss, consumed, isStepCard, logEl, turnKeyOf, CARD_STEPS, stale, summoning, sustainEnded } from "./turn-model.mjs";
 
 export const TAB = "pafTurn";
 const busy = new Set();   // id задач, чьё действие ещё идёт
@@ -288,8 +288,8 @@ export function movedLink() {
 export function onRender(message, html, env = null) {
   const root = html instanceof HTMLElement ? html : html?.[0];
   if (!root || !game.user) return;
-  // прежний шёпот того же действия: кнопки живут только на новейшем (у всех, и у ведущего)
-  if (promptOf(message) && superseded(message, game.user, game.messages.contents)) {
+  // прежний шёпот того же действия и напоминание о кончившемся Поддержании: кнопок нет (у всех, и у ведущего)
+  if (promptOf(message) && (superseded(message, game.user, game.messages.contents) || sustainEnded(message, env ?? turnEnv()))) {
     const buttons = [...root.querySelectorAll(".paf-card-actions button")];
     if (buttons.length) settleButtons(buttons, "expired");
     return;
@@ -410,6 +410,14 @@ export function ready() {
       const p = promptOf(m);
       if (!p) return;
       for (const o of game.messages.contents) { const q = promptOf(o); if (o.id !== m.id && q?.key === p.key && q.actor === p.actor) redraw(o); }
+    });
+  }
+  // якорь Поддержания кончился или вернулся — кнопки его напоминания тоже (и у ведущего)
+  for (const h of ["createItem", "deleteItem"]) {
+    Hooks.on(h, (item) => {
+      const meta = item.flags?.[MOD]?.meta;
+      if (meta?.source !== "sustain") return;
+      for (const m of game.messages.contents) if (m.flags?.[MOD]?.sustain?.key === meta.key) redraw(m);
     });
   }
   Hooks.on("createChatMessage", (m) => {

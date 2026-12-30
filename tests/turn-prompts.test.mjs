@@ -246,7 +246,12 @@ test("действия предупреждают и пропускают по A
   await sustain.sustainAct(s, "support");
   assert.deepEqual([rolls.length, sustains.length, warns.length], [0, 0, 3]);
   await turnConditions.retchAct(r, { ev: { altKey: true } });
-  await escape.escapeAct(e, "athletics", { ev: { altKey: true } });
+  foundry.applications = { api: { DialogV2: { wait: async () => ({ action: "1" }) } } };   // Освобождение в свой ход спрашивает штраф множественной атаки
+  const use = game.pf2e.actions.get, params = [];
+  game.pf2e.actions.get = (slug) => ({ use: (o) => (params.push(o), use(slug).use(o)) });
+  try { await escape.escapeAct(e, "athletics", { ev: { altKey: true } }); } finally { game.pf2e.actions.get = use; }
+  assert.equal(params[0].multipleAttackPenalty, 1);
+  assert.deepEqual(params[0].rollOptions, [escape.ESCAPE_OPT]);
   assert.deepEqual(rolls, ["fortitude", "escape"]);
   assert.equal(a.getCondition("sickened").value, 1);
   assert.equal(a.items.has("g1"), false);

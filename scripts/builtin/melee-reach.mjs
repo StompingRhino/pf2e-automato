@@ -1,11 +1,14 @@
 // Досягаемость Удара в ближнем бою. pf2e блокирует дальнюю атаку за пределом дальности («The target is out of range», pf2e.mjs ~20441/35991/24505),
 // а ближнюю по цели вне досягаемости пропускает. Делаем так же, как система с дальним оружием: бросок не делается, предупреждение.
 // Точка — подписчик check-hook.mjs (единая обёртка game.pf2e.Check.roll; хука «до броска» у pf2e нет). Только квадратная сетка и токены на текущей сцене (как range.mjs).
-// Обход: Alt при клике (ручная прибавка досягаемости — Руки-щупальца до 20 фт, решение ГМа) и unchecked() для бросков самого модуля
+// Здесь же запрет атаки недееспособному (cant-act.mjs). Обход: Alt при клике (у всех; в т. ч. ручная прибавка досягаемости — Руки-щупальца до 20 фт) и unchecked() для бросков самого модуля
 // (Реактивный удар — цель к нажатию уже ушла; Двойной взмах проверяет оба оружия заранее).
 import { L, MOD } from "../util.mjs";
 import { modeOf } from "../settings.mjs";
 import * as checkHook from "./check-hook.mjs";
+import { cantActBlocked } from "./cant-act.mjs";
+import { isLive } from "./strikes.mjs";
+import { fromCard } from "./maneuver-gate.mjs";
 
 /** Чистая: предмет — Удар ближнего боя (оружие, атака NPC, Стихийный взрыв вблизи). Заклинания касания не трогаем — их дальность ведёт range.mjs. */
 export const isMeleeStrike = (ctx) => ctx?.type === "attack-roll" && !!ctx.item?.isMelee && ["weapon", "melee", "action"].includes(ctx.item.type);
@@ -46,10 +49,13 @@ export async function unchecked(fn) {
 
 const altHeld = () => !!globalThis.game?.keyboard?.isModifierActive?.("Alt");
 
-/** Подписчик check-hook: Удар вблизи вне досягаемости — предупреждение, броска нет (false), как pf2e с дальним оружием. */
-async function gate(_check, context) {
+/** Подписчик check-hook: атака недееспособного или Удар вблизи вне досягаемости — предупреждение, броска нет (false), как pf2e с дальним оружием. */
+export async function gate(_check, context) {
   let far = null;
   if (!skip && !altHeld() && modeOf("limits") !== "off") {
+    // атаки сценария (метка strikes.mjs: Двойной взмах и т. п.) и броски с карточки запрет уже прошли
+    const options = [...(context?.options ?? [])];
+    if (context?.type?.endsWith("attack-roll") && !isLive(options) && !fromCard(options) && cantActBlocked(context.actor ?? context.origin?.actor, null, context.item?.system?.traits?.value ?? [])) return false;
     try { far = check(context); } catch (e) { console.warn(`${MOD} | melee-reach`, e); }
   }
   if (far) { ui.notifications.warn(L("builtin.reach.out", far)); return false; }

@@ -2,6 +2,7 @@
 // ponytail: штраф за последовательные атаки (у приёма трейт attack) не считаем — attackNumber не передаётся.
 import { L } from "../util.mjs";
 import { settledDegree } from "../hold.mjs";
+import { DECIDED } from "./maneuver-gate.mjs";
 import { COND, addCondition, addEffect, effectSource, grantCondition } from "./lib.mjs";
 
 /** Чистая: степень 0..3 -> шаги. kind: condition (slug) | effect (неуклюжесть на 1 раунд). */
@@ -18,7 +19,7 @@ export async function run(scope) {
   let msg = null;
   const roll = await actor.skills.thievery.check.roll({
     dc: { slug: "reflex" }, target: target.actor, token: scope.token ?? undefined, skipDialog: true,
-    action: "dirty-trick", extraRollOptions: ["action:dirty-trick"], traits: ["attack", "manipulate"], title: scope.item?.name,
+    action: "dirty-trick", extraRollOptions: ["action:dirty-trick", DECIDED], traits: ["attack", "manipulate"], title: scope.item?.name,
     callback: (_r, _o, m) => { msg = m; }
   });
   const first = roll?.options?.degreeOfSuccess ?? roll?.degreeOfSuccess;

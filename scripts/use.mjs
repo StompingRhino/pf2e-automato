@@ -123,7 +123,7 @@ function onPreCreateMessage(message, data, options, userId) {
   const origin = message.flags.pf2e.origin;
   const item = message.item ?? (origin.uuid ? fromUuidSync(origin.uuid) : null);
   if (item?.system?.selfEffect) return;   // делает система (pf2e:54140)
-  // способность, которую модуль запускает сам по урону Удара (strike-link.mjs): карточка без кнопок, обход — Alt (решение ГМа); иначе ручной путь дал бы второе применение
+  // способность, которую модуль запускает сам по урону Удара (strike-link.mjs): карточка без кнопок, обход — Alt; иначе ручной путь дал бы второе применение
   const linked = kind === "use" && item && strikeLinked(item);
   if (linked && !game.keyboard?.isModifierActive?.("Alt")) { ui.notifications.info(L("events.strike.linked", { item: item.name, strike: linked.strikes.map((s) => s.name).join(", ") })); return; }
   const found = rules.resolveRule({ origin, item });
@@ -216,7 +216,7 @@ function onPreCreateRegion(region, data, options, userId) {
   if (userId !== game.user.id) return;
   const pf = data?.flags?.pf2e;
   if (!pf) return;
-  // место области дальше дальности: блок + предупреждение, обход — Alt при размещении (как у целей вне дальности, решение ГМа)
+  // место области дальше дальности: блок + предупреждение, обход — Alt при размещении (как у целей вне дальности)
   if (!game.keyboard?.isModifierActive?.("Alt")) {
     const far = zone.areaFarFor(data, region.parent);
     if (far) { ui.notifications?.warn(L("zone.areaFar", far)); return false; }

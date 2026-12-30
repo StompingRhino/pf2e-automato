@@ -245,7 +245,8 @@
         "noToken": "Onyx Dog: the owner has no token on the scene.",
         "noSpot": "no free space next to the owner",
         "summoned": "{name}: summoned {dog}. It reverts in 6 hours of game time.",
-        "dismiss": "Dismiss the dog"
+        "dismiss": "Dismiss the dog",
+        "forbidden": "Only its owner or the GM can dismiss the dog."
       },
       "strike": {
         "weapon": "Weapon",

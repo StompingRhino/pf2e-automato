@@ -3,7 +3,9 @@
 import { MOD, L, queue, callGM, DEGREES } from "./util.mjs";
 import { esc, whisperDC, cardButton } from "./builtin/lib.mjs";
 import { settledDegree } from "./hold.mjs";
-import { actGate, until } from "./turn-prompts.mjs";
+import { actGate, inOwnTurn, until } from "./turn-prompts.mjs";
+import { askMap } from "./checks.mjs";
+import { unchecked } from "./builtin/maneuver-gate.mjs";
 
 /* ---------- Чистая часть (node-тесты) ---------- */
 
@@ -53,6 +55,8 @@ export function applyEscape(actorUuid, itemUuids, degree) {
   });
 }
 
+/** Метка броска из escapeAct: снятие по нему делает модуль — вкладка «Ход» переброс не предлагает (turn-model spent). */
+export const ESCAPE_OPT = "pf2e-automato:escape";
 const rolling = new Set();   // сообщения с броском в полёте: попыток может быть много, но не двойным кликом
 
 /** Попытка освободиться: кнопка шёпота и вкладка «Ход». Исключения не ловит: по ним вкладка возвращает кнопку на карточку. */
@@ -67,7 +71,11 @@ export async function escapeAct(message, stat, { ev, dc: input } = {}) {
     if (!held()) return void ui.notifications.info(L("turn.escapeGone", { name: actor.name }));   // уже снято: действие не тратим
     if (!actGate(actor, ev, { turn: true })) return;
     if (dc == null) return void ui.notifications.warn(L("turn.needEscapeDC"));
-    const res = await game.pf2e.actions.get("escape").use({ actors: [actor], statistic: stat, difficultyClass: dc });
+    // Освобождение — атака (черта attack), а pf2e штраф множественной атаки сам не считает: спрашиваем в свой ход, как у манёвров (checks.askMap)
+    let map = 0;
+    if (inOwnTurn(actor)) { map = await askMap(); if (map == null) return; }
+    // unchecked: actGate уже решил по ev, а к броску после окна MAP клавишу Alt отпустят
+    const res = await unchecked(() => game.pf2e.actions.get("escape").use({ actors: [actor], statistic: stat, difficultyClass: dc, rollOptions: [ESCAPE_OPT], ...(map && { multipleAttackPenalty: map }) }));
     const first = escapeDegree(res?.[0]);
     if (first == null) return;   // бросок отменён
     const degree = await settledDegree(res[0].message, first);   // удержан ради переброса (hold.mjs) — ждём итог

@@ -4,6 +4,7 @@ import { MOD, L, flagPath, forcedDelete, useTargetOverride } from "./util.mjs";
 import { trackerFlags } from "./compat.mjs";
 import * as rules from "./rules.mjs";
 import { combatOf } from "./builtin/lib.mjs";
+import { cantActBlocked } from "./builtin/cant-act.mjs";
 
 /* ---------- чистая часть (юнит-тесты) ---------- */
 
@@ -262,6 +263,7 @@ async function castActivation(item, id, self) {
   const esc = foundry.utils.escapeHTML, skipped = { ok: true, skipped: true };
   // impulse-gate сам импортирует cast.mjs — динамически; Alt читаем сейчас: после окна выбора варианта его уже отпустят
   const gate = await import("./builtin/impulse-gate.mjs"), alt = gate.altHeld();
+  if (!alt && (await import("./settings.mjs")).modeOf("limits") !== "off" && cantActBlocked(actor, item.slug, item.system?.traits?.value ?? [])) return { ok: false, reason: "cant-act" };
   const base = castInfo(item, rec), title = rec.label ?? spellName(rec.spell) ?? rec.id;
   if (base.why) return warn(`cast.why.${base.why}`);
   if (base.left === 0 && !await foundry.applications.api.DialogV2.confirm({ window: { title: L("cast.againTitle") }, classes: ["paf-dialog"], content: `<p>${esc(L("cast.again", { name: title }))}</p>`, rejectClose: false })) return skipped;

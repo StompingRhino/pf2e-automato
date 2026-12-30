@@ -347,10 +347,19 @@ function hintView(x, message, user, env, text) {
   return view;
 }
 
+/** Вне боя хода нет, и подсказка не гаснет сама: как карточки и атаки вне боя — не переживает перезагрузку и следующее своё действие. */
+function momentPassed(message, uuid, env) {
+  if (env.pos?.(env.actorDoc?.(uuid))?.combat) return false;
+  if (stale.has(message.id)) return true;
+  const feed = env.feed?.() ?? [], i = feed.findIndex((m) => m.id === message.id);
+  return i >= 0 && feed.slice(i + 1).some((m) => attacker(m) === uuid && (isAttack(m) || isStepCard(m)));
+}
+
 function hintTask(message, user, env) {
   const x = hintIn(message);
   if (x?.state !== "pending" || !String(message.content ?? "").includes("data-af-reaction")) return [];
   if ((message.timestamp ?? 0) < env.turnSince || !env.isActorOwner(x.actor, user)) return [];
+  if (momentPassed(message, x.actor, env)) return [];
   if (!x.spec.notAction?.(x.h) && cantAct(env.actorDoc?.(x.actor))) return [];   // кнопка на карточке предупредит и пропустит по Alt
   const text = reactionWindowText(message, user, env);
   if (text == null) return [];
@@ -403,6 +412,12 @@ const PROMPTS = {
     return { title: h.item, glyph: "A", buttons: [{ arg: "follow", label: env.t(`builtin.follow.act.${h.action}`) }] };
   }
 };
+
+/** Якоря больше нет («Прекратить», пропуск, срок): кнопки напоминания Поддержания мертвы. Актёра не нашли — не судим. */
+export function sustainEnded(message, env) {
+  const p = promptOf(message), actor = p?.kind === "sustain" && env.actorDoc(p.actor);
+  return !!actor && !findAnchor(actor, p.data.key);
+}
 
 function promptTask(message, user, env) {
   const p = promptOf(message);
@@ -709,7 +724,17 @@ const notAction = (m) => !!m.flags.core?.initiativeRoll || (m.flags.pf2e.context
 const outcomeOf = (m, env) => (env.metagame.results && !m.blind ? m.flags.pf2e.context.outcome ?? null : null);
 const loc = (key) => game.i18n.localize(key);
 const degreeText = (degree, group = "Check") => (degree ? loc(`PF2E.Check.Result.Degree.${group}.${degree}`) : null);
-const targetOf = (m) => { const token = docOf(m.flags.pf2e.context.target?.token); return (token && seenName(token)) || null; };
+/** Цель броска, кроме самого бросающего (у спасброска без источника pf2e пишет целью его же). */
+const targetOf = (m) => {
+  const t = m.flags.pf2e.context.target, token = docOf(t?.token);
+  if (!token || (t.actor ?? token.actor?.uuid) === attacker(m)) return null;
+  return seenName(token) || null;
+};
+/** Итог этих бросков модуль уже применил сам — переброс его не пересчитает. Освобождение с листа отличаем от своего по метке броска (escape.ESCAPE_OPT). */
+function spent(m) {
+  const options = m.flags.pf2e.context.options ?? [];
+  return ["action:retch", "action:dirty-trick", "suffocating", "pf2e-automato:escape"].some((o) => options.includes(o));
+}
 
 function attackResult(m, env) {
   const degree = outcomeOf(m, env), spell = m.item?.type === "spell";
@@ -744,10 +769,13 @@ function damageResult(feed, i, user, env, seen) {
 
 /** Спасбросок, навык, Восприятие, чистая проверка вне карточек модуля. */
 function checkResult(m, env) {
-  const ctx = m.flags.pf2e.context, slug = ctx.options?.map((o) => /^check:statistic:([^:]+)$/.exec(o)?.[1]).find(Boolean);
+  const ctx = m.flags.pf2e.context, opt = (re) => ctx.options?.map((o) => re.exec(o)?.[1]).find(Boolean);
+  // действия pf2e (Освобождение, Деморализация, манёвры) не пишут check:statistic — характеристика из доменов броска, заголовок — название действия
+  const slug = opt(/^check:statistic:([^:]+)$/) ?? ctx.domains?.find((d) => m.actor?.getStatistic?.(d));
   const stat = ctx.type === "flat-check" ? loc("PF2E.FlatCheck") : m.actor?.getStatistic?.(slug)?.label ?? env.statLabel(slug ?? ctx.type);
   const kind = ctx.type === "flat-check" ? null : ctx.type === "saving-throw" ? loc("PF2E.SavingThrow") : env.t(`turn.tab.kind.${ctx.type === "skill-check" ? "skill" : "check"}`);
-  const item = m.item?.name, degree = outcomeOf(m, env);
+  const act = opt(/^action:([^:]+)$/), actName = act ? globalThis.game?.pf2e?.actions?.get?.(act)?.name : null;
+  const item = m.item?.name ?? (actName ? loc(actName) : null), degree = outcomeOf(m, env);
   return {
     messageId: m.id, rollId: m.id, degree, degreeLabel: degreeText(degree), name: item ?? stat, kind: item && kind ? `${kind} · ${stat}` : kind,
     target: targetOf(m), total: m.blind ? "?" : m.rolls?.[0]?.total
@@ -768,7 +796,9 @@ function targetsResult(m, user, env) {
     return [{ name: seenName(doc ?? { name: t.name, playersCanSeeName: false }, !user.isGM), degree, degreeLabel: degreeText(degree) }];
   });
   if (!list.length) return null;
-  return { messageId: m.id, degree: null, name: use.item?.name ?? m.item?.name ?? "", kind: loc(m.item?.type === "spell" ? "TYPES.Item.spell" : "PF2E.ActionTypeAction"), list };
+  // одна степень у всех целей — её тон; разные или не все бросили — нейтральный
+  const same = list.length === use.targets.length && list.every((x) => x.degree === list[0].degree);
+  return { messageId: m.id, degree: same ? list[0].degree : null, name: use.item?.name ?? m.item?.name ?? "", kind: loc(m.item?.type === "spell" ? "TYPES.Item.spell" : "PF2E.ActionTypeAction"), list };
 }
 
 /** Итог последнего своего действия (автор — этот игрок, или ГМ за его актёра) ->
@@ -804,6 +834,7 @@ function findResult(user, env) {
       const card = !m.blind && byRoll.get(m.id);
       line = card ? { ...resultLine(card.card, card.key, env), messageId: m.id, rollId: m.id } : checkResult(m, env);
     } else if (isCard(m)) line = targetsResult(m, user, env);
+    if (line?.rollId && spent(m)) line.rollId = null;
     if (line !== undefined) return belt && belt.pos >= i ? beltLine() : line;
   }
   return beltLine();

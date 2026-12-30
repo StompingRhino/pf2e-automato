@@ -7,6 +7,8 @@ import { L, MOD } from "../util.mjs";
 import { modeOf } from "../settings.mjs";
 import { pickSource } from "./melee-reach.mjs";
 import * as checkHook from "./check-hook.mjs";
+import { cantActBlocked } from "./cant-act.mjs";
+import { parseMarker } from "../saves.mjs";
 
 const MAN = { hand: true, size: true, reach: true };
 /** Действия группы: hand — нужна свободная рука; hold — рука не нужна, если цель уже схвачена; size — не больше +1 размера; reach — досягаемость ближнего боя; range — дальность, фт; trait — оружие с чертой. */
@@ -123,7 +125,18 @@ function check(ctx) {
   return v && { ...v, name: f.name, target: f.target ?? "", trait: v.trait ? game.i18n.localize(`PF2E.Trait${v.trait[0].toUpperCase()}${v.trait.slice(1)}`) : "" };
 }
 
+/** Любое действие с проверкой (не только из ACTS) недееспособному; спасброски и инициатива — не действия, атаки — melee-reach. */
+function incapable(ctx) {
+  if (!["skill-check", "perception-check"].includes(ctx?.type) || fromCard(ctx.options)) return false;
+  const slug = [...(ctx.options ?? [])].map((o) => /^action:([a-z0-9-]+)$/.exec(o)?.[1]).find(Boolean);
+  return !!slug && cantActBlocked(ctx.actor ?? ctx.origin?.actor, slug, (ctx.traits ?? []).map((t) => t?.name ?? t));
+}
+
 let skip = 0, fromText = 0;
+/** Метка броска, по которому запрет уже решён на карточке (свой сценарий после карточки черты). */
+export const DECIDED = "pf2e-automato:decided";
+/** Бросок с карточки модуля: кнопка броска проверки (маркер saves) или DECIDED. */
+export const fromCard = (options) => { const list = [...(options ?? [])]; return !!parseMarker(list) || list.includes(DECIDED); };
 /** Бросок модуля без проверки требований (свои сценарии уже решили, что действие законно). */
 export async function unchecked(fn) {
   skip++;
@@ -146,6 +159,7 @@ export function onTextClick(ev) {
 export async function gate(_check, context) {
   let v = null;
   if (!skip && !altHeld() && modeOf("limits") !== "off") {
+    if (incapable(context)) return false;
     try { v = check(context); } catch (e) { console.warn(`${MOD} | maneuver-gate`, e); }
   }
   if (v) { ui.notifications.warn(L(`builtin.maneuverGate.${v.key}`, { ...v, d: Math.round(v.d ?? 0) })); return false; }

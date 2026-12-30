@@ -23,6 +23,7 @@ import * as workshop from "./workshop/app.mjs";
 import * as leader from "./leader.mjs";
 import * as shieldBlock from "./builtin/shield-block.mjs";
 import * as guard from "./builtin/guard.mjs";
+import * as onyxDog from "./builtin/onyx-dog.mjs";
 import * as basicDamage from "./builtin/basic-damage.mjs";
 import * as damaged from "./builtin/damaged.mjs";
 import * as failed from "./builtin/failed.mjs";
@@ -140,6 +141,7 @@ export const HANDLERS = {
   summonCreate: gm("summonCreate", (messageId, uuid, n, opts) => summon.handlers.create(messageId, uuid, n, opts), "author", authorOf),
   chooseActions: gm("chooseActions", (messageId, choice) => variableCast.write(messageId, choice), "owner", async (user, messageId) => { const m = game.messages.get(messageId); return { owns: m?.author?.id === user.id || ownsActor(m?.actor, user) }; }),   // число действий: одна запись на всех
   holdResolve: gm("holdResolve", (messageId, how) => hold.resolveManual(messageId, how)),   // ручные кнопки удержанной атаки (damage-gate)
+  dismissDog: gm("dismissDog", (dogId) => onyxDog.dismiss(dogId), "owner", async (user, dogId) => ({ owns: ownsActor(await fromUuid(game.actors.get(dogId)?.getFlag(MOD, "summon")?.owner ?? ""), user) })),   // «Отозвать» Ониксовую собаку
   dismissVis: gm("dismissVis", (sceneId, key) => vision.dismissSource(game.scenes.get(sceneId), key)),
   saveCatalogRule: gm("saveCatalogRule", (key, rule) => rules.saveWorldRule(key, rule))
 };
