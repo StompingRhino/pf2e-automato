@@ -34,6 +34,9 @@ export const actionChoices = (time) => CHOICES[String(time ?? "").trim().toLower
 /** Чистая: у заклинания варианты pf2e по числу действий (overlays с time: Heal, Harm, Qi Blast…) — число выбирают кнопкой варианта на карточке, своё окно не нужно. */
 export const pf2eVariants = (spell) => Object.values(spell?._source?.system?.overlays ?? {}).some((o) => o?.system?.time?.value);
 
+/** Чистая: вариант выбран кнопкой. Само по себе origin.variant есть и у невыбранного: усиленному сотворению pf2e пишет { overlays: [] }. */
+export const pickedVariant = (origin) => !!origin?.variant?.overlays?.length;
+
 /** Чистая: число действий выбранного варианта pf2e (origin:item:cast:actions:N); 0 — вариант не выбран или время не 1–3 («2 rounds»). */
 export const variantActions = (origin) => (origin?.variant ? Number(origin.rollOptions?.map((o) => /^origin:item:cast:actions:([123])$/.exec(o)?.[1]).find(Boolean) ?? 0) : 0);
 
@@ -154,7 +157,7 @@ export function pendingActions(message) {
   const origin = castOrigin(message);
   if (origin?.type !== "spell" || !origin.rollOptions?.includes(CAST)) return null;
   const spell = spellOf(message, origin), choices = actionChoices(spell?.system?.time?.value);
-  return !choices || (origin.variant && pf2eVariants(spell)) ? null : { spell, choices, origin };
+  return !choices || (pickedVariant(origin) && pf2eVariants(spell)) ? null : { spell, choices, origin };
 }
 
 // Где по структуре не понять (сказано только в описании): история за 1 действие — только на себя; поучение за 3 — все в эманации.

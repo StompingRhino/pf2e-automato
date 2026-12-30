@@ -13,7 +13,7 @@ import * as actions from "./actions.mjs";
 import { itemRange, markFar, inRange, TENTACLES } from "./range.mjs";
 import { recentShape, spentOptions, optionOf } from "./builtin/spellshape.mjs";
 import { moveOrder, areaPoint } from "./move.mjs";
-import { asksActions, pf2eVariants, spellOf, variantActions } from "./builtin/variable-cast.mjs";
+import { asksActions, pf2eVariants, pickedVariant, spellOf, variantActions } from "./builtin/variable-cast.mjs";
 import { isHeld, isCounterGate, replayers } from "./hold.mjs";
 import * as sustain from "./sustain.mjs";
 import { whisper, esc } from "./builtin/lib.mjs";
@@ -268,7 +268,7 @@ export async function onCreateMessage(message) {
 /** variable-cast снял awaitingActions (число записано или окно отменено) — ГМ продолжает исполнение.
  *  Вариант pf2e обрабатывает нажавший: он видит сцену заклинателя и свои цели; не успел — дозапуск ГМа (resumePending). */
 export async function onUpdateMessage(message, changes, options, userId) {
-  if (userId === game.user.id && changes?.flags?.pf2e?.origin?.variant && useOf(message)?.state?.awaitingActions && pf2eVariants(spellOf(message))) return void await tolerate("variantChosen", () => variantChosen(message));
+  if (userId === game.user.id && changes?.flags?.pf2e?.origin?.variant && pickedVariant(message.flags?.pf2e?.origin) && useOf(message)?.state?.awaitingActions && pf2eVariants(spellOf(message))) return void await tolerate("variantChosen", () => variantChosen(message));
   if (!guardActiveGM() || changes?.flags?.[MOD]?.use?.state?.awaitingActions !== false) return;
   if (useOf(message)?.kind !== "use") return;
   await tolerate("runUse", () => execUse(message.id, true));
@@ -814,7 +814,7 @@ export async function resumePending({ maxAgeMinutes } = {}) {
   const recent = game.messages.contents.slice(-100);
   for (const m of recent) {   // вариант pf2e выбран, а нажавший флаг не снял (вкладка закрылась)
     const u = useOf(m);
-    if (u?.kind === "use" && u.state?.awaitingActions && m.flags?.pf2e?.origin?.variant && pf2eVariants(spellOf(m)) && now - (u.createdAt ?? 0) <= age * 60000) await tolerate("variantChosen", () => variantChosen(m));
+    if (u?.kind === "use" && u.state?.awaitingActions && pickedVariant(m.flags?.pf2e?.origin) && pf2eVariants(spellOf(m)) && now - (u.createdAt ?? 0) <= age * 60000) await tolerate("variantChosen", () => variantChosen(m));
   }
   const list = recent.filter((m) => isResumable(useOf(m), now, age));
   for (const m of list) await tolerate("resume", () => execUse(m.id, true));

@@ -233,6 +233,23 @@ test("вариант pf2e без DOM: один update, автор, speaker, whis
   }
 });
 
+test("усиленное сотворение (pf2e: variant { overlays: [] }) — вариант не выбран: окно, кнопки pf2e скрыты, карточку не отпускают", async () => {
+  const use = await import("../scripts/use.mjs");
+  for (const d of SPELLS.filter((s) => v.pf2eVariants({ _source: { system: s } }))) {
+    const spell = mkSpell(d), m = mkMsg(spell, { flags: { use: { rule: { onUse: {} }, state: { awaitingActions: true } } } });
+    m.flags.pf2e.origin.variant = { overlays: [] };
+    const h = card(spell, m);
+    assert.equal(h.added.length, 1, d.slug);
+    assert.equal(h.buttons.filter((b) => !b.hidden).length, 0, d.slug);
+    const before = dialogs.length;
+    await v.onMessage(m);
+    assert.equal(dialogs.length, before + 1, d.slug);
+    await use.onUpdateMessage(m, { flags: { pf2e: { origin: { variant: { overlays: [] } } } } }, {}, game.user.id);
+    assert.deepEqual(m.updates, [], d.slug);
+    v.closeWindow(m.id);
+  }
+});
+
 test("«Выбрать другой вариант»: у числа действий скрыт, у стихий остаётся", () => {
   for (const [slug, hidden] of [["heal", true], ["elemental-breath", false]]) {
     const spell = bySlug(slug), m = mkMsg(spell, { flags: { cast: { actions: 2 } } });
