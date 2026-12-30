@@ -22,6 +22,12 @@
         {{#if now.inLog}}{{#each now.buttons}}<button type="button" {{#if ../now.single}}class="paf-turn-go"{{/if}} data-turn="damage" data-id="{{../now.id}}" data-arg="{{outcome}}" {{#if ../now.off}}disabled{{/if}}>{{localize label}}</button>{{/each}}
         {{else}}<button type="button" data-turn="log" data-id="{{now.messageId}}">{{localize "PF2E_AUTOMATO.turn.tab.show"}}</button>{{/if}}
         {{#if now.rerollLabel}}<button type="button" data-turn="reroll" data-id="{{now.id}}" {{#if now.off}}disabled{{/if}}><i class="fa-solid fa-circle-h" aria-hidden="true"></i> {{now.rerollLabel}}</button>{{/if}}
+      {{else if now.isCard}}
+        {{#if now.line}}<p class="paf-turn-meta">{{#if named}}<b>{{now.actorName}}</b> · {{/if}}{{{now.line}}}</p>{{else}}{{#if named}}<p class="paf-turn-meta"><b>{{now.actorName}}</b></p>{{/if}}{{/if}}
+        {{#if now.waiting.length}}<ul class="paf-turn-degrees">{{#each now.waiting}}<li class="paf-{{degree}}"><span>{{name}}</span><b>{{label}}</b></li>{{/each}}</ul>{{/if}}
+        {{#if now.inLog}}{{#each now.steps}}<button type="button" {{#if single}}class="paf-turn-go"{{/if}} data-turn="step" data-id="{{../now.id}}" data-arg="{{arg}}" {{#if ../now.off}}disabled{{/if}}>{{label}}</button>{{/each}}
+        {{else}}<button type="button" data-turn="log" data-id="{{now.messageId}}">{{localize "PF2E_AUTOMATO.turn.tab.show"}}</button>{{/if}}
+        {{#if now.rerollLabel}}<button type="button" data-turn="reroll" data-id="{{now.id}}" {{#if now.off}}disabled{{/if}}><i class="fa-solid fa-circle-h" aria-hidden="true"></i> {{now.rerollLabel}}</button>{{/if}}
       {{else}}
         <p class="paf-turn-meta">{{#if named}}<b>{{now.actorName}}</b> · {{/if}}{{{now.line}}}</p>
         {{#if now.bar}}<div class="paf-turn-bar">{{#each now.bar}}{{#unless @first}}<span class="paf-turn-arrow">→</span>{{/unless}}<span class="paf-{{degree}}">{{text}}</span>{{/each}}</div>{{/if}}

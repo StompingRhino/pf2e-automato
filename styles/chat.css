@@ -157,7 +157,7 @@ a.inline-check.paf-check-text > i { display: none; }
    - отмена: ссылка.
    Порядок правил важен: вариант -> размер -> шаг; веса селекторов внутри каждой группы одинаковые. Вкладка листа (.tab.automato) и окна (.paf-dialog) не задеты. */
 .chat-message :is(.pf2e-automato, .paf-damage-box, .paf-area-box, .paf-recharge-box, .paf-summon-box, .paf-maneuver-box, .paf-card-actions) button,
-.chat-message .chat-card button:is([data-action=spell-variant], [data-action=spell-template], [data-action=spell-save], [data-action^=spell-attack], [data-action=spell-damage], [data-action=spell-counteract]) {
+.chat-message .chat-card button:is([data-action=spell-variant], [data-action=spell-template], [data-action=spell-save], [data-action^=spell-attack], [data-action=spell-damage], [data-action=spell-counteract], [data-action=consume]) {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: auto; height: 28px; min-height: 0; margin: 0; padding: 0 10px;
   font: 600 13px/1.2 Roboto, system-ui, sans-serif; text-align: center; white-space: nowrap; text-transform: none;
   color: #5e0000; background: #fffdf9; border: 1px solid #5e0000; border-radius: 3px; box-shadow: none; cursor: pointer;
@@ -167,18 +167,18 @@ a.inline-check.paf-check-text > i { display: none; }
 .chat-message :is(.pf2e-automato, .paf-damage-box, .paf-area-box, .paf-recharge-box, .paf-summon-box, .paf-maneuver-box, .paf-card-actions) button:hover:not(:disabled, [aria-disabled="true"]),
 .chat-message .chat-card button:is([data-action=spell-variant], [data-action^=spell-attack-]):hover:not(:disabled) { color: #5e0000; background: #f3e6e1; border-color: #7a1414; box-shadow: none; }
 .chat-message :is(.pf2e-automato, .paf-damage-box, .paf-area-box, .paf-recharge-box, .paf-summon-box, .paf-maneuver-box, .paf-card-actions) button:focus-visible,
-.chat-message .chat-card button[data-action^=spell-]:focus-visible { outline: 2px solid #171f69; outline-offset: 2px; }
+.chat-message .chat-card button:is([data-action^=spell-], [data-action=consume]):focus-visible { outline: 2px solid #171f69; outline-offset: 2px; }
 .chat-message :is(.pf2e-automato, .paf-damage-box, .paf-area-box, .paf-recharge-box, .paf-summon-box, .paf-maneuver-box, .paf-card-actions) button:disabled { opacity: .5; cursor: not-allowed; }
 /* скрытая кнопка шага остаётся скрытой при display:flex выше */
 .chat-message :is(.pf2e-automato, .paf-damage-box, .paf-area-box, .paf-recharge-box, .paf-summon-box, .paf-maneuver-box, .paf-card-actions, .chat-card) [hidden] { display: none !important; }
 
 /* размер: кнопки-действия — во всю строку, от 36px, длинная подпись переносится; кнопки строк целей и «Ввести СЛ» остаются 28px */
 .chat-message :is(.paf-damage-box, .paf-area-box, .paf-recharge-box, .paf-summon-box, .paf-maneuver-box, .paf-bd-actions, .paf-card-actions, .paf-bulk, .paf-note, .spell-button) > button,
-.chat-message .chat-card button:is([data-action=spell-variant], [data-action=spell-template], [data-action=spell-save], [data-action=spell-damage], [data-action=spell-counteract]) {
+.chat-message .chat-card button:is([data-action=spell-variant], [data-action=spell-template], [data-action=spell-save], [data-action=spell-damage], [data-action=spell-counteract], [data-action=consume]) {
   display: flex; width: 100%; min-height: 36px; height: auto; padding: 6px 10px; white-space: normal;
 }
 .chat-message .pf2e-automato .paf-note > button { margin: 6px 0 0; }
-.chat-message .chat-card button:is([data-action=spell-variant], [data-action=spell-template], [data-action=spell-save], [data-action=spell-damage], [data-action=spell-counteract]) { margin: 0 0 6px; }
+.chat-message .chat-card button:is([data-action=spell-variant], [data-action=spell-template], [data-action=spell-save], [data-action=spell-damage], [data-action=spell-counteract], [data-action=consume]) { margin: 0 0 6px; }
 .chat-message .chat-card .spell-attack-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 0 6px; }   /* «Атака» — шаг во всю строку, две со штрафом — пополам под ней */
 .chat-message .chat-card .spell-attack-buttons button { width: 100%; min-height: 36px; margin: 0 0 6px; }
 .chat-message :is(.paf-damage-box, .paf-area-box, .paf-recharge-box, .paf-summon-box, .paf-maneuver-box, .pf2e-automato .paf-bulk) { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5em, 1fr)); gap: 6px; margin-top: 8px; }
@@ -194,7 +194,7 @@ a.inline-check.paf-check-text > i { display: none; }
 .chat-message .pf2e-automato:not(:has(.paf-damage-box button:not([hidden]), > .spell-button > button:not([hidden]))) .paf-note > button:is([data-action=apply-use], [data-action=resume], [data-action=create-zone]),
 .chat-message .pf2e-automato:not(:has(.paf-damage-box button:not([hidden]), > .spell-button > button:not([hidden]), [data-action=apply-use], [data-action=resume], [data-action=create-zone])) button.paf-main,
 .chat-message .paf-card-actions:not(:has(> button:not(.paf-ghost) ~ button:not(.paf-ghost))) > button:not(.paf-ghost),
-.chat-message .chat-card button:is([data-action=spell-template], [data-action=spell-save], [data-action=spell-attack], [data-action=spell-damage], [data-action=spell-counteract]) {
+.chat-message .chat-card button:is([data-action=spell-template], [data-action=spell-save], [data-action=spell-attack], [data-action=spell-damage], [data-action=spell-counteract], [data-action=consume]) {
   grid-column: 1 / -1; color: #fff; background: #5e0000; border-color: #5e0000;
 }
 .chat-message :is(.paf-damage-box, .paf-area-box, .paf-summon-box, .paf-maneuver-box, .paf-bd-actions, .paf-card-actions) > button:only-of-type:not(.paf-quiet):hover:not(:disabled),
@@ -203,14 +203,14 @@ a.inline-check.paf-check-text > i { display: none; }
 .chat-message .pf2e-automato:not(:has(.paf-damage-box button:not([hidden]), > .spell-button > button:not([hidden]))) .paf-note > button:is([data-action=apply-use], [data-action=resume], [data-action=create-zone]):hover:not(:disabled),
 .chat-message .pf2e-automato:not(:has(.paf-damage-box button:not([hidden]), > .spell-button > button:not([hidden]), [data-action=apply-use], [data-action=resume], [data-action=create-zone])) button.paf-main:hover:not(:disabled),
 .chat-message .paf-card-actions:not(:has(> button:not(.paf-ghost) ~ button:not(.paf-ghost))) > button:not(.paf-ghost):hover:not(:disabled),
-.chat-message .chat-card button:is([data-action=spell-template], [data-action=spell-save], [data-action=spell-attack], [data-action=spell-damage], [data-action=spell-counteract]):hover:not(:disabled) {
+.chat-message .chat-card button:is([data-action=spell-template], [data-action=spell-save], [data-action=spell-attack], [data-action=spell-damage], [data-action=spell-counteract], [data-action=consume]):hover:not(:disabled) {
   color: #fff; background: #7a1414; border-color: #7a1414;
 }
 /* СЛ внутри кнопки спасброска pf2e — читаемая на заливке */
 .chat-message .chat-card button[data-action=spell-save] :is(span, [data-visibility]) { color: inherit; background: transparent; border-color: color-mix(in srgb, #fff 45%, transparent); }
 
 /* есть главная кнопка модуля — кнопки шагов pf2e на той же карточке уходят в «вариант»: двух заливок не бывает (селектор сильнее залитых выше) */
-.chat-message .message-content:has(.pf2e-automato button:is(.paf-main, [data-action=apply-use], [data-action=resume], [data-action=create-zone]), .paf-damage-box button:not([hidden])) .chat-card button:is([data-action=spell-template], [data-action=spell-save], [data-action=spell-attack], [data-action=spell-counteract]) { color: #5e0000; background: #fffdf9; border-color: #5e0000; }
+.chat-message .message-content:has(.pf2e-automato button:is(.paf-main, [data-action=apply-use], [data-action=resume], [data-action=create-zone]), .paf-damage-box button:not([hidden])) .chat-card button:is([data-action=spell-template], [data-action=spell-save], [data-action=spell-attack], [data-action=spell-counteract], [data-action=consume]) { color: #5e0000; background: #fffdf9; border-color: #5e0000; }
 
 /* отмена — ссылка */
 .chat-message .pf2e-automato button.paf-ghost { width: auto; height: auto; min-height: 24px; padding: 0 4px; font-weight: 400; color: #5b5048; background: transparent; border-color: transparent; }

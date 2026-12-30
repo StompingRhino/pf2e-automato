@@ -30,6 +30,7 @@
         "show": "Show in chat",
         "reroll": "Reroll (hero points: {n})",
         "broken": "Could not roll damage from the tab: use the button on the chat card.",
+        "stepBroken": "The tab couldn't press it — use the button on the chat card.",
         "strike": { "hit": "Attack {total} — hit", "crit": "Attack {total} — critical hit", "miss": "Attack {total} — miss", "attack": "Attack {total}", "on": "· target: {name}" },
         "upTo": "up to {n}",
         "deg": { "criticalFailure": "crit fail", "failure": "failure", "success": "success", "criticalSuccess": "crit success" },

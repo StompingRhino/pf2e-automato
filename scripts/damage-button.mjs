@@ -458,6 +458,7 @@ function bind(message, html) {
     const b = document.createElement("button");
     b.type = "button";
     b.textContent = label;
+    if (p) b.dataset.pafPersistent = "";   // накладывается сколько угодно раз — не шаг вкладки «Ход»
     b.addEventListener("click", (ev) => {
       ev.preventDefault();
       if (p) return void onPersistent(message, { formula: p.formula, damageType: p.damageType }, degreesOf(links));
@@ -496,16 +497,16 @@ const ATTACK_SEL = "button[data-action='spell-attack'], button[data-action='spel
 const hitOf = (m) => { const d = m.rolls?.[0]?.options?.degreeOfSuccess; const o = m.flags?.pf2e?.context?.outcome; return Number.isInteger(d) ? d >= 2 : o === "success" || o === "criticalSuccess"; };
 
 /** Чистая: что прятать на карточке заклинания с атакой. До попадания — урона нет; после броска урона (или после атаки по единственной цели) — атак нет. */
-export function attackStage({ attacks, hits, damages, multi }) {
-  return { hideDamage: hits === 0, hideAttack: damages > 0 || (attacks > 0 && !multi) };
+export function attackStage({ attacks, hits, damages, multi, unknown = 0 }) {
+  return { hideDamage: hits === 0 && !unknown, hideAttack: damages > 0 || (attacks > 0 && !multi) };
 }
 
 /** Чистая: цель заклинания допускает несколько существ («1 or 2 creatures», «up to 3», «2 существа»). */
 export const multiTarget = (text) => /(\d+)\s*(?:or|или|to|до|-|–)\s*\d+/i.test(String(text ?? "")) || (String(text ?? "").match(/\d+/g) ?? []).some((n) => Number(n) > 1);
 
 /** Броски этой карточки: после неё, тот же предмет (origin.uuid), до следующей карточки этого предмета. */
-function rollsOf(message) {
-  const uuid = message.flags?.pf2e?.origin?.uuid, all = game.messages.contents, i = all.findIndex((m) => m.id === message.id);
+export function rollsOf(message, all = game.messages.contents) {
+  const uuid = message.flags?.pf2e?.origin?.uuid, i = all.findIndex((m) => m.id === message.id);
   const out = { attacks: [], damages: [], any: 0 };
   if (!uuid || i < 0) return out;
   for (const m of all.slice(i + 1)) {
@@ -524,13 +525,15 @@ function attackOrder(message, html) {
   // «Spell Attack» pf2e бросил бы атаку против КБ: у заклинаний-манёвров бросок — кнопки манёвров модуля (builtin/maneuver.mjs), против Рефлекса/Стойкости
   if (maneuversOf(message.item).length) return void html.querySelectorAll(ATTACK_SEL).forEach((b) => { b.hidden = true; });
   const { attacks, damages } = rollsOf(message);
-  const st = attackStage({ attacks: attacks.length, hits: attacks.filter(hitOf).length, damages: damages.length, multi: multiTarget(message.item.system?.target?.value) });
+  // степень неизвестна (нет цели или КБ) — «Урон» не прячем, иначе он не появится никогда
+  const unknown = attacks.filter((m) => !Number.isInteger(m.rolls?.[0]?.options?.degreeOfSuccess)).length;
+  const st = attackStage({ unknown, attacks: attacks.length, hits: attacks.filter(hitOf).length, damages: damages.length, multi: multiTarget(message.item.system?.target?.value) });
   if (st.hideDamage) for (const b of html.querySelectorAll(SEL.spellDamage)) b.hidden = true;
   if (st.hideAttack) for (const b of html.querySelectorAll(ATTACK_SEL)) b.hidden = true;
 }
 
 /** Карточка использования предмета (не бросок): заклинание, эффект на себя, карточка действия / расходника. */
-const isCard = (m) => { const t = m.flags?.pf2e?.context?.type; return t === "spell-cast" || t === "self-effect" || (!t && !!m.item); };
+export const isCard = (m) => { const t = m.flags?.pf2e?.context?.type; return t === "spell-cast" || t === "self-effect" || (!t && !!m.item); };
 
 const coreOne = (f) => String(f ?? "").replace(/\[[^\]]*\]/g, "").replace(/[\s{}()]/g, "").toLowerCase();
 /** Чистая: части формулы ссылки урона без типов и скобок, как множество («{6d8[fire],2d6[cold]}» -> «2d6|6d8»). */

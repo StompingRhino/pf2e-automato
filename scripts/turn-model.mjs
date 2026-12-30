@@ -4,7 +4,8 @@
 import { MOD, DEGREES } from "./util.mjs";
 import { testPartial } from "./predicate.mjs";
 import { S } from "./settings.mjs";
-import { toolbeltMessageTargets, workbenchAutoDamage, EXTERNAL } from "./compat.mjs";
+import { toolbeltMessageTargets, workbenchAutoDamage, workbenchSpellDamage, EXTERNAL } from "./compat.mjs";
+import { isCard, rollsOf } from "./damage-button.mjs";
 import { combatOf } from "./builtin/lib.mjs";
 import { AUTO_DAMAGE, isLive, running } from "./builtin/strikes.mjs";
 import { buildViewModel, defaultEnv, stepText, shownSteps, condText, effectName } from "./chat.mjs";
@@ -17,6 +18,9 @@ import { challengeSteps, resolveFormula } from "./rules.mjs";
 import { damageMultiplier } from "./saves.mjs";
 
 const docOf = (uuid) => { try { return uuid ? fromUuidSync(uuid) : null; } catch { return null; } };
+export const logEl = (id) => [globalThis.ui?.chat?.element, globalThis.ui?.chat?.popout?.element].map((e) => e?.querySelector(`.message[data-message-id="${id}"]`)).find(Boolean) ?? null;
+/** Ход боя актёра сообщения в формате штампа act.turn (impulse-gate.turnKey; его модуль сюда не тянем) | null — не в бою. */
+export const turnKeyOf = (message) => { const c = message.actor && combatOf(game.combats, message.actor); return c?.started ? `${c.id}:${c.round}:${c.turn}` : null; };
 
 export const turnEnv = () => Object.assign(Object.create(defaultEnv()), {
   turnSince: S.get("turnSince"),
@@ -24,9 +28,10 @@ export const turnEnv = () => Object.assign(Object.create(defaultEnv()), {
   tbList: (message) => (S.get("useToolbeltTargetHelper") ? toolbeltMessageTargets(message) : null),
   currentCombat: () => game.combat?.id ?? null,
   feed: () => game.messages.contents,
-  // формат штампа act.turn (impulse-gate.turnKey; его модуль сюда не тянем)
-  turnKey: (message) => { const c = message.actor && combatOf(game.combats, message.actor); return c?.started ? `${c.id}:${c.round}:${c.turn}` : null; },
+  turnKey: turnKeyOf,
   workbench: () => workbenchAutoDamage(),
+  workbenchSpell: (message) => workbenchSpellDamage(message),
+  steps: (message) => { const root = logEl(message.id); return root ? stepsOf(root) : null; },   // null — карточки нет в логе
   // враждебен ли адресат автору (как applyOps: по disposition токенов) | null — токена нет
   hostile: (use, key) => {
     const author = docOf(use.token), target = docOf(use.targets?.find((t) => t.key === key)?.uuid);
@@ -389,10 +394,23 @@ function strikeLine(message, state, env, mark = (s) => s) {
   return name ? `${text} ${env.t("turn.tab.strike.on", { name: mark(name) })}` : text;
 }
 
+/** Своя атака заклинанием, пока урон по ней не брошен (кнопки урона — у карточки сотворения) -> как strikeState | null. */
+function spellAttackState(message, user, env) {
+  if (!isAttack(message) || !user || user.isGM || message.author?.id !== user.id || !env.turnSince) return null;
+  if (message.item?.type !== "spell" || message.rolls?.[0]?.options?.damaging || isHeld(message) || isCancelled(message)) return null;
+  if ((message.timestamp ?? 0) < env.turnSince) return null;
+  const turn = message.flags[MOD]?.act?.turn, now = env.turnKey(message);
+  if (turn ? turn !== now : now || laterAttack(message, env)) return null;
+  const feed = env.feed(), uuid = message.flags.pf2e.origin?.uuid, at = feed.findIndex((m) => m.id === message.id);
+  if (feed.slice(at + 1).some((m) => m.flags?.pf2e?.context?.type === "damage-roll" && m.flags.pf2e.origin?.uuid === uuid)) return null;
+  const outcome = env.metagame.results && !message.blind ? message.flags.pf2e.context.outcome ?? null : null;
+  return { outcome, miss: outcome === "failure" || outcome === "criticalFailure", damaged: false, auto: false };
+}
+
 /** Строка итога своего промаха (задачи по нему нет, кнопки урона на карточке остаются) | null. */
 export function strikeResult(message, user, env = null) {
   env ??= turnEnv();
-  const state = strikeState(message, user, env);
+  const state = strikeState(message, user, env) ?? spellAttackState(message, user, env);
   return state?.miss && !state.auto ? { degree: state.outcome, text: strikeLine(message, state, env) } : null;
 }
 
@@ -420,6 +438,107 @@ export function strikeCardOpen(card, user, env) {
   return !!item && !!actor && env.feed().some((m) => isAttack(m) && attacker(m) === actor && attackItem(m) === item && strikeTasks(m, user, env).length > 0);
 }
 
+// ---- свой ход: карточки с шагами (заклинания, импульсы, действия, расходники) ----
+
+const SEL = EXTERNAL.selectors;
+const CONSUME = `.card-buttons ${SEL.consume}`;
+/** Кнопки шагов на карточке: по этому списку их прячут (cardCss) и нажимают. Порядок кнопок и «одна в один момент» держит сама карточка. */
+export const CARD_STEPS = [
+  "[data-paf-choose-actions]", CONSUME, SEL.spellTemplate, ".paf-area-box button", SEL.spellAttack, SEL.spellDamage,
+  ".paf-damage-box button:not([data-paf-persistent])", ".paf-maneuver-box button",
+  ".pf2e-automato button[data-action='apply-use']", ".pf2e-automato button[data-action='apply-derived']"
+];
+const CARD_CONTENT = /data-action="(?:spell-(?:attack|damage|template)|consume)|data-damage-roll|data-effect-area|@Damage\[|@Template\[/;
+
+const hasSteps = (m) => {
+  const f = m?.flags?.[MOD], use = f?.use;
+  return CARD_CONTENT.test(String(m?.content ?? "")) || !!f?.castTargets || !!use?.rule?.onUse?.apply?.length || !!use?.state?.derived?.pending?.length;
+};
+
+/** Карточка использования, за которой вкладка следит: есть кнопки шагов или чего-то ждать (спасброски целей). */
+export function isStepCard(m) {
+  return (hasSteps(m) || !!m?.flags?.[MOD]?.use?.rule?.onUse?.challenge) && !isStrikeCard(m) && isCard(m);
+}
+
+/** Карточки, уже лежавшие в логе при загрузке клиента (turn-tab.ready): вне боя они не задачи — иначе «Использовать» держалась бы между сессиями. */
+export const stale = new Set();
+/** Позже карточки был бой (штамп хода на любом сообщении): карточка без штампа, созданная до него, после боя не открывается. */
+function fought(message, env) {
+  const feed = env.feed(), i = feed.findIndex((m) => m.id === message.id);
+  return i >= 0 && feed.slice(i + 1).some((m) => m.flags?.[MOD]?.act || m.flags?.[MOD]?.turnAt);
+}
+
+/** Скрытие на карточке и ссылка на вкладку (она видна, только пока есть что нажимать). Кладётся в <style> — список один. */
+export function cardCss() {
+  const rest = CARD_STEPS.filter((s) => s !== CONSUME), live = ":not([hidden]):not([hidden] *):not(:disabled)";
+  const card = ".chat-message .paf-turn-card", unused = `${card}:not(.paf-turn-consumed)`;
+  return [
+    `${card} :is(${rest.join(", ")}), ${unused} ${CONSUME} { display: none !important; }`,
+    `${card} .paf-turn-link { display: none !important; }`,
+    `${card}:has(:is(${rest.join(", ")})${live}) .paf-turn-link, ${unused}:has(${CONSUME}${live}) .paf-turn-link { display: block !important; }`
+  ].join("\n");
+}
+
+/** Доступные сейчас кнопки шагов карточки в порядке DOM: скрытые её логикой (hidden) и выключенные не в счёт. */
+export function stepsOf(root) {
+  return [...root.querySelectorAll(CARD_STEPS.join(", "))].filter((b) => !b.disabled && !b.closest("[hidden]")).map((b) => {
+    const sel = CARD_STEPS.find((s) => b.matches(s));
+    return { sel, n: [...root.querySelectorAll(sel)].indexOf(b), action: b.dataset.action ?? null, label: b.textContent.replace(/\s+/g, " ").trim() };
+  });
+}
+
+/** Расходник этой карточки уже использован: позже неё — чат расходования (без кнопки и без context) или сотворение из свитка/жезла. */
+export function consumed(message, env) {
+  const feed = env.feed(), i = feed.findIndex((m) => m.id === message.id);
+  if (i < 0 || !String(message.content ?? "").includes('data-action="consume"')) return false;
+  const uuid = message.flags.pf2e?.origin?.uuid, spell = message.item?.system?.spell?._id;
+  const rolls = !!message.item?.system?.damage;
+  return feed.slice(i + 1).some((m) => {
+    const pf = m.flags?.pf2e;
+    if (attacker(m) !== attacker(message)) return false;
+    // свиток/жезл: новая карточка несёт uuid заклинания, а не расходника
+    if (spell && pf?.context?.type === "spell-cast" && pf.casting?.embeddedSpell?._id === spell) return true;
+    // расход pf2e — бросок (у расходника с уроном/лечением) или голый текст; репост @Check и повторная карточка — разметка
+    return pf?.origin?.uuid === uuid && !pf.context?.type && (m.rolls?.length ? rolls : !String(m.content ?? "").includes("<"));
+  });
+}
+
+function laterCard(message, user, env) {
+  const feed = env.feed(), i = feed.findIndex((m) => m.id === message.id);
+  return i >= 0 && feed.slice(i + 1).some((m) => m.author?.id === user.id && attacker(m) === attacker(message) && isStepCard(m));
+}
+
+/** Свои кнопки шагов этой карточки — дело вкладки (на карточке скрыты). После первого урона, смены хода, сбоя — нет. */
+export function cardOpen(message, user, env) {
+  if (!user || user.isGM || message?.author?.id !== user.id || !env.turnSince || !isStepCard(message)) return false;
+  const f = message.flags?.[MOD];
+  if (f?.use?.state?.yielded || f?.damaged || broken.has(message.id) || isHeld(message) || isCounterGate(message) || (message.timestamp ?? 0) < env.turnSince) return false;
+  const turn = f?.act?.turn ?? f?.turnAt, now = env.turnKey(message);
+  // в бою — до смены хода (после боя не открывается снова); вне боя — до следующей карточки того же актёра
+  if (turn ? turn !== now : now || stale.has(message.id) || laterCard(message, user, env) || fought(message, env)) return false;
+  return !rollsOf(message, env.feed()).damages.length && !env.workbenchSpell?.(message);
+}
+
+/** save — карточка глазами saveCard (или null): из неё ожидание итогов по целям — то же, что читает placeUnder. */
+function cardTasks(message, user, env, save) {
+  if (!cardOpen(message, user, env)) return [];
+  const all = env.steps?.(message) ?? null;
+  const steps = all && (consumed(message, env) ? all.filter((s) => s.sel !== CONSUME) : all);
+  const ch = save && !save.ck && env.mode("challenge") !== "off" ? save.vm.challenge : null;
+  const waiting = ch?.rows.length && !ch.resolved ? ch.rows.map((r) => {
+    const doc = docOf(save.use.targets?.find((t) => t.key === r.key)?.uuid);
+    return { name: doc ? seenName(doc, !user.isGM) : r.name, label: r.label, degree: r.degree };
+  }) : [];
+  if (!waiting.length && (steps ? !steps.length : !hasSteps(message))) return [];
+  const attack = rollsOf(message, env.feed()).attacks.at(-1), state = attack && spellAttackState(attack, user, env);
+  return [{
+    id: `${message.id}:card`, type: "card", messageId: message.id, reaction: false, at: message.timestamp ?? 0,
+    actorUuid: attacker(message), actorName: message.actor?.name, title: message.item?.name ?? "",
+    steps, waiting, line: state ? strikeLine(attack, state, env, (s) => `<b>${esc(s)}</b>`) : null,
+    rerollId: state ? attack.id : null, reroll: state ? rerollPoints(attack) : 0
+  }];
+}
+
 /**
  * Атака, урон по которой брошен сообщением message | null. attackOf — из events.mjs: его передаёт main (статический импорт замкнул бы цикл через chat.mjs). Занятые атаки помнит флаг damaged (он переживает
  * объединение урона Toolbelt), поэтому прежние броски урона и отмеченные атаки в ленту не идут.
@@ -440,17 +559,18 @@ export function damagedAttack(feed, message, attackOf) {
 export function analyze(message, user, env = null) {
   const none = { tasks: [], card: null, covered: false };
   try {
-    if (!user || user.isGM || !(message?.flags?.[MOD] || isAttack(message))) return none;
+    if (!user || user.isGM || !(message?.flags?.[MOD] || isAttack(message) || isStepCard(message))) return none;
     env ??= turnEnv();
     if (!env.turnSince) return none;
     if (isAttack(message)) return { ...none, tasks: strikeTasks(message, user, env) };
     const card = saveCard(message, user, env);
     if (!card) {
       // карточка уже не задача (бой кончился, прошлая сессия), но записанные итоги остаются — кнопка Toolbelt по ним лишняя
-      const use = message.flags[MOD].use, own = (use?.targets ?? []).filter((t) => env.isOwner(t.key, use, user));
-      return { ...none, tasks: hintTask(message, user, env), covered: !!own.length && own.every((t) => !!use.state?.challenge?.results?.[t.key]) };
+      const use = message.flags?.[MOD]?.use, own = (use?.targets ?? []).filter((t) => env.isOwner(t.key, use, user));
+      return { ...none, tasks: [...hintTask(message, user, env), ...cardTasks(message, user, env, null)], covered: !!own.length && own.every((t) => !!use.state?.challenge?.results?.[t.key]) };
     }
     const tasks = saveTasks(message, user, env, card), keys = new Set(tasks.flatMap((t) => t.keys));
+    tasks.push(...cardTasks(message, user, env, card));
     // ведёт модуль: задача, удержанный бросок, записанный итог или бросок самого модуля за NPC
     const { use } = card, mode = env.mode("challenge");
     const led = (r) => !r.waiting || keys.has(r.key) || !env.isOwner(r.key, use, user) || !!env.rollHeld?.(message, r.key)
@@ -483,14 +603,14 @@ export function collectTasks(messages, user, env = null, picked = null) {
   env ??= turnEnv();
   const tasks = [], others = [];
   for (const m of messages) {
-    if (!m.flags?.[MOD] && !isAttack(m)) continue;
+    if (!m.flags?.[MOD] && !isAttack(m) && !isStepCard(m)) continue;
     const { tasks: own, card } = analyze(m, user, env);
     tasks.push(...own);
     if (!card) continue;
     try { others.push(...othersOf(m, card, user, env)); } catch (e) { console.error(`${MOD} | turn others`, e); }
   }
-  const rank = (t) => (t.reaction ? 0 : t.type === "strike" ? 2 : 1);
-  tasks.sort((a, b) => rank(a) - rank(b) || (a.type === "strike" ? b.at - a.at : a.at - b.at));
+  const rank = (t) => (t.reaction ? 0 : t.type === "strike" || t.type === "card" ? 2 : 1);
+  tasks.sort((a, b) => rank(a) - rank(b) || (rank(a) === 2 ? b.at - a.at : a.at - b.at));
   const named = new Set(tasks.map((t) => t.actorUuid)).size > 1;
   const i = Math.max(0, tasks.findIndex((t) => t.id === picked));
   const [now = null] = tasks.splice(i, 1);

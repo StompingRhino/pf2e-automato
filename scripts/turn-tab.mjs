@@ -5,7 +5,9 @@ import { rollTask } from "./chat.mjs";
 import { decide } from "./reaction-hint.mjs";
 import { parseMarker, rollOfRow } from "./saves.mjs";
 import { toolbeltMessageTargets } from "./compat.mjs";
-import { collectTasks, tasksOf, turnEnv, rolledKeys, ownResultKey, resultLine, tbRowOf, tbBroken, strikeState, strikeResult, strikeCardOpen, damagedAttack, rerollPoints, isAttack, isStrikeCard, broken, STRIKE_BUTTONS } from "./turn-model.mjs";
+import { isCard } from "./damage-button.mjs";
+import { collectTasks, tasksOf, turnEnv, rolledKeys, ownResultKey, resultLine, tbRowOf, tbBroken, strikeState, strikeResult, strikeCardOpen, damagedAttack, rerollPoints, isAttack, isStrikeCard, broken, STRIKE_BUTTONS,
+  cardOpen, cardCss, consumed, isStepCard, logEl, turnKeyOf, CARD_STEPS, stale } from "./turn-model.mjs";
 
 export const TAB = "pafTurn";
 const busy = new Set();   // id задач, чьё действие ещё идёт
@@ -47,16 +49,18 @@ function context() {
     now.broken = tbBroken.has(now.messageId);
   }
   if (now?.type === "strike") Object.assign(now, { isStrike: true, off: busy.has(now.id), single: now.buttons.length === 1, inLog: !!logEl(now.messageId), rerollLabel: now.reroll ? L("turn.tab.reroll", { n: now.reroll }) : null });
-  if (now && !now.isStrike) Object.assign(now, { isSave: now.type === "save", off: noGm || busy.has(now.id), single: now.choices?.length === 1, choices: now.choices?.map((c) => ({ arg: c.arg, label: now.choices.length === 1 ? L(`turn.tab.verb.${now.verb}`) : c.name })) });
+  if (now?.type === "card") Object.assign(now, { isCard: true, off: busy.has(now.id), inLog: !!now.steps, rerollLabel: now.reroll ? L("turn.tab.reroll", { n: now.reroll }) : null,
+    steps: (now.steps ?? []).map((s, _i, list) => ({ label: s.label, arg: stepArg(s), single: list.length === 1 })) });
+  if (now && !now.isStrike && !now.isCard) Object.assign(now, { isSave: now.type === "save", off: noGm || busy.has(now.id), single: now.choices?.length === 1, choices: now.choices?.map((c) => ({ arg: c.arg, label: now.choices.length === 1 ? L(`turn.tab.verb.${now.verb}`) : c.name })) });
   // «Кто — что»: имя выделяем
   const waiting = others.map((s) => { const i = s.indexOf(" — "); return i < 0 ? { who: s } : { who: s.slice(0, i), what: s.slice(i) }; });
-  return { noGm, now, later, waiting, named, empty: !now && !others.length, result: resultContext(env) };
+  return { noGm, now, later, waiting, named, empty: !now && !others.length, result: resultContext(env, now) };
 }
 
 /** Строка своего итога и переброс по ней. */
-function resultContext(env) {
+function resultContext(env, now) {
   const message = last && game.messages.get(last.messageId);
-  if (!message) return null;
+  if (!message || (!last.key && now?.rerollId === message.id)) return null;   // эту атаку уже показывает задача карточки — вторая кнопка переброса не нужна
   const line = last.key ? resultLine(message, last.key, env) : strikeResult(message, game.user, env);
   if (!line) return null;
   let n = 0;
@@ -70,7 +74,58 @@ function resultContext(env) {
   return { ...line, rerollLabel: n ? L("turn.tab.reroll", { n }) : null, off: busy.has("result") };
 }
 
-const logEl = (id) => [ui.chat?.element, ui.chat?.popout?.element].map((e) => e?.querySelector(`.message[data-message-id="${id}"]`)).find(Boolean) ?? null;
+const stepArg = (s) => `${CARD_STEPS.indexOf(s.sel)}:${s.n}`;
+
+const openWindows = () => [...(foundry.applications?.instances?.values() ?? []), ...Object.values(globalThis.ui?.windows ?? {})];
+// настоящие диалоги (окно числа действий, окна бросков pf2e), не постоянные приложения ядра и не листы
+const isDialog = (w) => /Dialog/.test(w?.constructor?.name ?? "") && (w.rendered ?? true);
+
+/** Лог рисуется раньше ready: «старые» карточки (были в логе при загрузке) отмечаются при первом же рендере. */
+let staleReady = false;
+const markStale = () => { if (staleReady) return; staleReady = true; for (const m of game.messages?.contents ?? []) stale.add(m.id); };
+
+const empty = new Set();   // карточки, нажатие по которым один раз прошло впустую
+
+/** Нажать кнопку шага на карточке в логе и ждать следа. Предупреждение (законный отказ) или окно без следа — отмена, задача остаётся.
+ *  Сбой (кнопки возвращаются на карточку): кнопки нет или два нажатия подряд без следа, окна и предупреждения. */
+export async function press(task, step, ev = {}) {
+  if (pressing) return;   // одно нажатие за раз: подмена warn/error и pressing — общие
+  const message = game.messages.get(task.messageId);
+  const button = step && logEl(message.id)?.querySelectorAll(step.sel)[step.n];
+  if (button && (button.dataset.action ?? null) === step.action) {
+    let seen = false, refused = false;
+    // законный отказ (нет цели, не хватает зарядов, check-hook) виден только по предупреждению
+    const notes = ui.notifications, original = ["warn", "error"].map((k) => [k, notes[k]]);
+    for (const [k, fn] of original) notes[k] = (...args) => { refused = true; return fn?.apply(notes, args); };
+    const before = new Set(openWindows());
+    let result;
+    const done = () => { result = true; };
+    const hooks = Object.entries({
+      createChatMessage: (m) => { if (m.isAuthor) done(); },
+      updateChatMessage: (m) => { if (m.id === message.id) done(); },
+      createRegion: (r) => { if (r.flags?.pf2e?.messageId === message.id) done(); }
+    }).map(([name, fn]) => [name, Hooks.on(name, fn)]);
+    pressing = message.id;
+    try {
+      const { altKey, shiftKey, ctrlKey, metaKey } = ev;   // обход Alt и пр. работают и из вкладки
+      button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, altKey, shiftKey, ctrlKey, metaKey }));
+      // не меньше 500 мс: pf2e молча глотает клики по кнопкам карточек чаще этого
+      for (let idle = 0; ; ) {
+        await new Promise((r) => setTimeout(r, 500));
+        if (result) break;
+        if (openWindows().some((w) => !before.has(w)) || globalThis.canvas?.regions?.preview?.children?.length) { seen = true; idle = 0; }
+        else if ((idle += 500) >= (seen || refused ? 5000 : 15_000)) break;
+      }
+      await marking;
+    } finally { pressing = null; for (const [name, id] of hooks) Hooks.off(name, id); for (const [k, fn] of original) notes[k] = fn; }
+    // любое открытое окно (в т. ч. открытое до нажатия окно числа действий) — не сбой
+    if (result || refused || seen || openWindows().some(isDialog)) return void empty.delete(message.id);
+    if (!empty.delete(message.id)) return void empty.add(message.id);
+  }
+  broken.add(message.id);
+  ui.notifications.warn(L("turn.tab.stepBroken"));
+  redraw(message);
+}
 
 /** Кнопка selector в строке цели key у Toolbelt (в root или в логе) | null. */
 function tbLink(message, key, selector, root = logEl(message.id)) {
@@ -108,14 +163,20 @@ export async function damage(task, outcome) {
 
 /** Бросок урона автора отмечает свою атаку (и у ведущего: урон по атаке игрока тоже закрывает задачу). */
 async function markDamaged(message) {
-  const own = pressing && game.messages.get(pressing);
-  const attack = own && own.flags.pf2e.origin?.uuid === message.flags.pf2e.origin?.uuid ? own : damagedAttack(game.messages.contents, message, attackOf);
-  if (attack && !attack.author?.isGM && attack.canUserModify(game.user, "update") && !attack.flags[MOD]?.damaged) await attack.setFlag(MOD, "damaged", true);
+  const uuid = message.flags.pf2e.origin?.uuid, own = pressing && game.messages.get(pressing);
+  const mine = own && own.flags.pf2e.origin?.uuid === uuid ? own : null;
+  const attack = mine && isAttack(mine) ? mine : damagedAttack(game.messages.contents, message, attackOf);
+  // карточка сотворения тоже: отметка переживает объединение урона Toolbelt
+  const card = mine && !isAttack(mine) ? mine : uuid && game.messages.contents.findLast((m) => m.author?.id === message.author?.id && m.flags?.pf2e?.origin?.uuid === uuid && isStepCard(m));
+  for (const m of [attack, card]) if (m && !m.author?.isGM && m.canUserModify(game.user, "update") && !m.flags?.[MOD]?.damaged) await m.setFlag(MOD, "damaged", true);
 }
 
 async function reroll(id) {
-  const message = game.messages.get(id);
-  if (rerollPoints(message)) await game.pf2e.Check.rerollFromMessage(message, { resource: "hero-points" });
+  const message = game.messages.get(id), key = `reroll:${id}`;   // одна атака — один переброс, откуда бы ни нажали
+  if (busy.has(key) || !rerollPoints(message)) return;
+  busy.add(key);
+  try { await game.pf2e.Check.rerollFromMessage(message, { resource: "hero-points" }); }
+  finally { busy.delete(key); }
 }
 
 async function rerollResult() {
@@ -157,7 +218,7 @@ function showInLog(id) {
   ui.chat.element?.querySelector(`.message[data-message-id="${id}"]`)?.scrollIntoView({ block: "center" });
 }
 
-async function act(target) {
+async function act(target, ev) {
   const { turn, id, arg } = target.dataset;
   if (turn === "log") return showInLog(id);
   if (turn === "pick") { picked = id; return void ui[TAB].render(); }
@@ -179,7 +240,8 @@ async function act(target) {
       const res = await roll(task);
       if (res?.ok === false && res.reason !== "no-gm") ui.notifications.warn(L("chat.failed", { reason: res.error ?? res.reason }));
     } else if (turn === "damage") await damage(task, arg);
-    else if (turn === "reroll") await reroll(task.messageId);
+    else if (turn === "reroll") await reroll(task.rerollId ?? task.messageId);
+    else if (turn === "step") { const step = task.steps?.find((s) => stepArg(s) === arg); if (step) await press(task, step, ev); }   // шага уже нет — не сбой, вкладка перерисуется
     else await decide(game.messages.get(task.messageId), turn, arg);
   } catch (e) {
     console.error(`${MOD} | turn ${turn}`, e);
@@ -201,6 +263,7 @@ export function movedLink() {
 export function onRender(message, html, env = null) {
   const root = html instanceof HTMLElement ? html : html?.[0];
   if (!root || !game.user || game.user.isGM) return;
+  markStale();
   const tasks = tasksOf(message, game.user, env);
   if (tasks[0]?.type === "hint") {
     const box = root.querySelector(".paf-card-actions");
@@ -217,8 +280,18 @@ export function onRender(message, html, env = null) {
       if (buttons.length && (tasks.length || !isAttack(message))) buttons.at(-1).parentElement.after(movedLink());
     }
   }
+  if (message.author?.id === game.user.id && isStepCard(message)) {
+    env ??= turnEnv();
+    const content = root.querySelector(".message-content");
+    if (content && cardOpen(message, game.user, env)) {
+      content.classList.add("paf-turn-card");
+      if (consumed(message, env)) content.classList.add("paf-turn-consumed");
+      const card = content.querySelector(".chat-card");
+      if (card) card.after(movedLink()); else content.append(movedLink());
+    }
+  }
   const marker = message.isAuthor && parseMarker(message.flags?.pf2e?.context?.options);
-  if (tasks.length || marker) muted.add(message.id);
+  if (tasks.some((t) => t.type !== "card") || marker) muted.add(message.id);   // свою карточку не глушим
   if (muted.has(message.id)) root.classList.add("paf-turn-task");
 }
 
@@ -239,10 +312,20 @@ function rerenderStrikes(actorUuid = null) {
   for (const m of game.messages.contents) if ((isAttack(m) || isStrikeCard(m)) && (!actorUuid || m.actor?.uuid === actorUuid)) redraw(m);
 }
 
+/** Карточки, где в логе стоит скрытие (предмет могли удалить с листа), и те, где ему пора появиться. except — изменённую карточку ядро рисует само. */
+function rerenderCards(actorUuid = null, except = null) {
+  const env = turnEnv();
+  const hidden = new Set([ui.chat?.element, ui.chat?.popout?.element].flatMap((e) => [...(e?.querySelectorAll?.(".message-content.paf-turn-card") ?? [])])
+    .map((el) => el.closest("[data-message-id]")?.dataset.messageId));
+  for (const m of game.messages.contents) {
+    if (m.id !== except && (hidden.has(m.id) || (m.author?.id === game.user.id && (!actorUuid || m.actor?.uuid === actorUuid) && cardOpen(m, game.user, env)))) redraw(m);
+  }
+}
+
 let attackOf = null;   // events.attackOf
 export function init(deps) {
   attackOf = deps.attackOf;
-  Hooks.on("pf2e-automato.turnSince", () => { rerender(); rerenderStrikes(); ui[TAB]?.render(); });
+  Hooks.on("pf2e-automato.turnSince", () => { rerender(); rerenderStrikes(); rerenderCards(); ui[TAB]?.render(); });
   const { HandlebarsApplicationMixin } = foundry.applications.api, { AbstractSidebarTab, Sidebar } = foundry.applications.sidebar;
   CONFIG.ui[TAB] = class TurnTab extends HandlebarsApplicationMixin(AbstractSidebarTab) {
     static tabName = TAB;
@@ -252,7 +335,7 @@ export function init(deps) {
     async _prepareContext() { return context(); }
     async _onRender(ctx, options) {
       await super._onRender(ctx, options);
-      this.element.onclick = (ev) => { const t = ev.target.closest("[data-turn]"); if (t && !t.disabled) act(t).catch((e) => console.error(`${MOD} | turn`, e)); };
+      this.element.onclick = (ev) => { const t = ev.target.closest("[data-turn]"); if (t && !t.disabled) act(t, ev).catch((e) => console.error(`${MOD} | turn`, e)); };
       badge();
     }
   };
@@ -277,12 +360,21 @@ export function ready() {
     if (m.isAuthor && m.flags?.pf2e?.context?.type === "damage-roll") marking = markDamaged(m).catch((e) => console.error(`${MOD} | turn damaged`, e));
   });
   if (game.user.isGM) return;
+  const style = document.createElement("style");
+  style.textContent = cardCss();
+  document.head?.append(style);
+  // штамп хода на свою карточку: act есть не у всех (расходники), а начало хода клиент игрока не знает
+  Hooks.on("preCreateChatMessage", (m) => { const turn = isCard(m) && turnKeyOf(m); if (turn) m.updateSource({ [`flags.${MOD}.turnAt`]: turn }); });
+  markStale();
+  for (const h of ["createChatMessage", "updateChatMessage", "deleteChatMessage"]) {
+    Hooks.on(h, (m) => { if (m.actor?.uuid) rerenderCards(m.actor.uuid, h === "updateChatMessage" ? m.id : null); });
+  }
   const strikes = (m) => { if (["attack-roll", "damage-roll"].includes(m.flags?.pf2e?.context?.type)) rerenderStrikes(m.actor?.uuid); };
   for (const h of ["createChatMessage", "updateChatMessage", "deleteChatMessage"]) Hooks.on(h, strikes);
   for (const c of game.combats) if (c.started) started.add(c.id);
   const refresh = foundry.utils.debounce(() => ui[TAB]?.render(), 100);
   for (const h of ["createChatMessage", "deleteChatMessage", "updateActor", "userConnected", "changeSidebarTab"]) Hooks.on(h, refresh);
-  Hooks.on("renderChatMessageHTML", (m) => { if (isAttack(m)) refresh(); });   // атака появилась в логе — «Урон» вместо «Показать в чате»
+  Hooks.on("renderChatMessageHTML", (m) => { if (isAttack(m) || (m.author?.id === game.user.id && isStepCard(m))) refresh(); });   // сообщение появилось в логе — кнопки вместо «Показать в чате»
   Hooks.on("createChatMessage", (m) => { if (isAttack(m) && strikeResult(m, game.user)) last = { messageId: m.id, key: null, seen: shown }; });
   Hooks.on("updateChatMessage", (m, ch) => {
     const keys = rolledKeys(ch);
@@ -291,14 +383,14 @@ export function ready() {
     refresh();
   });
   Hooks.on("updateCombat", (c, ch) => {
-    if ("turn" in ch || "round" in ch) { last = null; rerenderStrikes(); }
+    if ("turn" in ch || "round" in ch) { last = null; rerenderStrikes(); rerenderCards(); }
     // сама вкладка открывается только при начале боя и только в раскрытой панели
     if (c.started && !started.has(c.id)) { started.add(c.id); if (ui.sidebar.expanded) ui.sidebar.changeTab(TAB, "primary"); }
     refresh();
   });
-  Hooks.on("deleteCombat", (c) => { rerender((use) => use.at?.combat === c.id); rerenderStrikes(); refresh(); });
+  Hooks.on("deleteCombat", (c) => { rerender((use) => use.at?.combat === c.id); rerenderStrikes(); rerenderCards(); refresh(); });
   // актёр вошёл в бой или вышел из него: его атаки без штампа хода меняют состояние
-  for (const h of ["createCombatant", "deleteCombatant"]) Hooks.on(h, (c) => { rerenderStrikes(c.actor?.uuid); refresh(); });
+  for (const h of ["createCombatant", "deleteCombatant"]) Hooks.on(h, (c) => { rerenderStrikes(c.actor?.uuid); rerenderCards(c.actor?.uuid); refresh(); });
   Hooks.on("pf2e-automato.strikesDone", () => { rerenderStrikes(); refresh(); });
   ui[TAB]?.render();
 }

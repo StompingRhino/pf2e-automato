@@ -60,6 +60,7 @@ test("attackStage: до попадания урона нет; после уро�
   assert.deepEqual(attackStage({ attacks: 1, hits: 0, damages: 0, multi: false }), { hideDamage: true, hideAttack: true });
   assert.deepEqual(attackStage({ attacks: 1, hits: 1, damages: 0, multi: true }), { hideDamage: false, hideAttack: false });
   assert.deepEqual(attackStage({ attacks: 2, hits: 1, damages: 1, multi: true }), { hideDamage: false, hideAttack: true });
+  assert.equal(attackStage({ attacks: 1, hits: 0, damages: 0, multi: false, unknown: 1 }).hideDamage, false);   // цель или КБ неизвестны
   assert.equal(multiTarget("1 or 2 creatures"), true);
   assert.equal(multiTarget("1 или 2 существа"), true);
   assert.equal(multiTarget("1 creature"), false);

@@ -121,7 +121,9 @@ export const EXTERNAL = {
     revertDamage: "[data-action=revertDamage]",
     statements: "span.statements",
     strikeDamage: "button[data-action='strike-damage']",
-    blastDamage: "button[data-action='elemental-blast-damage']"
+    blastDamage: "button[data-action='elemental-blast-damage']",
+    spellAttack: "button[data-action^='spell-attack']",
+    consume: "button[data-action='consume']"
   },
   flags: {   // пути для updateSource/update (с префиксом flags.) и для объекта flags (без него — flagKeys)
     tbSkip: "flags.pf2e-toolbelt.targetHelper.skip",
@@ -186,7 +188,22 @@ export function workbenchAutoDamage(kind = "Strike") {
   const id = EXTERNAL.flags.wbNoAutoDamage.scope;
   try {
     if (!globalThis.game?.modules?.get(id)?.active) return false;
-    return ["all", "players"].includes(game.settings.get(id, "autoRollDamageAllow")) && !!game.settings.get(id, `autoRollDamageFor${kind}`);
+    const own = game.settings.get(id, `autoRollDamageFor${kind}`);
+    return ["all", "players"].includes(game.settings.get(id, "autoRollDamageAllow")) && !!own && own !== "no";
+  } catch { return false; }
+}
+
+/** Workbench сам бросит урон по этой карточке заклинания (его условия, клиент игрока). parseInt, как у него: «1 to 3» — целое время. */
+export function workbenchSpellDamage(message) {
+  const id = EXTERNAL.flags.wbNoAutoDamage.scope, item = message?.item, s = item?.system;
+  try {
+    if (!globalThis.game?.modules?.get(id)?.active || item?.type !== "spell" || !message.flags?.pf2e?.casting) return false;
+    if (!["all", "players"].includes(game.settings.get(id, "autoRollDamageAllow"))) return false;
+    if (!Number.isInteger(parseInt(s.time?.value ?? "")) || !Object.keys(s.damage ?? {}).length) return false;
+    const attack = !!item.traits?.has("attack"), save = !!s.defense?.save;
+    if (attack) return !save && !!game.settings.get(id, "autoRollDamageForSpellAttack");
+    const v = game.settings.get(id, "autoRollDamageForSpellWhenNotAnAttack");
+    return v === "anySpell" || v === (save ? "saveSpell" : "nonSaveSpell");
   } catch { return false; }
 }
 
