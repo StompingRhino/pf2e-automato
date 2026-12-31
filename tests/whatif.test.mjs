@@ -415,3 +415,101 @@ test("подсказка про поворот — только на квадр�
     assert.match(await note(false), /aim$/);
   } finally { scene.grid.isSquare = true; }
 });
+
+/* ---------- 1б: шансы ---------- */
+
+const wait = () => new Promise((r) => setTimeout(r, 40));
+let oddsMode = "vague", rolled = [], gate = null;
+/** Цель со спасброском: бросок идёт в обёрнутый Check.roll, как у pf2e. */
+const saver = (id, extra = {}, opts) => mkToken(id, mkActor(id, "opposition", {
+  getActiveTokens: () => [],
+  getStatistic: () => ({ check: { roll: async (p) => {
+    rolled.push({ id, p });
+    await gate;
+    return game.pf2e.Check.roll({ totalModifier: 10 }, { options: new Set(p.extraRollOptions), dc: p.dc, skipDialog: p.skipDialog, createMessage: p.createMessage });
+  } } }),
+  ...extra
+}), opts);
+const saveSpell = (isOwner = true) => Object.assign(mkSpell({ defense: { save: { statistic: "reflex", basic: true } } }), {
+  actor: Object.assign(actor, { isOwner }), spellcasting: { statistic: { dc: { value: 21 } } }
+});
+const chancesOf = async (tokens, { spell = saveSpell(), isGM = true, during } = {}) => {
+  sceneTokens.push(...tokens);
+  texts.length = 0; rolled = [];
+  game.user.isGM = isGM;
+  const get = game.settings.get;
+  game.settings.get = (mod, key) => (key === "whatif.odds" ? oddsMode : get(mod, key));
+  try {
+    const p = run(spell, casting([]));
+    await (during ? during() : wait());
+    const seen = [...texts];
+    canvas.regions._cancelPlacement();
+    await p;
+    await wait();
+    return seen;
+  } finally { sceneTokens.length = 0; game.user.isGM = true; game.settings.get = get; }
+};
+const real = [];
+
+test("шансы: без обёртки Check.roll проба не зовётся", async () => {
+  await chancesOf([saver("e")]);
+  assert.equal(rolled.length, 0);
+});
+
+test("шансы: проба без диалога и сообщения, настоящего броска нет; три режима и свои", async () => {
+  game.pf2e = { Check: { roll: async () => { real.push(1); } } };
+  (await import("../scripts/builtin/check-hook.mjs")).install();
+  const foe = () => saver("e"), pc = () => saver("pc", { hasPlayerOwner: true, alliance: "party" }, { x: 300 });
+  const percents = (t) => t.filter((x) => x.endsWith("%"));
+
+  oddsMode = "vague";
+  let seen = await chancesOf([foe()], { isGM: false });
+  assert.ok(seen.includes("save"));
+  assert.ok(seen.some((t) => t === "likely" || t === "either"));
+  assert.deepEqual(percents(seen), []);
+  assert.equal(rolled[0].p.skipDialog, true);
+  assert.equal(rolled[0].p.createMessage, false);
+  assert.equal(rolled[0].p.dc.value, 21);
+  assert.ok(rolled[0].p.extraRollOptions.includes("damaging-effect"));
+  assert.ok(percents(await chancesOf([foe()])).length, "ведущий видит числа");
+
+  oddsMode = "mark";
+  seen = await chancesOf([foe(), pc()], { isGM: false });
+  assert.deepEqual(rolled.map((r) => r.id), ["pc"]);
+  assert.ok(percents(seen).length, "по своим — точные");
+  assert.equal(seen.filter((t) => t === "save").length >= 1, true);
+
+  oddsMode = "exact";
+  assert.ok(percents(await chancesOf([foe()], { isGM: false })).length);
+  assert.equal(real.length, 0);
+});
+
+test("шансы: невидимому — ни отметки, ни пробы; чужое заклинание — только отметки", async () => {
+  oddsMode = "vague";
+  assert.deepEqual(await chancesOf([saver("h", {}, { visible: false })], { isGM: false }), []);
+  assert.equal(rolled.length, 0);
+  assert.deepEqual(await chancesOf([saver("e")], { spell: saveSpell(false) }), ["hit"]);
+  assert.equal(rolled.length, 0);
+});
+
+test("шансы: иммунитет врага игроку не выдаётся — полоса как у всех; ведущему — отметка без шансов", async () => {
+  oddsMode = "vague";
+  const imm = () => saver("e", { items: [{ type: "effect", system: { context: { origin: { actor: actor.uuid } } }, flags: { "pf2e-automato": { immunity: { slug: "s" } } } }] });
+  const spell = () => Object.assign(saveSpell(), { flags: { "pf2e-automato": { rule: { v: 1, onUse: { targets: "area", challenge: { statistic: "reflex", dc: { source: "spell" }, basic: true, immunity: { slug: "s", duration: { value: 1, unit: "days" } }, byDegree: {} } } } } } });
+  assert.ok((await chancesOf([imm()], { spell: spell(), isGM: false })).includes("save"));
+  assert.deepEqual(await chancesOf([imm()], { spell: spell() }), ["hit"]);
+});
+
+test("шансы: ответ пробы после конца прицеливания отброшен, следующая не идёт", async () => {
+  let open;
+  gate = new Promise((r) => { open = r; });
+  try {
+    const seen = await chancesOf([saver("a"), saver("b", {}, { x: 300 })]);
+    assert.ok(!seen.includes("save"));
+    const before = texts.length;
+    open();
+    await wait();
+    assert.equal(texts.length, before);
+    assert.equal(rolled.length, 1);
+  } finally { gate = null; }
+});

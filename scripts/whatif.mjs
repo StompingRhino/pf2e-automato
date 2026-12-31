@@ -1,6 +1,8 @@
-// «А что, если?»: отметки на задетых при любом размещении области с предметом-источником и прицеливание заклинанием до траты ячейки.
-import { L, MOD } from "./util.mjs";
+// «А что, если?»: отметки и шансы спасброска на задетых при любом размещении области с предметом-источником и прицеливание заклинанием до траты ячейки.
+import { L, MOD, DEGREES } from "./util.mjs";
 import * as rules from "./rules.mjs";
+import { S } from "./settings.mjs";
+import * as checkHook from "./builtin/check-hook.mjs";
 
 // PF2e (Areas of Effect): эманация, конус и линия исходят от создателя и его не задевают (эманация — «если не сказано иное»); взрыв/цилиндр задевают всех внутри, в т.ч. автора.
 const SELF_EXCLUDED_SHAPES = new Set(["emanation", "cone", "line"]);
@@ -52,18 +54,90 @@ function farOf(doc, token) {
 /* ---------- отметки на холсте ---------- */
 
 const INK = 0x2a2420, PAPER = 0xf8f4f1, EDGE = 0xbaa991, ERROR = 0x8c1c1c;   // DESIGN.md: ink, parchment, border, error
+const MUTED = 0x5b5048, SHEET = 0xfffdf9, DEGREE_COLORS = [0xb00000, 0xb33a00, 0x1f3fbf, 0x1d6b1d];   // ink-muted, paper, степени
+const BAR = 130;
+
+const textOf = (text, size, fill, weight = "600") => new foundry.canvas.containers.PreciseText(text, new PIXI.TextStyle({ fontFamily: "Roboto, sans-serif", fontSize: size, fontWeight: weight, fill }));
 
 /** Плашка: центр снизу в (x, y), размер на экране не зависит от масштаба карты. */
 function plate(text, x, y, red) {
   const box = new PIXI.Container();
-  const label = new foundry.canvas.containers.PreciseText(text, new PIXI.TextStyle({ fontFamily: "Roboto, sans-serif", fontSize: 13, fontWeight: "600", fill: red ? PAPER : INK }));
+  const label = textOf(text, 13, red ? PAPER : INK);
   const w = label.width + 12, h = label.height + 4;
   const bg = new PIXI.Graphics().lineStyle(1, red ? PAPER : EDGE).beginFill(red ? ERROR : PAPER, 0.95).drawRoundedRect(-w / 2, -h, w, h, 3).endFill();
   label.position.set(-label.width / 2, -h + 2);
   box.addChild(bg, label);
   box.position.set(x, y);
   box.scale.set(1 / (canvas.stage.scale.x || 1));
+  box.w = w; box.h = h;
   return box;
+}
+
+/** Плашка шансов (вариант В): чей бросок, самая вероятная степень, размытая полоса, при точных — проценты. Начало координат — как у plate. */
+function oddsPlate(v) {
+  const name = (d) => game.i18n.localize(`PF2E.Check.Result.Degree.Check.${DEGREES[d]}`);
+  const [a, b] = v.words.map(name);
+  const who = textOf(L("whatif.save"), 11, MUTED, "400");
+  const main = textOf(b ? L("whatif.either", { a, b: b.toLocaleLowerCase() }) : L("whatif.likely", { a: a.toLocaleLowerCase() }), 13, INK);
+  const nums = (v.percents ?? []).map((n, d) => n && textOf(n, 12, DEGREE_COLORS[d])).filter(Boolean);
+  const ends = v.percents ? [] : ["criticalFailure", "criticalSuccess"].map((d) => textOf(L(`turn.tab.deg.${d}`), 10, MUTED, "400"));   // без чисел полосу поясняют её концы
+  const row = nums.reduce((sum, t) => sum + t.width + 8, -8);
+  const w = Math.max(BAR, who.width, main.width, row) + 12;
+  const h = who.height + main.height + 10 + ((nums[0] ?? ends[0])?.height ?? 0) + 8;
+  const bg = new PIXI.Graphics().lineStyle(1, EDGE).beginFill(SHEET, 0.95).drawRoundedRect(-w / 2, -h, w, h, 4).endFill().lineStyle(0);
+  let y = -h + 3;
+  who.position.set(-who.width / 2, y); y += who.height;
+  main.position.set(-main.width / 2, y); y += main.height + 2;
+  v.stripe.forEach((color, i) => bg.beginFill(color).drawRect(-BAR / 2 + i, y, 1.5, 8).endFill());
+  y += 10;
+  let x = -row / 2;
+  for (const t of nums) { t.position.set(x, y); x += t.width + 8; }
+  if (ends.length) { ends[0].position.set(-BAR / 2, y); ends[1].position.set(BAR / 2 - ends[1].width, y); }
+  const box = new PIXI.Container();
+  box.addChild(bg, who, main, ...nums, ...ends);
+  box.w = w; box.h = h;
+  return box;
+}
+
+const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+/** Место плашки: над своей отметкой, занято — под токеном, дальше стопкой вверх. */
+function seat(box, o, lift, taken) {
+  const k = 1 / (canvas.stage.scale.x || 1), w = box.w * k, h = box.h * k, over = o.center.y - o.h / 2 - lift;
+  const rect = (bottom) => ({ x: o.center.x - w / 2, y: bottom - h, w, h });
+  const spot = [over, o.center.y + o.h / 2 + h, over - h, over - 2 * h, over - 3 * h].map(rect).find((r) => !taken.some((t) => overlaps(r, t))) ?? rect(over);
+  taken.push(spot);
+  box.position.set(o.center.x, spot.y + h);
+}
+
+/**
+ * Проба спасброска под этой областью: (токен) => вид плашки | null («испытание не к нему» и режим «только отметка» — тоже null).
+ * null вместо функции — спасброска нет. item — заклинание в круге сотворения (прицеливание) или предмет карточки.
+ */
+async function prober({ item, message, use, onUse, origin, caster }) {
+  if (onUse?.check) return null;   // бросает автор, не цели
+  const [{ saveCheck, rolledItem, resolveDC, challengeApplies }, { hasImmunity }, { opposed }, { odds, view }] =
+    await Promise.all([import("./saves.mjs"), import("./checks.mjs"), import("./apply.mjs"), import("./odds-model.mjs")]);
+  const thrown = message ? await rolledItem(message, use ?? { item: { uuid: origin } }) ?? item : item;
+  const save = thrown?.system?.defense?.save;
+  const challenge = onUse?.challenge ?? (save?.statistic && { statistic: save.statistic, basic: save.basic, dc: { source: "spell" } });
+  if (!challenge) return null;
+  const author = lookup(caster.actor) ?? thrown?.actor, authorActor = author?.actor ?? author;
+  const dc = await resolveDC({ ...use, rule: { onUse: { challenge } } }, { item: thrown, actor: authorActor });
+  if (dc == null) return null;
+  const who = rules.challengeWho(challenge), side = lookup(caster.token)?.disposition ?? 1;
+  return async (token) => {
+    const actor = token.actor, exact = game.user.isGM || !!actor.hasPlayerOwner;
+    const setting = exact ? "exact" : S.get("whatif.odds");
+    if (setting === "mark") return null;
+    if (who && (who === "enemy") !== opposed(side, token.disposition ?? 0)) return null;
+    // «спасброска не будет» — только ведущему и по своим: пустая отметка у врага выдала бы игроку иммунитет или вид существа до траты ячейки
+    if (exact && ((challenge.immunity && hasImmunity(actor, challenge.immunity, authorActor?.uuid)) || !challengeApplies(challenge, actor, authorActor?.uuid))) return null;
+    const { stat, params } = saveCheck(actor, challenge, { dc, item: thrown, origin: authorActor, token });
+    if (!stat) return null;
+    // skipDialog и createMessage — на случай, если чья-то обёртка отдаст пробу в настоящий бросок
+    const data = await checkHook.probe((mark) => stat.check.roll({ ...params, extraRollOptions: [...params.extraRollOptions, mark], skipDialog: true, createMessage: false }));
+    return data && Number.isFinite(data.mod) && Number.isFinite(data.dc) ? view(odds(data), setting === "exact") : null;
+  };
 }
 
 function ring(o, red) {
@@ -73,16 +147,37 @@ function ring(o, red) {
 }
 
 /** Сеанс отметок одного размещения: свой контейнер поверх заливки области (слой controls), чистит только своё. token — uuid токена автора. */
-function session(data, token, hold) {
-  const pf = data.flags.pf2e, use = pf.messageId ? game.messages.get(pf.messageId)?.flags?.[MOD]?.use : null;
+function session(data, token, hold, item) {
+  const pf = data.flags.pf2e, message = pf.messageId ? game.messages.get(pf.messageId) : null, use = message?.flags?.[MOD]?.use;
   const onUse = use ? use.rule?.onUse : pf.origin?.uuid ? onUseOf({ origin: pf.origin }) : undefined;
   const caster = { token: token ?? use?.token, actor: use?.actor ?? pf.origin?.actor };
   const actor = lookup(caster.token)?.actor ?? lookup(caster.actor);
   const bad = harmful(lookup(pf.origin?.uuid), onUse);
-  const box = new PIXI.Container();
-  box.eventMode = "none";
-  canvas.controls.addChild(box);
+  const source = item ?? lookup(pf.origin?.uuid) ?? message?.item;
+  const chances = new Map(), wanted = [];   // id токена -> вид | null; отмеченные сейчас
+  let roller = null, busy = false, dead = false;
+  const box = new PIXI.Container(), farBox = new PIXI.Container();   // «Далеко» отдельно: она едет за курсором, остальное перерисовывать незачем
+  box.eventMode = farBox.eventMode = "none";
+  canvas.controls.addChild(box, farBox);
+  const cards = new Map();   // вид -> готовая плашка: текст дорог, а проб и движений много
+  const clear = (c) => { for (const x of c.removeChildren()) if (![...cards.values()].includes(x)) x.destroy({ children: true }); };
   let last = null, doc = null, timer = null;
+  // пробы по одной и после отметок; ответ закрытому сеансу отбрасывается
+  const pump = async () => {
+    if (busy || !source?.actor?.isOwner) return;
+    busy = true;
+    try {
+      const roll = await (roller ??= prober({ item: source, message, use, onUse, origin: pf.origin?.uuid, caster }));
+      for (let t; roll && !dead && (t = wanted.find((w) => !chances.has(w.id)));) {
+        chances.set(t.id, null);
+        const found = await roll(t).catch((e) => { console.warn(`${MOD} | whatif odds`, e); return null; });
+        if (dead) return;
+        if (found) { chances.set(t.id, found); draw(); }
+        await new Promise((r) => setTimeout(r));   // кадр курсору
+      }
+    } catch (e) { console.warn(`${MOD} | whatif odds`, e); }
+    finally { busy = false; }
+  };
   const draw = () => {
     try {
       hold?.();
@@ -91,13 +186,32 @@ function session(data, token, hold) {
         return { t, kind: kind === "ally" && !bad ? "hit" : kind };   // красное — только у вредящей области
       }).filter((m) => m.kind);
       const far = farOf(doc, caster.token);
-      const key = JSON.stringify([marks.map((m) => [m.t.id, m.kind, m.t.object.center]), far && [far.at.x, far.at.y], canvas.stage.scale.x]);
+      wanted.splice(0, wanted.length, ...marks.map((m) => m.t));
+      pump();
+      clear(farBox);
+      if (far) farBox.addChild(plate(L("whatif.far", far), far.at.x, far.at.y, true));
+      const key = JSON.stringify([marks.map((m) => [m.t.id, m.kind, m.t.object.center, !!chances.get(m.t.id)]), canvas.stage.scale.x]);
       if (key === last) return;
       last = key;
-      for (const c of box.removeChildren()) c.destroy({ children: true });
+      clear(box);
       for (const { t, kind } of marks) box.addChild(ring(t.object, kind === "ally"));   // сначала все кольца: плашку соседа они не перекрывают
-      for (const { t: { object: o }, kind } of marks) box.addChild(plate(L(`whatif.${kind}`), o.center.x, o.center.y - o.h / 2, kind === "ally"));
-      if (far) box.addChild(plate(L("whatif.far", far), far.at.x, far.at.y, true));
+      const k = 1 / (canvas.stage.scale.x || 1), taken = [], lifts = new Map();
+      for (const { t: { id, object: o }, kind } of marks) {
+        if (kind === "hit" && chances.get(id)) { lifts.set(id, 2 * k); continue; }   // шансы сами говорят, что задет
+        const mark = plate(L(`whatif.${kind}`), o.center.x, o.center.y - o.h / 2, kind === "ally"), h = mark.h * k;
+        box.addChild(mark);
+        lifts.set(id, h + 2 * k);
+        taken.push({ x: o.center.x - mark.w * k / 2, y: o.center.y - o.h / 2 - h, w: mark.w * k, h });
+      }
+      for (const { t } of [...marks].sort((a, b) => a.t.object.center.y - b.t.object.center.y)) {
+        const found = chances.get(t.id);
+        if (!found) continue;
+        const card = cards.get(found) ?? oddsPlate(found);
+        cards.set(found, card);
+        card.scale.set(k);
+        seat(card, t.object, lifts.get(t.id), taken);
+        box.addChild(card);
+      }
     } catch (e) { console.warn(`${MOD} | whatif marks`, e); }   // отметки не должны ломать размещение
   };
   // токены ходят и карта зумится, пока целятся; refreshToken сыплется по кадрам — перерисовка одна на тик
@@ -106,9 +220,10 @@ function session(data, token, hold) {
   return {
     update(document) { doc = document; draw(); },
     end() {
+      dead = true;
       for (const [name, id] of hooks) Hooks.off(name, id);
       clearTimeout(timer);
-      if (!box.destroyed) box.destroy({ children: true });
+      for (const c of [farBox, box, ...cards.values()]) if (!c.destroyed) c.destroy({ children: true });
     }
   };
 }
@@ -130,7 +245,7 @@ export function placeWrapped(orig, data, options = {}) {
   const placed = orig(data, opts);
   const doc = canvas.regions._placementContext?.preview?.document;
   if (!doc) return placed;
-  try { extra?.start?.(canvas.regions._placementContext); marks = session(data, extra?.token, extra?.hold); } catch (e) { console.warn(`${MOD} | whatif`, e); return placed; }
+  try { extra?.start?.(canvas.regions._placementContext); marks = session(data, extra?.token, extra?.hold, extra?.item); } catch (e) { console.warn(`${MOD} | whatif`, e); return placed; }
   marks.update(doc);   // сразу, не дожидаясь первого движения мыши
   return Promise.resolve(placed).finally(() => marks.end());
 }
@@ -139,6 +254,7 @@ export function placeWrapped(orig, data, options = {}) {
 export async function install() {
   const P = globalThis.CONFIG?.Canvas?.layers?.regions?.layerClass?.prototype;
   if (installed || !P?.placeRegion) return;
+  checkHook.install();   // пробе шансов нужна обёртка Check.roll, даже если запреты-подписчики выключены
   try {
     ({ areaFarFor: farFor } = await import("./zone.mjs"));   // лениво: zone тянет весь конвейер
     if (game.modules.get("lib-wrapper")?.active && globalThis.libWrapper) {
@@ -238,7 +354,7 @@ export async function aim(actor, spell, opts, cast, fallback) {
       if (far) { ui.notifications.warn(L("zone.areaFar", far)); return false; }
     };
   };
-  const extra = next = { used: false, token: token.uuid, start, options: {
+  const extra = next = { used: false, token: token.uuid, item: variant, start, options: {
     createOptions: { pf2eAutomato: true },   // дальность уже проверена при клике (use.mjs onPreCreateRegion)
     preCommit: async ([doc]) => {   // ядро ждёт после клика и до создания региона
       release();

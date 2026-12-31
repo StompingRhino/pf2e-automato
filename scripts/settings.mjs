@@ -46,7 +46,7 @@ export async function splitModes() {
 // Подвкладки раздела модуля в окне настроек; порядок ключей — порядок строк. Чего нет в списке — в «Прочее».
 export const TABS = {
   rolls: ["mode.challenge", "mode.apply", "mode.damage", "mode.damageGate", "mode.links", "challenge.messageMode"],
-  use: ["mode.target", "mode.actions", "mode.limits", "mode.computed", "summon.packs"],
+  use: ["mode.target", "mode.actions", "mode.limits", "mode.computed", "whatif.odds", "summon.packs"],
   effects: ["mode.effect", "mode.zone", "sustain.parse", "mode.frightened", "mode.sickened", "mode.healTime", "affliction.noteMode", "vision.marks", "formTokens"],
   reactions: ["mode.reaction", "reaction.showWindow", "mode.shieldBlock"],
   other: ["mode.macro", "yieldToAutomations", "resumeMinutes", "nexusTokens", "debug"]
@@ -107,6 +107,10 @@ export function init() {
   game.settings.register(MOD, "modesSplit", { scope: "world", config: false, type: Boolean, default: false });
   // вкладка «Ход»: с какого момента сообщения становятся задачами (пишет ведущий на первом запуске); 0 — задач нет
   game.settings.register(MOD, "turnSince", { scope: "world", config: false, type: Number, default: 0, onChange: () => Hooks.callAll("pf2e-automato.turnSince") });
+  reg("whatif.odds", {
+    type: String, default: "vague",
+    choices: { exact: "PF2E_AUTOMATO.settings.whatif.odds.exact", vague: "PF2E_AUTOMATO.settings.whatif.odds.vague", mark: "PF2E_AUTOMATO.settings.whatif.odds.mark" }
+  });
   reg("sustain.parse", { type: Boolean, default: true });   // Sustain из чата pf2e засчитывается якорю автора
   reg("yieldToAutomations", { type: Boolean, default: true });
   reg("challenge.messageMode", {

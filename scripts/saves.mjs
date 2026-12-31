@@ -167,6 +167,24 @@ export async function allResolved(message) {
 
 /* ---------- бросок ---------- */
 
+/** Статистика и параметры спасброска — общие у броска (rollSave) и пробы «А что, если?» (whatif.mjs). Нет stat — бросать нечем. */
+export function saveCheck(actor, challenge, { dc, item, origin, token, options = [] }) {
+  let stat;
+  if (challenge.statistic === "flat") {
+    // у pf2e нет флэт-статистики на актёре; класс Statistic общий (pf2e.mjs:28716)
+    const Stat = actor.perception?.constructor;
+    stat = Stat && new Stat(actor, { label: "", slug: "flat", modifiers: [], check: { type: "flat-check" } });
+  } else stat = actor.getStatistic(challenge.statistic);
+  const params = {
+    dc: { value: dc }, origin: origin?.actor ?? origin, item: item ?? undefined, token: token ?? actor.getActiveTokens(true, true)[0] ?? undefined,
+    traits: challenge.traits ?? [],
+    extraRollOptions: [...options, ...(challenge.options ?? []), ...(challenge.basic ? ["damaging-effect"] : []),
+      // черты испытания — и в опции броска: pf2e проверяет incapacitation по опциям до того, как добавит params.traits (как инлайн-@Check)
+      ...(challenge.traits ?? []).flatMap((t) => [t, `item:trait:${t}`])]
+  };
+  return { stat, params };
+}
+
 /**
  * Бросок испытания за актёра цели. ctx: {message, tokenKey, token?, dc?, skipDialog?, messageMode?}.
  * Маркер в extraRollOptions: по нему acceptSavingThrow узнаёт бросок (и перебросы — pf2e копирует options).
@@ -179,28 +197,13 @@ export async function rollSave(actor, challenge, ctx = {}) {
   const dc = ctx.dc ?? await resolveDC(use);
   if (dc == null) { ui.notifications.warn(L("saves.dcUnknown")); return null; }
 
-  let stat;
-  if (challenge.statistic === "flat") {
-    // у pf2e нет флэт-статистики на актёре; класс Statistic общий (pf2e.mjs:28716)
-    const Stat = actor.perception?.constructor;
-    stat = Stat && new Stat(actor, { label: "", slug: "flat", modifiers: [], check: { type: "flat-check" } });
-  } else stat = actor.getStatistic(challenge.statistic);
-  if (!stat) { ui.notifications.warn(L("saves.noStatistic", { name: actor.name, stat: challenge.statistic })); return null; }
-
   const item = await rolledItem(message, use);
   const origin = (await safeUuid(use?.actor)) ?? item?.actor ?? undefined;
-  const token = ctx.token ?? actor.getActiveTokens(true, true)[0] ?? undefined;
-  const extraRollOptions = [...(tokenKey ? [marker(message.id, tokenKey)] : []), ...(challenge.options ?? []),
-    ...(challenge.basic ? ["damaging-effect"] : []),
-    // черты испытания — и в опции броска: pf2e проверяет incapacitation по опциям до того, как добавит params.traits (как инлайн-@Check)
-    ...(challenge.traits ?? []).flatMap((t) => [t, `item:trait:${t}`])];
+  const { stat, params } = saveCheck(actor, challenge, { dc, item, origin, token: ctx.token, options: tokenKey ? [marker(message.id, tokenKey)] : [] });
+  if (!stat) { ui.notifications.warn(L("saves.noStatistic", { name: actor.name, stat: challenge.statistic })); return null; }
 
   let rollMessage = null;
-  const params = {
-    dc: { value: dc }, origin: origin?.actor ?? origin, item: item ?? undefined, token, extraRollOptions,
-    traits: challenge.traits ?? [],
-    callback: (_roll, _outcome, msg) => { rollMessage = msg; }
-  };
+  params.callback = (_roll, _outcome, msg) => { rollMessage = msg; };
   if (ctx.skipDialog != null) params.skipDialog = ctx.skipDialog;
   if (ctx.messageMode) params.messageMode = ctx.messageMode;
   const roll = await stat.check.roll(params);

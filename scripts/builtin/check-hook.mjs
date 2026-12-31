@@ -10,7 +10,33 @@ export function subscribe(fn, label = null) {
   if (!subs.some((s) => s.fn === fn)) subs.push({ fn, label });
 }
 
+const PROBE = `${MOD}:probe-`;   // не три части через двоеточие: маркером испытания (saves.parseMarker) не читается
+const caught = new Map();   // метка пробы -> данные броска
+let seq = 0, leaked = false;   // leaked: проба прошла мимо обёртки и стала броском — больше не пробуем
+
+/**
+ * Холостой бросок: roll(mark) зовёт pf2e с mark в опциях, обёртка забирает слагаемые до подписчиков и отдаёт null.
+ * Без обёртки roll не зовётся вовсе — он бросил бы по-настоящему.
+ */
+export async function probe(roll) {
+  if (!installed || leaked) return null;
+  const mark = PROBE + ++seq;
+  try { if (await roll(mark) != null) leaked = true; return caught.get(mark) ?? null; }
+  finally { caught.delete(mark); }
+}
+
+function capture(mark, check, context) {
+  try {   // исключение не должно увести пробу в настоящий бросок
+    const options = new Set(context.options);
+    if (typeof context.mapIncreases === "number") options.add(`map:increases:${context.mapIncreases}`);
+    check.calculateTotal?.(options);
+    caught.set(mark, { mod: check.totalModifier, dc: context.dc?.value, adjustments: context.dosAdjustments ?? [], rollTwice: context.rollTwice, substitutions: context.substitutions ?? [], options });
+  } catch (e) { console.warn(`${MOD} | check-hook probe`, e); }
+}
+
 async function wrap(orig, check, context = {}, ...rest) {
+  const mark = [...(context.options ?? [])].find((o) => String(o).startsWith(PROBE));
+  if (mark) { capture(mark, check, context); return null; }
   for (const { fn } of [...subs]) {
     try { if (await fn(check, context) === false) return null; }
     catch (e) { console.warn(`${MOD} | check-hook`, e); }   // сбой подписчика не срывает бросок
