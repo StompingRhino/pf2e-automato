@@ -190,12 +190,13 @@ export const baseOptions = (opts) => opts.filter((o) => !/^(?:self|target)(?::|$
 /** По тому же отряду (troop.id) этим сообщением урона уже нанесено (не пропущено и не откачено) другой записью. */
 export const troopTaken = (done, troop, key) => !!troop && Object.entries(done ?? {}).some(([k, e]) => k !== key && e.troop === troop && !e.skipped && !e.reverted);
 
-/** Состояние старого нанесения: null — откатывать нечего (×0) или уже откатано; "alive" — откатать можно; "no-taken"/"gone" — откат не доказан, не наносим. */
+/** Состояние старого нанесения: null — откатывать нечего (×0, урон поглощён) или уже откатано; "alive" — откатать можно; "no-taken"/"gone" — откат не доказан, не наносим. */
 export function undoProof(entry, taken) {
   if (!(entry.mult > 0)) return null;
   if (!entry.taken) return "no-taken";
   if (!taken) return "gone";
-  return taken.flags?.pf2e?.appliedDamage?.isReverted ? null : "alive";
+  const applied = taken.flags?.pf2e?.appliedDamage;   // null — цель поглотила весь урон: ПЗ не менялись, откатывать нечего
+  return !applied || applied.isReverted ? null : "alive";
 }
 
 /** Текст строки результата для карточки урона: [ключ, значения]. */
@@ -347,9 +348,15 @@ async function tellChanged(dmg, use, changed, done) {
 }
 
 /** Откат нанесённого нами урона, как кнопка pf2e (pf2e.mjs ~56041): undoDamage, без кнопки отката в content, statements.reverted, isReverted. */
-async function undoTaken(taken) {
+export async function undoTaken(taken) {
   const applied = taken.flags.pf2e.appliedDamage, actor = await fromUuid(applied.uuid);
-  await actor?.undoDamage?.(applied);
+  if (actor?.undoDamage) {   // undoDamage не ждёт свой actor.update: без ожидания новый урон считается от ещё не возвращённых ПЗ — двойной урон
+    const update = actor.update;
+    let done;
+    actor.update = (...a) => (done = update.apply(actor, a));
+    try { await actor.undoDamage(applied); } finally { delete actor.update; }
+    await done;
+  }
   const el = document.createElement("div");
   el.innerHTML = taken.content;
   el.querySelector(EXTERNAL.selectors.revertDamage)?.remove();

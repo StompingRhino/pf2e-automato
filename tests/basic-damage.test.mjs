@@ -115,6 +115,7 @@ test("пересчёт без доказанного отката не нано�
   assert.equal(bd.undoProof({ mult: 1, taken: "t" }, null), "gone");
   assert.equal(bd.undoProof({ mult: 1, taken: "t" }, taken(false)), "alive");
   assert.equal(bd.undoProof({ mult: 1, taken: "t" }, taken(true)), null);
+  assert.equal(bd.undoProof({ mult: 1, taken: "t" }, { flags: { pf2e: { appliedDamage: null } } }), null);   // урон поглощён целиком
   assert.equal(bd.undoProof({ mult: 0, taken: null }, null), null);
 });
 
@@ -169,4 +170,15 @@ test("после отката pf2e отметки «нанесено» снят�
   assert.equal(pick(), 0);
   delete dmg.flags[MOD].basicDamage.done.tok.cleared;   // откат до появления отметки: устаревшие true кнопку не отнимают
   assert.equal(pick(), 1);
+});
+
+test("пересчёт ждёт возврата ПЗ: pf2e запускает actor.update в undoDamage и не дожидается", async () => {
+  class A { hp = 26; update(u) { return new Promise((r) => setTimeout(() => { this.hp = u.hp; r(); }, 5)); } async undoDamage(e) { this.update({ hp: this.hp + e.value }); } }
+  const actor = new A(), had = [globalThis.fromUuid, globalThis.document];
+  globalThis.fromUuid = async () => actor;
+  globalThis.document = { createElement: () => ({ querySelector: () => null }) };
+  try { await bd.undoTaken({ content: "", flags: { pf2e: { appliedDamage: { uuid: "x", value: 6 } } }, update: async () => {} }); }
+  finally { [globalThis.fromUuid, globalThis.document] = had; }
+  assert.equal(actor.hp, 32);
+  assert.equal(Object.hasOwn(actor, "update"), false);
 });
