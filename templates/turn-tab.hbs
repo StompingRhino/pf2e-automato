@@ -1,5 +1,5 @@
 <div class="paf-turn">
-  {{#if noGm}}<p class="paf-turn-warn"><i class="fa-solid fa-triangle-exclamation"></i> {{localize "PF2E_AUTOMATO.turn.tab.noGm"}}</p>{{/if}}
+  {{#if noGm}}<p class="paf-turn-plate paf-turn-warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i><span>{{localize "PF2E_AUTOMATO.turn.tab.noGm"}}</span></p>{{/if}}
   {{#if result}}
     <div role="status">
       <p class="paf-turn-k">{{localize "PF2E_AUTOMATO.turn.tab.resultTitle"}}</p>
@@ -33,7 +33,7 @@
         {{#if now.ticks}}<div class="paf-turn-ticks">{{#each now.ticks}}<span>{{this}}</span>{{/each}}</div>{{/if}}
         {{#if now.notes.[0].row}}<ul class="paf-turn-degrees">{{#each now.notes}}<li class="paf-{{degree}}"><span>{{label}}</span>{{#if full}}<div>{{text}}</div>{{else}}<b>{{text}}</b>{{/if}}</li>{{/each}}</ul>
         {{else}}{{#each now.notes}}<p class="paf-turn-meta paf-turn-note"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>{{label}}: <b>{{text}}</b></p>{{/each}}{{/if}}
-        {{#if now.broken}}<p class="paf-turn-warn">{{localize "PF2E_AUTOMATO.turn.tab.tbMissing"}}</p>
+        {{#if now.broken}}<p class="paf-turn-plate paf-turn-warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i><span>{{localize "PF2E_AUTOMATO.turn.tab.tbMissing"}}</span></p>
         {{else}}<button type="button" class="paf-turn-go" data-turn="roll" data-id="{{now.id}}" {{#if now.off}}disabled{{/if}}><i class="fa-solid fa-dice-d20" aria-hidden="true"></i> {{now.roll}}</button>{{/if}}
       {{else if now.isStrike}}
         <p class="paf-turn-meta">{{#if named}}<b>{{now.actorName}}</b> · {{/if}}{{{now.line}}}</p>
@@ -81,5 +81,5 @@
   {{#if waiting.length}}
     <p class="paf-turn-line{{#unless later.length}} paf-turn-foot{{/unless}}"><i class="fa-solid fa-hourglass" aria-hidden="true"></i><span>{{localize "PF2E_AUTOMATO.turn.tab.waiting"}}: {{#each waiting}}{{#unless @first}} · {{/unless}}<b>{{who}}</b>{{what}}{{/each}}</span></p>
   {{/if}}
-  {{#if empty}}<p class="paf-turn-meta">{{localize "PF2E_AUTOMATO.turn.tab.empty"}}</p>{{/if}}
+  {{#if empty}}<p class="paf-turn-plate"><i class="fa-solid fa-mug-hot" aria-hidden="true"></i><span>{{localize "PF2E_AUTOMATO.turn.tab.empty"}}</span></p>{{/if}}
 </div>

@@ -232,6 +232,10 @@ body.paf-turn-on #chat-notifications .message.paf-turn-task { display: none !imp
 .paf-turn b { font-weight: 500; color: var(--color-text-primary); }
 .paf-turn-meta { color: var(--paf-mute); font-size: 12.5px; }
 .paf-turn-warn { color: var(--color-level-warning, #c76a00); }
+.paf-turn .paf-turn-plate { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; padding: 9px 10px; font-size: 12.5px; color: color-mix(in srgb, currentColor 75%, transparent); background: color-mix(in srgb, currentColor 4%, transparent); border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 4px; }   /* простой текст вкладки — плашкой, как «Результат» */
+.paf-turn-plate i { flex: none; font-size: 15px; opacity: .55; }
+.paf-turn .paf-turn-plate.paf-turn-warn { --w: var(--color-level-warning, #c76a00); color: var(--color-text-primary); background: color-mix(in srgb, var(--w) 12%, transparent); border-color: color-mix(in srgb, var(--w) 45%, transparent); }
+.paf-turn-plate.paf-turn-warn i { color: var(--w); opacity: 1; }
 .paf-turn .paf-criticalSuccess { --dc: var(--paf-cs); }
 .paf-turn .paf-success { --dc: var(--paf-s); }
 .paf-turn .paf-failure { --dc: var(--paf-f); }
