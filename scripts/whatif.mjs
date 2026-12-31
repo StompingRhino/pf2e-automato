@@ -39,6 +39,17 @@ export function harmful(item, onUse) {
   }));
 }
 
+/** Заклинание одних лечит, других ранит (Излечение, Касание пустоты): есть ли у него или его вариантов лечение. */
+function heals(item) {
+  const own = item?.original ?? item;
+  return [item, own, ...Object.values(own?._source?.system?.overlays ?? {})].some((x) => Object.values(x?.system?.damage ?? {}).some((d) => [...(d?.kinds ?? [])].includes("healing")));
+}
+/** Эту цель оно не ранит: урон только жизненной или пустотной энергией, а цели он не вредит. */
+function spares(item, actor) {
+  const types = Object.values(item?.system?.damage ?? {}).filter((d) => [...(d?.kinds ?? [])].includes("damage")).map((d) => d.type);
+  return types.length > 0 && types.every((t) => ["vitality", "void"].includes(t) && (actor.modeOfBeing === "construct" || !actor.isAffectedBy(t)));
+}
+
 export function onUseOf(source) {
   try { return rules.resolveRule(source)?.rule?.onUse; } catch (e) { console.warn(`${MOD} | whatif rule`, e); }
 }
@@ -135,12 +146,14 @@ export async function prober({ item, message, use, onUse, origin, caster }) {
   const author = lookup(caster.actor) ?? thrown?.actor, authorActor = author?.actor ?? author;
   const dc = await resolveDC({ ...use, rule: { onUse: { challenge } } }, { item: thrown, actor: authorActor });
   if (dc == null) return null;
+  const healing = heals(thrown);
   const who = rules.challengeWho(challenge), side = lookup(caster.token)?.disposition ?? 1;
   return async (token) => {
     const actor = token.actor, exact = game.user.isGM || !!actor.hasPlayerOwner, mode = modeFor(actor);
     if (mode === "mark") return null;
     if (who && (who === "enemy") !== opposed(side, token.disposition ?? 0)) return null;
-    // «спасброска не будет» — только ведущему и по своим: пустая отметка у врага выдала бы игроку иммунитет или вид существа до траты ячейки
+    if (healing && (challenge.when ? !challengeApplies(challenge, actor, authorActor?.uuid) : spares(thrown, actor))) return null;   // его лечит: полоса спасброска врала бы любому
+    // в остальном «спасброска не будет» — только ведущему и по своим: пустая отметка у врага выдала бы игроку иммунитет или вид существа до траты ячейки
     if (exact && ((challenge.immunity && hasImmunity(actor, challenge.immunity, authorActor?.uuid)) || !challengeApplies(challenge, actor, authorActor?.uuid))) return null;
     const { stat, params } = saveCheck(actor, challenge, { dc, item: thrown, origin: authorActor, token });
     if (!stat) return null;

@@ -13,9 +13,16 @@ const strikeRef = (actor, id, n, find) => ({
   actor, n, key: `${actor.uuid}|strike|${id}|${n}`,
   strike() { const a = find(actor.system.actions ?? []); return a?.type === "strike" && a.ready && a.variants?.[n] ? a : null; }   // area-fire и auto-fire бросок создал бы карточку
 });
+/** Проверка есть только у вариантов (Касание пустоты: ранит или лечит) — берём такой вариант. Спасброски у вариантов разные (Жгучий рой) — не угадываем. */
+function withCheck(spell, castRank) {
+  const base = spell.loadVariant?.({ castRank }) ?? spell;
+  if (base.system.defense?.save || base.isAttack || !spell.overlays?.size) return base;
+  const saves = [...spell.overlays.keys()].map((id) => spell.loadVariant({ castRank, overlayIds: [id] })).filter((v) => v?.system.defense?.save && !v.system.area);
+  return new Set(saves.map((v) => v.system.defense.save.statistic)).size === 1 ? saves[0] : base;
+}
 const spellRef = (actor, entry, id, castRank) => ({
   actor, key: `${actor.uuid}|spell|${entry}|${id}|${castRank}`,
-  spell() { const s = actor.spellcasting?.collections?.get(entry)?.get(id); return s ? s.loadVariant?.({ castRank: castRank || s.rank }) ?? s : null; }
+  spell() { const s = actor.spellcasting?.collections?.get(entry)?.get(id); return s ? withCheck(s, castRank || s.rank) : null; }
 });
 
 /** Заклинание или Удар под курсором; null — не они или актёр чужой. */
@@ -48,12 +55,11 @@ let casterOptions = () => [];   // use.mjs тянет весь конвейер 
 /** Токен атакующего — тот же, что возьмёт pf2e (RollContext). */
 const sourceToken = (actor) => { const all = actor.getActiveTokens(true, true); return all.find((t) => t.object?.controlled) ?? all[0]; };
 
-function farOf(ref, src, doc) {
+function farOf(ref, src, doc, spell) {
   if (!src?.object) return null;
   const strike = ref.strike?.();
   if (strike?.item.isRanged) return farFrom(src.object.distanceTo(doc.object), strike.item.range?.max ?? 10);   // порог pf2e; за ним Удара нет на любой сетке
   if (strike) return farFor(ref.actor, strike.item, src.object, doc.object);
-  const spell = ref.spell?.();
   if (!spell || spell.system.area || !canvas.grid?.isSquare) return null;   // у области дальность — до её точки, а не до цели
   const max = itemRange(spell, casterOptions(ref.actor));
   return farFrom(src.object.distanceTo(doc.object, { reach: max }), max);
@@ -98,8 +104,8 @@ function start(ref, mine) {
   mine.plates = layer({
     actor: ref.actor,
     marks: () => {
-      const src = sourceToken(ref.actor);
-      return foes(ref).map((t) => { const far = farOf(ref, src, t); return { t, label: far && L("whatif.far", far), red: true }; });
+      const src = sourceToken(ref.actor), spell = ref.spell?.();   // один раз на перерисовку: вариант pf2e собирает новый предмет
+      return foes(ref).map((t) => { const far = farOf(ref, src, t, spell); return { t, label: far && L("whatif.far", far), red: true }; });
     },
     roller: () => rollerOf(ref)
   });

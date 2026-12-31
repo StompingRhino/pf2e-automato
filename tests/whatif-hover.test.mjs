@@ -247,6 +247,55 @@ test("заклинание со спасброском: бросает цель 
   await rest();
 });
 
+test("проверка только у вариантов: берём её; кого заклинание лечит — без полосы; разные спасброски не угадываем", async () => {
+  const being = (id, modeOfBeing, undead) => mkToken(id, 5, "opposition", {
+    modeOfBeing, isAffectedBy: (t) => (t === "void" ? !undead : t === "vitality" ? undead : true), getActiveTokens: () => [],
+    getStatistic: (stat) => ({ check: { roll: async (p) => { rolls.push(`${id} ${stat}`); return game.pf2e.Check.roll({ totalModifier: 5 }, { options: new Set(p.extraRollOptions), dc: p.dc }); } } })
+  });
+  const all = () => [being("man", "living", false), being("bones", "undead", true), being("golem", "construct", false)];
+  const dmg = (type, ...kinds) => ({ 0: { type, kinds: new Set(kinds) } }), save = (statistic) => ({ save: { statistic } });
+  const cast = async (id, base, variants) => {
+    const more = { rank: 1, actor: hero.actor, spellcasting: { statistic: { dc: { value: 18 } } } }, make = (sys) => Object.assign(mkSpell(sys, false), more), asked = [];
+    const spell = Object.assign(make(base), { overlays: new Map(Object.entries(variants)), _source: { system: { overlays: Object.fromEntries(Object.entries(variants).map(([k, system]) => [k, { system: { damage: Object.fromEntries(Object.entries(system.damage ?? {}).map(([n, d]) => [n, { ...d, kinds: [...d.kinds] }])) } }])) } } });
+    spell.loadVariant = ({ castRank, overlayIds }) => { if (!overlayIds) return null; asked.push(castRank); return Object.assign(make(variants[overlayIds[0]]), { original: spell }); };
+    hero.actor.spellcasting.collections.get("e").set(id, spell);
+    await show(tah(`spell|${enc(`e>3>${id}`)}`), all());
+    const got = rolls;
+    await rest();
+    return [got, asked];
+  };
+  const [touch, asked] = await cast("touch", {}, { hurt: { defense: save("fortitude"), damage: dmg("void", "damage") }, mend: { damage: dmg("untyped", "healing") } });
+  assert.deepEqual(touch, ["man fortitude"]);
+  assert.ok(asked.length && asked.every((r) => r === 3), "вариант — в круге сотворения");
+  assert.deepEqual((await cast("attune", {}, { mend: { damage: dmg("untyped", "healing") }, hurt: { defense: save("will"), damage: dmg("vitality", "damage") } }))[0], ["bones will"]);
+  assert.deepEqual((await cast("swarm", {}, { a: { defense: save("fortitude") }, b: { defense: save("reflex") } }))[0], []);
+  assert.deepEqual((await cast("army", {}, { a: { defense: save("reflex"), area: { type: "burst", value: 20 } } }))[0], [], "вариант с областью — не по цели");
+  assert.deepEqual((await cast("drain", { defense: save("fortitude"), damage: dmg("void", "damage") }, {}))[0], ["man fortitude", "bones fortitude", "golem fortitude"], "не лечит — вид существа игроку не выдаём");
+});
+
+test("правила из каталога: Излечение, Повреждение, Life's Fresh Bloom — полоса только у тех, кто бросает; общий путь с областью", async () => {
+  const { readFileSync } = await import("node:fs"), rules = await import("../scripts/rules.mjs"), { onUseOf, prober } = await import("../scripts/whatif.mjs");
+  rules.initCatalog([JSON.parse(readFileSync(new URL("../rules/catalog.json", import.meta.url), "utf8"))]);
+  const being = (id, mode, ...traits) => mkToken(id, 5, "opposition", {
+    modeOfBeing: mode, isAffectedBy: () => true, getActiveTokens: () => [], getSelfRollOptions: (as) => [`${as}:mode:${mode}`, ...traits.map((t) => `${as}:trait:${t}`)],
+    getStatistic: () => ({ check: { roll: async (p) => game.pf2e.Check.roll({ totalModifier: 5 }, { options: new Set(p.extraRollOptions), dc: p.dc }) } })
+  });
+  const all = [being("man", "living", "human"), being("bones", "undead", "undead"), being("fiend", "living", "nindoru", "fiend")];
+  // pf2e дописывает "damage" к любому урону заклинания со спасброском — и к чистому лечению
+  const who = async (id, type) => {
+    const uuid = `Compendium.pf2e.spells-srd.Item.${id}`;
+    const item = Object.assign(mkSpell({ defense: { save: { statistic: "fortitude" } }, damage: { 0: { type, kinds: new Set(["healing", "damage"]) } } }, false), { uuid, sourceId: uuid, _stats: { compendiumSource: uuid }, rank: 4, actor: hero.actor, spellcasting: { statistic: { dc: { value: 18 } } } });
+    const probe = await prober({ item, onUse: onUseOf(item), origin: uuid, caster: {} }), out = [];
+    for (const t of all) if (await probe(t)) out.push(t.id);
+    return out.join();
+  };
+  assert.equal(user.isGM, false);
+  assert.equal(await who("rfZpqmj0AIIdkVIs", "vitality"), "bones");
+  assert.equal(await who("wdA52JJnsuQWeyqz", "void"), "man,fiend");
+  assert.equal(await who("2TVc8NabmGpc092W", "untyped"), "bones,fiend");
+  rules.initCatalog([]);
+});
+
 test("ведущему — проценты", async () => {
   user.isGM = true;
   await show(AXE(0), [mkToken("a", 5)]);
