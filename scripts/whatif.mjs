@@ -1,4 +1,5 @@
 // «А что, если?»: отметки и шансы спасброска на задетых при любом размещении области с предметом-источником и прицеливание заклинанием до траты ячейки.
+// Плашки и пробы общие с наведением на заклинание или Удар (whatif-hover.mjs).
 import { L, MOD, DEGREES } from "./util.mjs";
 import * as rules from "./rules.mjs";
 import { S } from "./settings.mjs";
@@ -38,7 +39,7 @@ export function harmful(item, onUse) {
   }));
 }
 
-function onUseOf(source) {
+export function onUseOf(source) {
   try { return rules.resolveRule(source)?.rule?.onUse; } catch (e) { console.warn(`${MOD} | whatif rule`, e); }
 }
 const lookup = (uuid) => { try { return uuid ? fromUuidSync(uuid) : null; } catch { return null; } };
@@ -75,14 +76,15 @@ function plate(text, x, y, red) {
 
 /** Плашка шансов (вариант В): чей бросок, самая вероятная степень, размытая полоса, при точных — проценты. Начало координат — как у plate. */
 function oddsPlate(v) {
-  const name = (d) => game.i18n.localize(`PF2E.Check.Result.Degree.Check.${DEGREES[d]}`);
+  const name = (d) => game.i18n.localize(`PF2E.Check.Result.Degree.${v.attack ? "Attack" : "Check"}.${DEGREES[d]}`);
   const [a, b] = v.words.map(name);
-  const who = textOf(L("whatif.save"), 11, MUTED, "400");
+  const who = textOf(!v.attack ? L("whatif.save") : v.penalty ? L("whatif.attackMap", { n: v.penalty }) : L("whatif.attack"), 11, MUTED, "400");
   const main = textOf(b ? L("whatif.either", { a, b: b.toLocaleLowerCase() }) : L("whatif.likely", { a: a.toLocaleLowerCase() }), 13, INK);
   const nums = (v.percents ?? []).map((n, d) => n && textOf(n, 12, DEGREE_COLORS[d])).filter(Boolean);
-  const ends = v.percents ? [] : ["criticalFailure", "criticalSuccess"].map((d) => textOf(L(`turn.tab.deg.${d}`), 10, MUTED, "400"));   // без чисел полосу поясняют её концы
+  const ends = v.percents ? [] : (v.attack ? ["whatif.critMiss", "whatif.critHit"] : ["turn.tab.deg.criticalFailure", "turn.tab.deg.criticalSuccess"]).map((d) => textOf(L(d), 10, MUTED, "400"));   // без чисел полосу поясняют её концы
   const row = nums.reduce((sum, t) => sum + t.width + 8, -8);
-  const w = Math.max(BAR, who.width, main.width, row) + 12;
+  const span = Math.max(BAR, ends.reduce((sum, t) => sum + t.width + 10, -10));
+  const w = Math.max(span, who.width, main.width, row) + 12;
   const h = who.height + main.height + 10 + ((nums[0] ?? ends[0])?.height ?? 0) + 8;
   const bg = new PIXI.Graphics().lineStyle(1, EDGE).beginFill(SHEET, 0.95).drawRoundedRect(-w / 2, -h, w, h, 4).endFill().lineStyle(0);
   let y = -h + 3;
@@ -92,7 +94,7 @@ function oddsPlate(v) {
   y += 10;
   let x = -row / 2;
   for (const t of nums) { t.position.set(x, y); x += t.width + 8; }
-  if (ends.length) { ends[0].position.set(-BAR / 2, y); ends[1].position.set(BAR / 2 - ends[1].width, y); }
+  if (ends.length) { ends[0].position.set(-span / 2, y); ends[1].position.set(span / 2 - ends[1].width, y); }
   const box = new PIXI.Container();
   box.addChild(bg, who, main, ...nums, ...ends);
   box.w = w; box.h = h;
@@ -109,14 +111,23 @@ function seat(box, o, lift, taken) {
   box.position.set(o.center.x, spot.y + h);
 }
 
+/** Каким видеть бросок по этому актёру: ведущему и по персонажам игроков — точно, остальное решает настройка ведущего. */
+export const modeFor = (actor) => (game.user.isGM || actor.hasPlayerOwner ? "exact" : S.get("whatif.odds"));
+
+/** Вид плашки по холостому броску: roll(mark) зовёт pf2e. */
+export async function chance(roll, mode) {
+  const { odds, view } = await import("./odds-model.mjs"), data = await checkHook.probe(roll);
+  return data && Number.isFinite(data.mod) && Number.isFinite(data.dc) ? view(odds(data), mode === "exact") : null;
+}
+
 /**
- * Проба спасброска под этой областью: (токен) => вид плашки | null («испытание не к нему» и режим «только отметка» — тоже null).
+ * Проба спасброска от этого предмета: (токен) => вид плашки | null («испытание не к нему» и режим «только отметка» — тоже null).
  * null вместо функции — спасброска нет. item — заклинание в круге сотворения (прицеливание) или предмет карточки.
  */
-async function prober({ item, message, use, onUse, origin, caster }) {
+export async function prober({ item, message, use, onUse, origin, caster }) {
   if (onUse?.check) return null;   // бросает автор, не цели
-  const [{ saveCheck, rolledItem, resolveDC, challengeApplies }, { hasImmunity }, { opposed }, { odds, view }] =
-    await Promise.all([import("./saves.mjs"), import("./checks.mjs"), import("./apply.mjs"), import("./odds-model.mjs")]);
+  const [{ saveCheck, rolledItem, resolveDC, challengeApplies }, { hasImmunity }, { opposed }] =
+    await Promise.all([import("./saves.mjs"), import("./checks.mjs"), import("./apply.mjs")]);
   const thrown = message ? await rolledItem(message, use ?? { item: { uuid: origin } }) ?? item : item;
   const save = thrown?.system?.defense?.save;
   const challenge = onUse?.challenge ?? (save?.statistic && { statistic: save.statistic, basic: save.basic, dc: { source: "spell" } });
@@ -126,17 +137,15 @@ async function prober({ item, message, use, onUse, origin, caster }) {
   if (dc == null) return null;
   const who = rules.challengeWho(challenge), side = lookup(caster.token)?.disposition ?? 1;
   return async (token) => {
-    const actor = token.actor, exact = game.user.isGM || !!actor.hasPlayerOwner;
-    const setting = exact ? "exact" : S.get("whatif.odds");
-    if (setting === "mark") return null;
+    const actor = token.actor, exact = game.user.isGM || !!actor.hasPlayerOwner, mode = modeFor(actor);
+    if (mode === "mark") return null;
     if (who && (who === "enemy") !== opposed(side, token.disposition ?? 0)) return null;
     // «спасброска не будет» — только ведущему и по своим: пустая отметка у врага выдала бы игроку иммунитет или вид существа до траты ячейки
     if (exact && ((challenge.immunity && hasImmunity(actor, challenge.immunity, authorActor?.uuid)) || !challengeApplies(challenge, actor, authorActor?.uuid))) return null;
     const { stat, params } = saveCheck(actor, challenge, { dc, item: thrown, origin: authorActor, token });
     if (!stat) return null;
     // skipDialog и createMessage — на случай, если чья-то обёртка отдаст пробу в настоящий бросок
-    const data = await checkHook.probe((mark) => stat.check.roll({ ...params, extraRollOptions: [...params.extraRollOptions, mark], skipDialog: true, createMessage: false }));
-    return data && Number.isFinite(data.mod) && Number.isFinite(data.dc) ? view(odds(data), setting === "exact") : null;
+    return chance((mark) => stat.check.roll({ ...params, extraRollOptions: [...params.extraRollOptions, mark], skipDialog: true, createMessage: false }), mode);
   };
 }
 
@@ -146,33 +155,42 @@ function ring(o, red) {
   return new PIXI.Graphics().lineStyle(6 * k, red ? PAPER : INK, 0.85).drawCircle(x, y, r).lineStyle(3 * k, red ? ERROR : PAPER, 1).drawCircle(x, y, r);
 }
 
-/** Сеанс отметок одного размещения: свой контейнер поверх заливки области (слой controls), чистит только своё. token — uuid токена автора. */
-function session(data, token, hold, item) {
-  const pf = data.flags.pf2e, message = pf.messageId ? game.messages.get(pf.messageId) : null, use = message?.flags?.[MOD]?.use;
-  const onUse = use ? use.rule?.onUse : pf.origin?.uuid ? onUseOf({ origin: pf.origin }) : undefined;
-  const caster = { token: token ?? use?.token, actor: use?.actor ?? pf.origin?.actor };
-  const actor = lookup(caster.token)?.actor ?? lookup(caster.actor);
-  const bad = harmful(lookup(pf.origin?.uuid), onUse);
-  const source = item ?? lookup(pf.origin?.uuid) ?? message?.item;
-  const chances = new Map(), wanted = [];   // id токена -> вид | null; отмеченные сейчас
-  let roller = null, busy = false, dead = false;
+/**
+ * Слой плашек на карте — общий у размещения области и наведения на заклинание или Удар; чистит только своё.
+ * marks() -> [{ t: TokenDocument, label?, red?, ring?, soft? }]: soft — подпись уступает место шансам; far() -> {d, r, at} | null — «Далеко» у курсора.
+ * roller() -> Promise<(TokenDocument) => вид | null> | null: пересоздаётся, когда данные боя изменились. actor — автор: его изменения и изменения целей меняют шансы.
+ */
+export function layer({ marks, far, roller, actor }) {
+  const chances = new Map(), fresh = new Map(), wanted = [];   // id токена -> вид; id -> поколение данных, для которого посчитано; отмеченные сейчас
+  let roll = null, gen = 0, busy = false, dead = false, last = null, timer = null, aging = null;
   const box = new PIXI.Container(), farBox = new PIXI.Container();   // «Далеко» отдельно: она едет за курсором, остальное перерисовывать незачем
   box.eventMode = farBox.eventMode = "none";
   canvas.controls.addChild(box, farBox);
   const cards = new Map();   // вид -> готовая плашка: текст дорог, а проб и движений много
   const clear = (c) => { for (const x of c.removeChildren()) if (![...cards.values()].includes(x)) x.destroy({ children: true }); };
-  let last = null, doc = null, timer = null;
-  // пробы по одной и после отметок; ответ закрытому сеансу отбрасывается
+  // пробы по одной и после отметок; ответ закрытому слою отбрасывается
+  const age = (t) => fresh.get(t.id) ?? -1;
   const pump = async () => {
-    if (busy || !source?.actor?.isOwner) return;
+    if (busy || !roller) return;
     busy = true;
     try {
-      const roll = await (roller ??= prober({ item: source, message, use, onUse, origin: pf.origin?.uuid, caster }));
-      for (let t; roll && !dead && (t = wanted.find((w) => !chances.has(w.id)));) {
-        chances.set(t.id, null);
-        const found = await roll(t).catch((e) => { console.warn(`${MOD} | whatif odds`, e); return null; });
+      for (;;) {
+        const t = wanted.filter((w) => age(w) !== gen).sort((a, b) => age(a) - age(b))[0], at = gen;   // давно не считанные вперёд: частые изменения не морят последних
+        if (!t || dead) return;
+        const mine = await (roll ??= roller());
+        if (!mine || dead) return;
+        if (at !== gen) continue;   // данные сменились, пока проба собиралась (СЛ в ней уже старая)
+        fresh.set(t.id, at);
+        const found = await mine(t).catch((e) => { console.warn(`${MOD} | whatif odds`, e); return null; });
         if (dead) return;
-        if (found) { chances.set(t.id, found); draw(); }
+        const old = chances.get(t.id), card = cards.get(old);
+        if (found || old) {   // прежняя плашка стоит, пока нет новой
+          cards.delete(old);   // с карты её снимет draw
+          if (card && !card.parent) card.destroy({ children: true });
+          chances.set(t.id, found);
+          last = null;
+          draw();
+        }
         await new Promise((r) => setTimeout(r));   // кадр курсору
       }
     } catch (e) { console.warn(`${MOD} | whatif odds`, e); }
@@ -180,30 +198,25 @@ function session(data, token, hold, item) {
   };
   const draw = () => {
     try {
-      hold?.();
-      const marks = areaTokens(doc, onUse, caster).map((t) => {
-        const kind = t.object && markOf(t, game.user.isGM, actor);
-        return { t, kind: kind === "ally" && !bad ? "hit" : kind };   // красное — только у вредящей области
-      }).filter((m) => m.kind);
-      const far = farOf(doc, caster.token);
-      wanted.splice(0, wanted.length, ...marks.map((m) => m.t));
+      const list = marks(), away = far?.();
+      wanted.splice(0, wanted.length, ...list.map((m) => m.t));
       pump();
       clear(farBox);
-      if (far) farBox.addChild(plate(L("whatif.far", far), far.at.x, far.at.y, true));
-      const key = JSON.stringify([marks.map((m) => [m.t.id, m.kind, m.t.object.center, !!chances.get(m.t.id)]), canvas.stage.scale.x]);
+      if (away) farBox.addChild(plate(L("whatif.far", away), away.at.x, away.at.y, true));
+      const key = JSON.stringify([list.map((m) => [m.t.id, m.label, m.t.object.center]), canvas.stage.scale.x]);
       if (key === last) return;
       last = key;
       clear(box);
-      for (const { t, kind } of marks) box.addChild(ring(t.object, kind === "ally"));   // сначала все кольца: плашку соседа они не перекрывают
+      for (const m of list) if (m.ring) box.addChild(ring(m.t.object, m.red));   // сначала все кольца: плашку соседа они не перекрывают
       const k = 1 / (canvas.stage.scale.x || 1), taken = [], lifts = new Map();
-      for (const { t: { id, object: o }, kind } of marks) {
-        if (kind === "hit" && chances.get(id)) { lifts.set(id, 2 * k); continue; }   // шансы сами говорят, что задет
-        const mark = plate(L(`whatif.${kind}`), o.center.x, o.center.y - o.h / 2, kind === "ally"), h = mark.h * k;
+      for (const { t: { id, object: o }, label, red, soft } of list) {
+        if (!label || (soft && chances.get(id))) { lifts.set(id, 2 * k); continue; }   // шансы сами говорят, что задет
+        const mark = plate(label, o.center.x, o.center.y - o.h / 2, red), h = mark.h * k;
         box.addChild(mark);
         lifts.set(id, h + 2 * k);
         taken.push({ x: o.center.x - mark.w * k / 2, y: o.center.y - o.h / 2 - h, w: mark.w * k, h });
       }
-      for (const { t } of [...marks].sort((a, b) => a.t.object.center.y - b.t.object.center.y)) {
+      for (const { t } of [...list].sort((a, b) => a.t.object.center.y - b.t.object.center.y)) {
         const found = chances.get(t.id);
         if (!found) continue;
         const card = cards.get(found) ?? oddsPlate(found);
@@ -215,17 +228,47 @@ function session(data, token, hold, item) {
     } catch (e) { console.warn(`${MOD} | whatif marks`, e); }   // отметки не должны ломать размещение
   };
   // токены ходят и карта зумится, пока целятся; refreshToken сыплется по кадрам — перерисовка одна на тик
-  const later = () => { timer ??= setTimeout(() => { timer = null; if (doc && !box.destroyed) draw(); }, 0); };
-  const hooks = ["refreshToken", "deleteToken", "canvasPan"].map((name) => [name, Hooks.on(name, later)]);
+  const later = () => { timer ??= setTimeout(() => { timer = null; if (!dead) draw(); }, 0); };
+  // шансы уже другие: сдвинулся любой токен (фланг, дальность) или изменились автор и цели; пачка изменений — один пересчёт
+  const stale = () => { if (!dead) aging ??= setTimeout(() => { aging = null; gen++; roll = null; draw(); }, 150); };
+  const moved = (doc) => { stale(); doc.object?.movementAnimationPromise?.then(stale, () => {}); };   // пока едет, pf2e меряет от промежуточного места
+  const touched = (doc) => { const a = doc.actor ?? doc; if ([actor, ...wanted.map((t) => t.actor)].some((x) => x && (x === a || x.uuid === a.uuid))) stale(); };
+  const on = (fn, ...names) => names.map((name) => [name, Hooks.on(name, fn)]);
+  const hooks = [...on(later, "refreshToken", "deleteToken", "canvasPan"), ...on(moved, "updateToken"), ...on(touched, "updateActor", "createItem", "updateItem", "deleteItem")];
   return {
-    update(document) { doc = document; draw(); },
+    draw, later,
     end() {
       dead = true;
       for (const [name, id] of hooks) Hooks.off(name, id);
       clearTimeout(timer);
+      clearTimeout(aging);
       for (const c of [farBox, box, ...cards.values()]) if (!c.destroyed) c.destroy({ children: true });
     }
   };
+}
+
+/** Отметки одного размещения области. token — uuid токена автора. */
+function session(data, token, hold, item) {
+  const pf = data.flags.pf2e, message = pf.messageId ? game.messages.get(pf.messageId) : null, use = message?.flags?.[MOD]?.use;
+  const onUse = use ? use.rule?.onUse : pf.origin?.uuid ? onUseOf({ origin: pf.origin }) : undefined;
+  const caster = { token: token ?? use?.token, actor: use?.actor ?? pf.origin?.actor };
+  const actor = lookup(caster.token)?.actor ?? lookup(caster.actor);
+  const bad = harmful(lookup(pf.origin?.uuid), onUse);
+  const source = item ?? lookup(pf.origin?.uuid) ?? message?.item;
+  let doc = null;
+  const plates = layer({
+    actor,
+    marks: () => {
+      hold?.();
+      return areaTokens(doc, onUse, caster).map((t) => {
+        const kind = t.object && markOf(t, game.user.isGM, actor), red = kind === "ally" && bad;   // красное — только у вредящей области
+        return kind && { t, label: L(red ? "whatif.ally" : "whatif.hit"), red, ring: true, soft: !red };
+      }).filter(Boolean);
+    },
+    far: () => farOf(doc, caster.token),
+    roller: source?.actor?.isOwner ? () => prober({ item: source, message, use, onUse, origin: pf.origin?.uuid, caster }) : null
+  });
+  return { update(document) { doc = document; plates.draw(); }, end: plates.end };
 }
 
 let next = null;   // опции ближайшего размещения (прицеливание): placeTemplate pf2e своих не принимает

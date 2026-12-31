@@ -32,7 +32,7 @@
         "showWindow": { "name": "Show reaction window", "hint": "A small window with Use / Skip buttons when a reaction hint is whispered to you (this client only)." }
       },
       "vision": { "marks": { "name": "Visibility marks in PF2e Vision", "hint": "When the PF2e Vision module is active, smoke, blindness and invisibility write marks into its matrix instead of conditions on actors." } },
-      "whatif": { "odds": { "name": "Odds while aiming an area", "hint": "What a player sees about enemies and the GM's characters while placing an area. Without numbers the degree bar is approximate: widths are rounded and edges blurred. Player characters always show exact percentages, and so does the GM's view.", "exact": "Exact percentages", "vague": "No numbers", "mark": "Only who is in the area" } },
+      "whatif": { "odds": { "name": "Odds on the map", "hint": "What a player sees about enemies and the GM's characters while placing an area or hovering a spell or Strike with an enemy targeted. Without numbers the degree bar is approximate: widths are rounded and edges blurred. Player characters always show exact percentages, and so does the GM's view.", "exact": "Exact percentages", "vague": "No numbers", "mark": "No odds: only who is in the area or too far" } },
       "sustain": { "parse": { "name": "Count pf2e Sustain messages", "hint": "The Sustain action posted in chat (from the sheet or the action list) counts for the caster’s sustained spell when they have exactly one. Several — a hint to press the button on the card." } },
       "resumeMinutes": { "name": "Catch up after a reload (minutes)", "hint": "If the GM reloads or joins later, the module finishes automating only messages no older than this (1-1440)." },
       "summon": {

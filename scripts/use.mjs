@@ -201,7 +201,7 @@ export function activationUse({ item, resolved, onUse, dc, targets, range = null
 /** Дальность для мишени на карточке — в снимок: к её нажатию «Дальнее заклинание» уже потрачено. null — мерить нечего. */
 export const rangeOf = (onUse, item, rollOptions, caster) => (onUse?.challenge && onUse.targets !== "area" ? itemRange(item, [...(rollOptions ?? []), ...casterOptions(caster)]) : null);
 
-function casterOptions(caster) {
+export function casterOptions(caster) {
   if (!caster) return [];
   const spent = spentOptions(caster.items ?? []);
   const own = Object.entries(caster.rollOptions?.all ?? {}).filter(([o, on]) => on && !spent.includes(o) && (o.startsWith("spellshape:") || o === TENTACLES)).map(([o]) => o);
