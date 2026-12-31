@@ -2,7 +2,7 @@
 // Чистые функции (defenseDc, hasImmunity, ...) не трогают Foundry — tests/checks.test.mjs.
 import { MOD, L, DEGREES, flagPath, degreeFromTotal, isActiveGM, afterDice } from "./util.mjs";
 import { S } from "./settings.mjs";
-import { useOf, safeUuid, marker, isPcActor, challengeOf, challengeTargets, recordResult, markTried, rollHeld } from "./saves.mjs";
+import { useOf, safeUuid, rolledItem, marker, isPcActor, challengeOf, challengeTargets, recordResult, markTried, rollHeld } from "./saves.mjs";
 import { applyEffect } from "./apply.mjs";
 import { isHeld, isCounterGate } from "./hold.mjs";
 import { effectSource, addEffect, ask } from "./builtin/lib.mjs";
@@ -91,7 +91,7 @@ export async function rollCheck(author, check, ctx = {}) {
   const stat = check.mod != null ? flatStatistic(author, check.mod, check.label) : (check.entry && author.spellcasting?.get?.(check.entry)?.counteraction) || pickStatistic(author, check.statistic);
   if (!stat) { ui.notifications.warn(L("saves.noStatistic", { name: author.name, stat: [check.statistic].flat().join("/") })); return null; }
 
-  const item = await safeUuid(use?.item?.uuid);
+  const item = await rolledItem(message, use);
   const slug = dcSlug(check.vs);
   const params = {
     dc: { value: dc, ...(slug && { slug }) }, target: tActor, item: item ?? undefined,

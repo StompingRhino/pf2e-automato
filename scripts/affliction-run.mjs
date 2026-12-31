@@ -185,6 +185,7 @@ export async function afflictionStep(actor, step, c) {
     if (!have) {
       if (immuneToTraits(actor.attributes?.immunities, [...c.traits, def.kind, ...(def.traits ?? [])])) { warn("apply.immune", { name: actor.name }); return { op: "skipped" }; }
       const m = startMeta(def, stage, { dc, now: now(), by: c.selfActor?.uuid ?? null, origin: c.originItem?.uuid ?? null, key: c.meta.key, iv: (await enter(def, actor, stage, c.originItem?.name)).sec });
+      if (c.castRank != null) m.castRank = c.castRank;   // порог «недееспособности» следующих спасбросков
       const created = (await actor.createEmbeddedDocuments("Item", [carrierSource(actor, def, stage, m, c)]))[0];
       return created ? { op: "created", item: created, stage } : { op: "skipped" };   // pf2e мог выкинуть документ
     }
@@ -274,7 +275,7 @@ async function rollCard(item, m, evId) {
     return true;
   });
   if (!go) return;
-  const id = await hostChallenge({ owner, other: actor, challenge: afflictionChallenge({ ...m, stage: item.system.badge.value }), key, name: m.def.name, build, text: "events.affliction" });
+  const id = await hostChallenge({ owner, other: actor, challenge: afflictionChallenge({ ...m, stage: item.system.badge.value }), key, name: m.def.name, build, text: "events.affliction", castRank: m.castRank ?? null });
   if (id) await queue(`actor:${actor.uuid}`, () => item.update({ [flagPath("meta", "affliction", "pending")]: { key, msg: id } }, DIRECT));
 }
 

@@ -523,7 +523,7 @@ export async function runRepeats(on, evId, actor) {
         item: { uuid: m.origin ?? item.uuid, name, type: origin?.type ?? item.type, sourceId: src },
         actor: owner?.uuid ?? m.by ?? null, token: (owner && tokenOf(owner)?.uuid) || null, dc: rp.dc, now: Date.now(), targets: []
       });
-      await hostChallenge({ owner, other: actor, challenge: repeatChallenge(rp, m.key), key, name, build, text: "events.repeat" });
+      await hostChallenge({ owner, other: actor, challenge: repeatChallenge(rp, m.key), key, name, build, text: "events.repeat", castRank: rp.castRank ?? null });
     } catch (e) { console.error(`${MOD} | repeat ${item.name}`, e); }
   }
 }

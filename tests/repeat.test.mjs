@@ -114,6 +114,22 @@ test("repeat: носитель — своя обёртка unlimited с meta.rep
   assert.equal(victim.items.length, 1);
 });
 
+test("repeat: круг сотворения доживает до карточки повтора (порог «недееспособности» = 2 × круг)", async () => {
+  const h = hooks(), author = mkActor("Actor.author"), victim = mkActor("Actor.victim");
+  mkToken("t1", victim); created.length = 0;
+  const spell = { uuid: "Item.spell", name: "Dominate", type: "spell", rank: 6, system: { traits: { value: ["incapacitation"] } } };
+  uuids.set("Item.spell", spell);
+  const rule = validate(chRule(step())).rule, m = mkMsg(useOf(rule));
+  m.flags.pf2e = { origin: { castRank: 8 } };
+  await applyOps(m, "t1", rule.onUse.challenge.byDegree.failure, { scope: "challenge", degree: 1, originActor: author, originItem: spell });
+  assert.equal(victim.items[0].flags[MOD].meta.repeat.castRank, 8);   // носитель-состояние: уровень самого эффекта круга не знает
+  victim.items[0].system.rules = [];   // выданного состояния в заглушке нет: носитель сочли бы пустым
+  await h["pf2e.endTurn"][0](...cb(victim, 7)); await tick();
+  assert.equal(created.at(-1).flags.pf2e.origin.castRank, 8);
+  created.length = 0;
+  delete globalThis.Hooks;
+});
+
 test("repeat: СЛ — снимок из результата цели, если use.dc пуст; нет СЛ вовсе — отказ", async () => {
   const victim = mkActor("Actor.victim"); mkToken("t1", victim);
   const rule = validate(chRule(step())).rule, st = rule.onUse.challenge.byDegree.failure;

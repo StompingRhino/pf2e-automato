@@ -892,7 +892,7 @@ export async function applyOps(message, tokenKey, steps, ctx = {}) {
       continue;
     }
     if (step.affliction || step.stageDelta) {   // недуг: наложение и сдвиг стадии (affliction-run.mjs); носитель — свой эффект с meta.affliction
-      const r = await afflictionStep(actor, step, { message, meta, scope, use, tokenKey, degree: ctx.degree, selfActor, originToken, originItem, traits });
+      const r = await afflictionStep(actor, step, { message, meta, scope, use, tokenKey, degree: ctx.degree, selfActor, originToken, originItem, traits, castRank: ectx.castRank });
       if (r.op !== "skipped") ops.push({ op: r.op, ...(r.item && { item: r.item.uuid }), ...(r.data && { actor: actor.uuid, data: r.data }), ...(r.prev != null && { prev: r.prev }), ...(r.made?.length && { made: r.made }) });
       continue;
     }
@@ -913,7 +913,7 @@ export async function applyOps(message, tokenKey, steps, ctx = {}) {
       const ch = scope === "challenge" ? use.rule?.onUse?.challenge ?? use.rule?.onUse?.check : null;
       const dc = step.repeat.dc ?? (scope === "challenge" ? use.dc ?? use.state?.challenge?.results?.[tokenKey]?.dc ?? await (await import("./saves.mjs")).resolveDC(use) : null);
       if (dc == null) { notify("apply.repeatNoDC", { name: actor.name }); continue; }
-      meta.repeat = repeatMeta(step.repeat, ch, dc);
+      meta.repeat = { ...repeatMeta(step.repeat, ch, dc), ...(ectx.castRank != null && { castRank: ectx.castRank }) };
       const taken = actor.items.some((it) => sameCarrier(meta, metaOf(it)))
         || (step.condition ? actor.itemTypes.condition.some((c) => c.slug === sluggify(step.condition.slug) && !c.isLocked && !c.grantedBy) : step.effect.mods ? false : hasEffect(actor, step.effect.uuid, selfActor?.uuid));
       if (taken) { notify("apply.repeatTaken", { name: actor.name }); continue; }

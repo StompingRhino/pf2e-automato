@@ -257,6 +257,27 @@ test("rollSave: черты испытания — и в опциях броск�
   } finally { Object.assign(globalThis, saved); }
 });
 
+test("rollSave: заклинание бросается в круге сотворения (порог «недееспособности» = 2 × круг)", async () => {
+  const saved = { game: globalThis.game, ui: globalThis.ui, fromUuid: globalThis.fromUuid };
+  const rolls = [], spell = (rank) => ({ type: "spell", rank, loadVariant: ({ castRank }) => spell(castRank) });
+  const base = spell(2), wand = spell(4), feat = { type: "feat", level: 1 };
+  globalThis.game = { messages: { get: () => null }, i18n: { localize: (k) => k, format: (k) => k } };
+  globalThis.ui = { notifications: { warn() {}, info() {} } };
+  globalThis.fromUuid = async (u) => ({ s: base, f: feat })[u] ?? null;
+  const actor = { name: "T", getActiveTokens: () => [], getStatistic: () => ({ check: { roll: async (p) => { rolls.push(p.item); return { degreeOfSuccess: 1, total: 10, dice: [] }; } } }) };
+  const msg = (uuid, origin, extra = {}) => ({ id: "m", ...extra, flags: { [MOD]: { use: { item: { uuid } } }, pf2e: { origin } } });
+  const roll = (m) => rollSave(actor, { statistic: "fortitude" }, { dc: 20, message: m });
+  try {
+    await roll(msg("s", { uuid: "s", castRank: 5 }));                    // усилено ячейкой 5 круга
+    await roll(msg("s", { castRank: 3 }));                               // карточка повтора: круг без uuid
+    await roll(msg("s", { uuid: "s", castRank: 2 }));                    // свой круг: тот же документ
+    await roll(msg("w", { uuid: "w", castRank: 4 }, { item: wand }));    // палочка: по uuid не находится
+    await roll(msg("f", { uuid: "f" }));
+    assert.deepEqual(rolls.map((i) => i.rank ?? i.level), [5, 3, 2, 4, 1]);
+    assert.equal(rolls[2], base);
+  } finally { Object.assign(globalThis, saved); }
+});
+
 test("rollSave: options:inflicts:* правила Удара-спасбросока доходят до опций броска (бонусы героев против эффекта)", async () => {
   const { readFileSync } = await import("node:fs");
   const cat = JSON.parse(readFileSync(new URL("../rules/catalog.strike-save.json", import.meta.url), "utf8")).bySource;

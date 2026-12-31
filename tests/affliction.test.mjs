@@ -316,11 +316,12 @@ const carriers = (a) => a.items.filter((i) => i.flags?.[MOD]?.meta?.affliction);
 const carrierOf = (a) => carriers(a)[0];
 const condOf = (a, slug) => a.items.find((i) => i.type === "condition" && i.slug === slug);
 const startStep = (def, stage = 1) => ({ to: "target", affliction: { stage, def: validate(chRule(def, stage)).rule.onUse.challenge.byDegree.failure[0].affliction.def } });
-async function expose(victim, step, degree = 1, key = "M") {
+async function expose(victim, step, degree = 1, key = "M", { origin, spell } = {}) {
   const rule = validate(chRule(step.affliction.def, step.affliction.stage)).rule;
   const m = mkMsg(useOf(rule));
   m.id = key; msgs.set(key, m);
-  return { m, ops: await applyOps(m, "t1", [step], { scope: "challenge", degree, originActor: mkActor("Actor.author") }) };
+  if (origin) m.flags.pf2e = { origin };
+  return { m, ops: await applyOps(m, "t1", [step], { scope: "challenge", degree, originActor: mkActor("Actor.author"), originItem: spell }) };
 }
 const setup = () => { const v = mkActor("Actor.victim", "Гоблин"); mkToken("t1", v); return v; };
 
@@ -476,6 +477,14 @@ test("пропуск времени (8 ч за раз): одна карточк�
   assert.equal(carrierOf(w), undefined);   // срок вышел: снят, карточка-сообщение «закончился», броска нет
   assert.equal(cards().length, 1);
   assert.equal(created.length, n + 1);
+});
+
+test("тик: карточка недуга от заклинания несёт круг сотворения (порог «недееспособности»)", async () => {
+  const v = setup();
+  await expose(v, startStep(DEF({ maxDuration: null })), 1, "M", { origin: { castRank: 5 }, spell: { uuid: "Item.s", type: "spell", rank: 3, name: "S", system: { traits: { value: [] } } } });
+  now = 1006;
+  await run.tick(v, "rank1");
+  assert.equal(cards()[0].flags.pf2e.origin.castRank, 5);
 });
 
 test("onset: до срока эффектов нет и карточек нет; после — стадия применяется, затем бросок по nextAt", async () => {
