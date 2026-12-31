@@ -16,6 +16,7 @@ import { modeOf } from "../settings.mjs";
 import { combatOf, recipients, whisper, paHas } from "./lib.mjs";
 import { slugOf, limitEntry, freqEntry, resolveRule } from "../rules.mjs";
 import { strikeLinked } from "../strike-link.mjs";
+import { canAim, aim, dropWait } from "../whatif.mjs";
 import { actionChoices } from "./variable-cast.mjs";
 import { targetsCreature } from "./lib.mjs";
 export { targetsCreature };
@@ -540,10 +541,18 @@ export async function onDelete(message) {
 // SpellcastingEntry#cast: слот/фокус списывает consume ДО карточки (pf2e.mjs:53700) — блокируем раньше, иначе заклинание потрачено зря.
 // Свиток/жезл/самоцвет с пропуском уже проверен в wrapConsume (до списания предмета); повтор отказал бы после окна Trick Magic Item, когда Alt отпущен.
 // Без пропуска (PF2e Toolbelt зовёт castEmbeddedSpell() мимо consume) — обычная проверка.
-async function wrapCast(orig, spell, ...rest) {
-  if (!(spell.parentItem?.type === "consumable" && passes.get(key(this.actor, spell)) > Date.now()) && blocked(this.actor, spell)) return;
-  grantPass(this.actor, spell);   // решение принято (в т. ч. Alt): preCreate его не пересматривает
-  try { return await orig(spell, ...rest); } finally { passes.delete(key(this.actor, spell)); }
+export async function wrapCast(orig, spell, ...rest) {
+  const actor = this.actor;
+  if (!(spell.parentItem?.type === "consumable" && passes.get(key(actor, spell)) > Date.now()) && blocked(actor, spell)) return;
+  const cast = async () => {
+    grantPass(actor, spell);   // решение принято (в т. ч. Alt): preCreate его не пересматривает
+    try { return await orig(spell, ...rest); } finally { passes.delete(key(actor, spell)); }
+  };
+  dropWait(spell);   // новое сотворение: прежнее ожидание (PF2e Toolbelt) его карточку не забирает
+  // область до траты ячейки (whatif.mjs): Alt при нажатии и свои запуски модуля (unchecked) — без прицеливания
+  if (altHeld() || skips.get(key(actor, spell)) || actionChoices(spell.system?.time?.value) || !canAim(actor, spell, rest[0])) return cast();
+  // пока целились, могло потратиться действие за раунд и т. п. — запреты проверяются ещё раз; пропуск (15 с) выдаётся только после клика
+  return aim(actor, spell, rest[0] ?? {}, async () => { if (blocked(actor, spell)) return false; await cast(); }, cast);
 }
 
 // ConsumablePF2e#consume зовёт castEmbeddedSpell() без await и списывает предмет, что бы ни вышло (pf2e.mjs:51380) — отказ только до consume.

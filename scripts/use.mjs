@@ -21,6 +21,7 @@ import { cardButton } from "./card.mjs";
 import { spellDcOf } from "./familiar.mjs";
 import { strikeLinked } from "./strike-link.mjs";
 import { needsTarget } from "./builtin/impulse-gate.mjs";
+import { areaTokens, emanationDefault, excludesAuthor } from "./whatif.mjs";
 import { seenName } from "./reaction-hint.mjs";
 
 const CAST = "origin:action:slug:cast-a-spell";
@@ -104,11 +105,7 @@ export function isResumable(use, now, maxAgeMinutes) {
   return now - (use.createdAt ?? 0) <= maxAgeMinutes * 60000;
 }
 
-// PF2e (Areas of Effect): эманация, конус и линия исходят от создателя и его не задевают (эманация — «если не сказано иное»); взрыв/цилиндр задевают всех внутри, в т.ч. автора.
-const SELF_EXCLUDED_SHAPES = new Set(["emanation", "cone", "line"]);
-export const emanationDefault = (region) => SELF_EXCLUDED_SHAPES.has(region?.flags?.pf2e?.areaShape);
-/** Исключать ли автора из целей области: явный onUse.excludeSelf важнее умолчания по фигуре. */
-export const excludesAuthor = (onUse, region) => !!(onUse?.excludeSelf ?? emanationDefault(region));
+export { emanationDefault, excludesAuthor };
 
 /* ---------- клиент автора (синхронно) ---------- */
 
@@ -212,12 +209,13 @@ function casterOptions(caster) {
   return recent ? [...own, recent] : own;
 }
 
-function onPreCreateRegion(region, data, options, userId) {
+export function onPreCreateRegion(region, data, options, userId) {
   if (userId !== game.user.id) return;
   const pf = data?.flags?.pf2e;
   if (!pf) return;
-  // место области дальше дальности: блок + предупреждение, обход — Alt при размещении (как у целей вне дальности)
-  if (!game.keyboard?.isModifierActive?.("Alt")) {
+  // место области дальше дальности: блок + предупреждение, обход — Alt при размещении (как у целей вне дальности).
+  // pf2eAutomato — регион после прицеливания: проверено при клике, ячейка уже потрачена, а Alt отпущен
+  if (!options?.pf2eAutomato && !game.keyboard?.isModifierActive?.("Alt")) {
     const far = zone.areaFarFor(data, region.parent);
     if (far) { ui.notifications?.warn(L("zone.areaFar", far)); return false; }
   }
@@ -571,10 +569,7 @@ export async function runRegion(region, message) {
     const targetSteps = use.kind === "use" ? (onUse.apply ?? []).filter((s) => s.to === "target") : [];
     if (!onUse.challenge && !onUse.check && !targetSteps.length) return;
 
-    const excl = excludesAuthor(onUse, region);
-    const tokens = (region.parent?.tokens?.contents ?? [])
-      .filter((t) => t.actor && t.testInsideRegion(region) && t.flags?.["pf2e-automato"]?.summoned?.kind !== "object")   // токен удалённого актёра сорвал бы шаги остальным; дерево-объект не цель области (hazard держал бы урон)
-      .filter((t) => !(excl && (use.token ? t.uuid === use.token : t.actor?.uuid === use.actor)))
+    const tokens = areaTokens(region, onUse, { token: use.token, actor: use.actor })
       .map((t) => ({ key: t.id, uuid: t.uuid, name: t.name, pc: !!t.actor?.hasPlayerOwner }));
     const u = areaUpdate(use, region.uuid, tokens), point = areaPoint(null, region);
     await message.update({

@@ -382,7 +382,7 @@ test("variable-cast.released: две вкладки автора — добро�
   assert.equal(updates.filter((u) => u[`flags.${MOD}.cast.missilesHeld`] === false).length, 1);
 });
 
-test("«Отменить»: мгновенный шаблон этого сотворения удаляется, чужой и с длительностью — остаются", async () => {
+test("«Отменить»: шаблон этого сотворения удаляется при любом сроке (стоит ещё до решения о контрзаклинании), чужой остаётся", async () => {
   const mkRegion = (id, messageId) => ({ id, flags: { pf2e: { messageId } }, uuid: `R.${id}`, parent: { regions: { has: () => true } }, async delete() { regs.splice(regs.findIndex((r) => r.id === id), 1); }, async update() {}, behaviors: [] });
   const regs = [mkRegion("r1", "X1"), mkRegion("r2", "other")];
   globalThis.game.scenes = { get: () => null, contents: [{ regions: { get contents() { return regs; } } }] };
@@ -394,7 +394,7 @@ test("«Отменить»: мгновенный шаблон этого сот�
     regs.push(mkRegion("r3", "X2"));
     const m2 = mkCast("X2", COUNTER, { item: { system: { duration: { value: "1 minute" } } } });
     await hold.resolve(m2, "cancel");
-    assert.deepEqual(regs.map((r) => r.id), ["r2", "r3"], "область с длительностью остаётся");
+    assert.deepEqual(regs.map((r) => r.id), ["r2"], "область с длительностью тоже убрана");
   } finally { delete globalThis.game.scenes; delete globalThis.game.actors; }
 });
 

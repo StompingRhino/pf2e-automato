@@ -53,6 +53,7 @@ import * as maneuver from "./maneuver.mjs";
 import * as spiritLink from "./spirit-link.mjs";
 import * as aeonHeal from "./aeon-heal.mjs";
 import * as formToken from "../form-token.mjs";
+import * as whatif from "../whatif.mjs";
 
 const DIALOG_MS = 180000;
 
@@ -159,6 +160,7 @@ export function initBuiltinHooks() {
   Hooks.on("preCreateChatMessage", turnFlight.preCreate);   // полёт на перемещение: строка про падение в карточке использования
   Hooks.on("deleteChatMessage", (m) => { impulseGate.onDelete(m).catch((e) => console.warn(`${MOD} | use-limits delete`, e)); });
   Hooks.once("ready", impulseGate.install);   // то же до списания слота/фокуса при сотворении с листа
+  Hooks.once("ready", whatif.install);   // отметки задетых при размещении области и прицеливание до траты ячейки
   Hooks.once("ready", tahInert.init);   // Token Action HUD: «пустые» действия (Стихийный взрыв как действие) неактивны
   Hooks.once("init", () => { neutralize.init(); computed.init(); });   // до подготовки актёров: переключатели вычисляемых опций гасятся, опции подставляются в урон (CLAUDE.md §1.5)
   dualWield.init();   // «по одному в каждой руке»: пункт меню, значок, кость two-hand не растёт

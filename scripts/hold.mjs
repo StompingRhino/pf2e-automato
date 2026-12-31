@@ -42,12 +42,10 @@ export const replayers = new Set();   // диспетчеры атаки: events
 /** Один повторный прогон всех диспетчеров по выпущенной атаке; сбой одного остальных не гасит. */
 export const replay = (m) => Promise.allSettled([...replayers].map((fn) => fn(m)));
 
-/** Срыв сотворения: мгновенный шаблон этого сотворения (регион pf2e с messageId) убирается со сцены — «Вернуть» область заново не ставит (выпуск без области). Область с длительностью остаётся. */
-async function dropInstantRegions(message) {
+/** Срыв сотворения: шаблон этого сотворения (регион pf2e с messageId) убирается со сцены при любом сроке — «Вернуть» область заново не ставит (выпуск без области). */
+async function dropRegions(message) {
   try {
-    const item = message.item ?? (message.flags?.[MOD]?.use?.item?.uuid ? fromUuidSync(message.flags[MOD].use.item.uuid) : null);
-    const { hasDuration } = await import("./area-cleanup.mjs"), { deleteRegionOnce } = await import("./zone.mjs");
-    if (hasDuration(item?.system?.duration)) return;
+    const { deleteRegionOnce } = await import("./zone.mjs");
     for (const r of (game.scenes?.contents ?? []).flatMap((s) => s.regions.contents)) if (r.flags?.pf2e?.messageId === message.id) await deleteRegionOnce(r, "closed");
   } catch (e) { console.warn(`${MOD} | hold.dropRegions`, e); }
 }
@@ -81,7 +79,7 @@ export async function resolve(message, how, { wait = true, by = null } = {}) {
   if (counter) clearTimeout(counterTimers.get(message.id));
   for (const m of group) await m.update({ [flagPath("gate")]: patch }).catch((e) => console.warn(`${MOD} | hold.resolve`, e));
   if (counter && how === "cancel") {
-    await dropInstantRegions(message);
+    await dropRegions(message);
     // сорвано: кнопок pf2e (урон, область, спасбросок) на карточке не остаётся; оригинал — во флаге, «Вернуть» его восстановит
     const bare = stripButtons(message.content);
     if (message.content && bare !== message.content) await message.update({ content: bare, [flagPath("counterContent")]: message.content }).catch((e) => console.warn(`${MOD} | hold.strip`, e));
