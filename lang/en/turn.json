@@ -17,6 +17,7 @@
       "rageLate": "{name}: the first turn has already started, too late for Quick-Tempered. Alt-click to do it anyway.",
       "followLate": "{name}: another action has followed the Strike. Alt-click to do it anyway.",
       "tab": {
+        "gm": {"title": "Table turn", "empty": "The table is not waiting for anything.", "more": "Also", "waitActions": "Waiting: {name} is choosing the number of actions", "waitArea": "Waiting: {name} is placing the area", "yourRoll": "Your roll: {n}", "setDC": "Set the DC", "waitRolls": {"one": "Waiting for {n} roll", "few": "Waiting for {n} rolls", "many": "Waiting for {n} rolls", "other": "Waiting for {n} rolls"}, "waitDamage": "Waiting for damage: {name}", "nextDamage": "Next: damage", "applyDamage": "Next: apply damage", "effects": "Next: effects", "row": {"applied": "applied", "held": "awaiting a decision", "player": "player rolls", "setDC": "set the DC", "toolbelt": "roll via Toolbelt", "module": "module rolls", "yours": "your roll"}},
         "optional": "Optional",
         "title": "Turn",
         "later": "Later",

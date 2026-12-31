@@ -12,7 +12,7 @@ import { followAct } from "./builtin/strike-effects.mjs";
 import { parseMarker, rollOfRow } from "./saves.mjs";
 import { toolbeltMessageTargets } from "./compat.mjs";
 import { isCard } from "./damage-button.mjs";
-import { collectTasks, tasksOf, turnEnv, lastResult, tbRowOf, tbBroken, strikeState, strikeCardOpen, damagedAttack, rerollPoints, isAttack, isStrikeCard, broken, STRIKE_BUTTONS,
+import { collectTasks, tableModel, tasksOf, turnEnv, lastResult, tbRowOf, tbBroken, strikeState, strikeCardOpen, damagedAttack, rerollPoints, isAttack, isStrikeCard, broken, STRIKE_BUTTONS,
   cardOpen, cardCss, consumed, isStepCard, logEl, turnKeyOf, CARD_STEPS, stale, summoning, sustainEnded } from "./turn-model.mjs";
 
 export const TAB = "pafTurn";
@@ -42,6 +42,11 @@ function badge() {
 
 /** Контекст шаблона вкладки. */
 export function context() {
+  if (game.user.isGM) {
+    const table = tableModel(game.messages.contents, game.user, turnEnv(), picked);
+    shown = new Set(table.badge);
+    return { table };
+  }
   const env = turnEnv(), { now, later, optional = [], others, named } = collectTasks(game.messages.contents, game.user, env, picked);
   const all = now ? [now, ...later] : [];
   shown = new Set(all.map((t) => t.id));
@@ -379,7 +384,6 @@ export function init(deps) {
     static tabName = TAB;
     static DEFAULT_OPTIONS = { window: { title: "PF2E_AUTOMATO.turn.tab.title" } };
     static PARTS = { turn: { template: `modules/${MOD}/templates/turn-tab.hbs`, scrollable: [""] } };
-    _canRender() { return game.user.isGM ? false : undefined; }   // вкладка ведущего — позже
     async _prepareContext() { return context(); }
     async _onRender(ctx, options) {
       await super._onRender(ctx, options);
@@ -423,13 +427,20 @@ export function ready() {
   Hooks.on("createChatMessage", (m) => {
     if (m.isAuthor && m.flags?.pf2e?.context?.type === "damage-roll") marking = markDamaged(m).catch((e) => console.error(`${MOD} | turn damaged`, e));
   });
-  if (game.user.isGM) return;
+  markStale();
+  const refresh = foundry.utils.debounce(() => ui[TAB]?.render(), 100);
+  if (game.user.isGM) {
+    // вкладка ведущего только читает: любое изменение карточек, боя, игроков и настроек модуля — перерисовать
+    for (const h of ["createChatMessage", "updateChatMessage", "deleteChatMessage", "updateCombat", "deleteCombat", "userConnected", "updateActor", "createItem", "deleteItem", "createToken", "deleteToken"]) Hooks.on(h, refresh);
+    Hooks.on("updateSetting", (s) => { if (s.key?.startsWith(`${MOD}.`)) refresh(); });
+    ui[TAB]?.render();
+    return;
+  }
   const style = document.createElement("style");
   style.textContent = cardCss();
   document.head?.append(style);
   // штамп хода на свою карточку: act есть не у всех (расходники), а начало хода клиент игрока не знает
   Hooks.on("preCreateChatMessage", (m) => { const turn = isCard(m) && turnKeyOf(m); if (turn) m.updateSource({ [`flags.${MOD}.turnAt`]: turn }); });
-  markStale();
   for (const h of ["createChatMessage", "updateChatMessage", "deleteChatMessage"]) {
     Hooks.on(h, (m) => { if (m.actor?.uuid) rerenderCards(m.actor.uuid, h === "updateChatMessage" ? m.id : null); });
   }
@@ -442,7 +453,6 @@ export function ready() {
   for (const h of ["createChatMessage", "deleteChatMessage"]) Hooks.on(h, (m) => { if (m.actor?.uuid && (m.flags?.pf2e?.context || m.flags?.pf2e?.origin)) rerenderPrompts(m.actor.uuid); });
   Hooks.on("updateCombatant", (c) => { rerenderPrompts(c.actor?.uuid); refresh(); });   // начало хода (roundOfLastTurn) пишется позже смены хода
   for (const c of game.combats) if (c.started) started.add(c.id);
-  const refresh = foundry.utils.debounce(() => ui[TAB]?.render(), 100);
   for (const h of ["createChatMessage", "deleteChatMessage", "updateActor", "userConnected", "changeSidebarTab"]) Hooks.on(h, refresh);
   Hooks.on("renderChatMessageHTML", (m) => { if (isAttack(m) || (m.author?.id === game.user.id && isStepCard(m))) refresh(); });   // сообщение появилось в логе — кнопки вместо «Показать в чате»
   Hooks.on("updateChatMessage", refresh);

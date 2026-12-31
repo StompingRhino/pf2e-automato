@@ -23,6 +23,8 @@ import { followOpen } from "./builtin/strike-effects.mjs";
 import { floorOf } from "./condition-hold.mjs";
 import { challengeSteps, resolveFormula } from "./rules.mjs";
 import { damageMultiplier } from "./saves.mjs";
+import { planBasicDamage, pickRows, linkOf } from "./builtin/basic-damage.mjs";
+import { derivedSelfOnly } from "./rules.mjs";
 
 const docOf = (uuid) => { try { return uuid ? fromUuidSync(uuid) : null; } catch { return null; } };
 export const logEl = (id) => [globalThis.ui?.chat?.element, globalThis.ui?.chat?.popout?.element].map((e) => e?.querySelector(`.message[data-message-id="${id}"]`)).find(Boolean) ?? null;
@@ -32,6 +34,9 @@ export const turnKeyOf = (message) => { const c = message.actor && combatOf(game
 export const turnEnv = () => Object.assign(Object.create(defaultEnv()), {
   turnSince: S.get("turnSince"),
   hasCombat: (id) => !!game.combats?.get(id),
+  combatStarted: (id) => !!game.combats?.get(id)?.started,
+  // есть ли в сети игрок-владелец актёра
+  online: (uuid) => { const d = docOf(uuid), a = d?.actor ?? d; return !!a && game.users.some((u) => !u.isGM && u.active && a.testUserPermission(u, "OWNER")); },
   tbList: (message) => (S.get("useToolbeltTargetHelper") ? toolbeltMessageTargets(message) : null),
   currentCombat: () => game.combat?.id ?? null,
   feed: () => game.messages.contents,
@@ -283,21 +288,27 @@ function withTbTargets(message, use, env) {
   return { ...use, targets, state };
 }
 
-/** Карточка спасброска глазами этого пользователя -> { use, ck, ch, vm } | null (задач и строк «Другие» из неё нет). */
-function saveCard(message, user, env) {
-  let use = message.flags?.[MOD]?.use;
-  if (!use?.rule || use.state?.yielded || isCounterGate(message)) return null;
-  if (use.at?.combat ? !env.hasCombat(use.at.combat) : (use.createdAt ?? 0) < env.turnSince) return null;
-  let card = message;
+/** Карточка использования глазами этого пользователя (с целями Toolbelt) -> { use, ck, ch, vm } | null. Граница по бою и времени — у вызывающего. */
+function cardVm(message, user, env) {
+  let use = message.flags[MOD].use, card = message;
   const shown = withTbTargets(message, use, env);
   if (shown !== use) {
     use = shown;
     card = { id: message.id, author: message.author, flags: { ...message.flags, [MOD]: { ...message.flags[MOD], use } } };
   }
   const vm = buildViewModel(card, user, Object.assign(Object.create(env), { toolbelt: false }));
-  if (!vm?.challenge) return null;
-  const ck = use.rule.onUse.check;
-  return { use, ck, ch: use.rule.onUse.challenge ?? ck, vm };
+  if (!vm) return null;
+  const ck = use.rule.onUse?.check;
+  return { use, ck, ch: use.rule.onUse?.challenge ?? ck, vm };
+}
+
+/** Карточка спасброска глазами этого пользователя -> cardVm с испытанием | null (задач и строк «Другие» из неё нет). */
+function saveCard(message, user, env) {
+  const use = message.flags?.[MOD]?.use;
+  if (!use?.rule || use.state?.yielded || isCounterGate(message)) return null;
+  if (use.at?.combat ? !env.hasCombat(use.at.combat) : (use.createdAt ?? 0) < env.turnSince) return null;
+  const c = cardVm(message, user, env);
+  return c?.vm.challenge ? c : null;
 }
 
 function saveTasks(message, user, env, c) {
@@ -852,6 +863,104 @@ export function resultLine(message, key, env = null) {
     degree, degreeLabel: degreeText(degree), total: r.total, name: use.item?.name ?? stat,
     kind: check ? stat : `${loc("PF2E.SavingThrow")} · ${stat}`, target: (doc && seenName(doc)) || null
   };
+}
+
+// ---- «Ход стола» ведущего: что ждут карточки ----
+
+const WAITING = new Set(["held", "player", "setDC", "toolbelt", "module", "yours"]);
+
+/** Состояние строки цели: порядок проверок — первое совпадение | null — сказать нечего. */
+function rowState(r, message, env, { use, ck, ch, vm }) {
+  const st = use.state ?? {}, mode = env.mode("challenge");
+  if (st.challenge?.results?.[r.key]) return "result";
+  if (!r.waiting) return "immune";
+  if (st.awaitingActions || st.counter?.reverted) return null;
+  if (env.rollHeld?.(message, r.key)) return "held";
+  if (mode === "off" || ck?.roll === "system") return null;
+  // модуль не смог вычислить СЛ (saves.runChallenge) — без неё не бросит никто, и игрок тоже
+  if (st.challenge?.dcFailed && !Number.isFinite(use.dc)) return "setDC";
+  const pc = ck ? env.isActorPc(use.actor) : env.isPc(r.key, use);
+  if (pc && env.online(ck ? use.actor : env.actorOf(r.key, use))) return "player";
+  if (!ck && env.toolbelt) return "toolbelt";
+  if (!pc && mode === "auto" && !st.challenge?.rollTried?.[r.key] && env.activeGM !== false) return "module";
+  return "yours";
+}
+
+/** Текущий шаг карточки и ждёт ли он ведущего -> { step, badge } | null — карточка ничего не ждёт. */
+function cardStep(message, env, card, rows) {
+  const { use, ck, vm } = card, t = env.t, st = use.state ?? {}, ch = vm.challenge;
+  const is = (step, badge = false, data) => ({ step: t(`turn.tab.gm.${step}`, data), badge });
+  const author = () => env.sourceName(use) ?? env.uuidName(use.actor) ?? "";
+  if (st.awaitingActions) return is("waitActions", false, { name: author() });
+  const reverted = !!st.counter?.reverted, on = use.rule.onUse ?? {};
+  const aiming = vm.path?.some((s) => s.id === "target" && !s.done) && (st.awaitingRegion || (on.targets === "area" && !st.area && !st.zone));
+  if (!reverted && (vm.awaitingRegion || aiming)) return is("waitArea", false, { name: author() });
+
+  const waiting = rows.filter((r) => WAITING.has(r.kind));
+  if (waiting.length) {
+    const count = (list) => (ck?.oneRoll ? 1 : list.length);
+    const mine = waiting.filter((r) => r.kind === "yours" || r.kind === "toolbelt");
+    if (mine.length) return is("yourRoll", true, { n: count(mine) });
+    if (waiting.some((r) => r.kind === "setDC")) return is("setDC", true);
+    const n = count(waiting), cat = new Intl.PluralRules(env.lang ?? "ru").select(n);
+    return is(`waitRolls.${["one", "few", "many"].includes(cat) ? cat : "other"}`, false, { n });
+  }
+
+  // урон базового спасброска: бросить, затем нанести
+  const results = st.challenge?.results, msg = st.basicDamage?.msg;
+  if (!reverted && ch && env.mode("damage") !== "off" && ch.rows.some((r) => results?.[r.key])) {
+    const dmg = msg && env.message(msg);
+    if (vm.path?.some((s) => s.id === "damage" && !s.done) || (msg && !dmg)) {
+      return env.isActorPc(use.actor) && env.online(use.actor) ? is("waitDamage", false, { name: author() }) : is("nextDamage", true);
+    }
+    const link = dmg && linkOf(dmg);
+    if (link) {
+      const plan = planBasicDamage(results, ch.rows.map((r) => r.key), link.done, { manual: true, table: link.table });
+      if (plan.changed.length || pickRows(dmg, link.done, plan.fresh, (k) => env.tokenDoc(k, use)).length) return is("applyDamage", true);
+    }
+  }
+
+  // эффекты: кнопку автора-игрока в сети ведущему не считаем
+  const author_ = message.author, playerHere = !!author_ && !author_.isGM && !!author_.active;
+  const derived = vm.derived.some((d) => d.canApply);
+  const gm = !!ch?.rows.some((r) => r.canApply) || (derived && !(derivedSelfOnly(use) && playerHere));
+  if (gm || derived || vm.useApply?.canApply) return is("effects", gm || !playerHere);
+  return null;
+}
+
+function tableCard(message, user, env) {
+  const use = message.flags?.[MOD]?.use;
+  if (!use?.rule || use.state?.yielded || isCounterGate(message)) return null;
+  if (use.at?.combat ? !env.combatStarted(use.at.combat) : (use.createdAt ?? 0) < env.turnSince) return null;
+  const card = cardVm(message, user, env);
+  if (!card) return null;
+  const rows = (card.vm.challenge?.rows ?? []).map((r) => {
+    const kind = rowState(r, message, env, card), res = card.use.state?.challenge?.results?.[r.key];
+    if (kind !== "result") return { kind, name: r.name, state: kind && (kind === "immune" ? env.t("checks.immune") : env.t(`turn.tab.gm.row.${kind}`)) };
+    const degree = env.t(`chat.degree.${DEGREES[res.degree]}`).replace(/^./, (c) => c.toUpperCase());
+    const applied = card.use.state.challenge.applied?.[r.key] ? env.t("turn.tab.gm.row.applied") : null;
+    return { kind, name: r.name, degree: DEGREES[res.degree], state: [degree, res.total, applied].filter((x) => x != null).join(" · ") };
+  });
+  const step = cardStep(message, env, card, rows);
+  return step && {
+    ...step, rows, id: message.id, messageId: message.id, at: message.timestamp ?? 0,
+    title: card.use.item?.name ?? card.vm.title ?? env.t("chat.title"),
+    dcValue: card.use.dc ?? card.ch?.dc?.value ?? null
+  };
+}
+
+/** Вкладка ведущего -> { now (новейшая карточка с долгом или поднятая из «Ещё»), later, badge (id карточек, ждущих ведущего) }. */
+export function tableModel(messages, user, env = null, picked = null) {
+  env ??= turnEnv();
+  const cards = [];
+  for (const m of messages) {
+    try { const c = tableCard(m, user, env); if (c) cards.push(c); }
+    catch (e) { console.error(`${MOD} | turn table`, e); }
+  }
+  const badge = cards.filter((c) => c.badge).map((c) => c.id);
+  cards.sort((a, b) => b.at - a.at);
+  const [now = null] = cards.splice(Math.max(0, cards.findIndex((c) => c.id === picked)), 1);
+  return { now, later: cards, badge };
 }
 
 /**

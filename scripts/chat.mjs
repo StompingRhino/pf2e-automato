@@ -61,6 +61,8 @@ export const defaultEnv = () => ({
   resumeMinutes: S.get("resumeMinutes"),
   groups: automationsGroups,
   toolbelt: (() => { const th = toolbeltTargetHelper(); return th.enabled && th.checks && S.get("useToolbeltTargetHelper"); })(),
+  tokenDoc: tokenDocOf,
+  message: (id) => game.messages.get(id),
   tokenName: (key, use) => tokenDocOf(key, use)?.name ?? key,
   itemBasic: (use) => !!fromUuidSync(use.item?.uuid)?.system?.defense?.save?.basic,
   metagame: { dcs: !!game.pf2e?.settings?.metagame?.dcs, results: !!game.pf2e?.settings?.metagame?.results },

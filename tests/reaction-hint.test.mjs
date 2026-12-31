@@ -204,11 +204,17 @@ test("конец хода: окно закрыто; реакция на атак
   assert.deepEqual(hints.map(state), ["pending", "expired", "expired"]);
 });
 
-test("вкладка «Ход» на экране: окно реакции не открывается", async () => {
+test("вкладка «Ход» на экране: у игрока окно реакции не открывается, у ведущего открывается", async () => {
   const w = world(), a = w.actor("a"), before = apps.length;
   document.body.classList = { contains: (c) => c === "paf-turn-on" };
-  try { await fire("createChatMessage", strike(w, a)); } finally { delete document.body.classList; }
-  assert.equal(apps.length, before);
+  try {
+    game.user.isGM = false;
+    await fire("createChatMessage", strike(w, a));
+    assert.equal(apps.length, before);
+    game.user.isGM = true;
+    await fire("createChatMessage", strike(w, a));
+    assert.equal(apps.length, before + 1);
+  } finally { delete document.body.classList; }
 });
 
 test("урон нанесён — гаснут «Блок» и прикрытие этой пары, другие остаются", async () => {

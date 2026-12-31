@@ -231,7 +231,11 @@ export async function runChallenge(message, { only, keys } = {}) {
   if (isCheck(ch)) return runCheck(message, { only });
 
   const dc = await resolveDC(use);
-  if (dc == null) { ui.notifications.warn(L("saves.dcUnknown")); return []; }
+  if (dc == null) {   // отметка — вкладке ведущего «задайте СЛ»: модуль не бросит, пока ГМ не введёт СЛ
+    ui.notifications.warn(L("saves.dcUnknown"));
+    if (!use.state?.challenge?.dcFailed) await message.update({ [flagPath("use", "state", "challenge", "dcFailed")]: true });
+    return [];
+  }
   if (!Number.isFinite(use.dc)) await message.update({ [flagPath("use", "dc")]: dc });   // вычисленная СЛ — в снимок (K7 п.7)
   const done = [], rolled = [];
   // бросаем всех (NPC-цели), затем ждём анимацию костей одним Promise.all и только потом пишем итоги: ожидание по одному растянуло бы область

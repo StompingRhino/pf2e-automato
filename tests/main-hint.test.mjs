@@ -22,7 +22,7 @@ globalThis.addEventListener = () => {};
 globalThis.MutationObserver = class { observe() {} disconnect() {} };
 globalThis.ui = { notifications: { warn() {}, info() {}, error() {} } };
 globalThis.fromUuid = async () => ({ testUserPermission: (u) => u.id === "p" });
-globalThis.foundry = { data: { regionBehaviors: { RegionBehaviorType: class {} }, fields: new Proxy({}, { get: () => class {} }) }, utils: { setProperty: setPath, getRoute: (p) => p }, applications: { api: { ApplicationV2: class {}, HandlebarsApplicationMixin: (c) => c, DialogV2: class {} }, handlebars: { getTemplate: async () => null } } };
+globalThis.foundry = { data: { regionBehaviors: { RegionBehaviorType: class {} }, fields: new Proxy({}, { get: () => class {} }) }, utils: { setProperty: setPath, getRoute: (p) => p, debounce: (fn) => fn }, applications: { api: { ApplicationV2: class {}, HandlebarsApplicationMixin: (c) => c, DialogV2: class {} }, handlebars: { getTemplate: async () => null } } };
 globalThis.CONFIG = { PF2E: {}, Item: {}, Actor: { documentClass: class { spellcasting = new (class { get() {} })(); } } };
 globalThis.fetch = async () => ({ ok: true, json: async () => ({}) });
 game.packs = { get: () => null };

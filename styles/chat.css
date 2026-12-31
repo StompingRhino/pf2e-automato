@@ -267,6 +267,7 @@ body.paf-turn-on #chat-notifications .message.paf-turn-task { display: none !imp
 .paf-turn-degrees li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; margin: 0; }
 .paf-turn-degrees li::before { content: ""; height: 8px; border-radius: 2px; background: var(--dc); }
 .paf-turn-degrees li > span { white-space: nowrap; color: var(--paf-mute); }
+.paf-turn-gm .paf-turn-degrees li[class] > span { color: color-mix(in srgb, var(--dc) 75%, currentColor); }   /* итог строки — цветом степени */
 .paf-turn button { width: 100%; height: auto; min-height: 30px; margin: 4px 0 0; padding: 4px 10px; white-space: normal; font: 500 13px/1.3 Roboto, system-ui, sans-serif; color: inherit; background: transparent; border: 1px solid var(--paf-line); border-radius: 3px; box-shadow: none; }
 .paf-turn button:hover:not(:disabled) { background: color-mix(in srgb, currentColor 10%, transparent); }
 .paf-turn button:disabled { opacity: .5; cursor: not-allowed; }

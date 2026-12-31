@@ -179,7 +179,7 @@ const resolved = new Set();   // id подсказок, которые эта в
 export function showWindow(message) {
   const text = reactionWindowText(message, game.user);
   if (!text || windows.has(message.id)) return;
-  if (document.body?.classList?.contains("paf-turn-on")) return;   // вкладка «Ход» на экране — решение уже там
+  if (!game.user.isGM && document.body?.classList?.contains("paf-turn-on")) return;   // вкладка «Ход» игрока на экране — решение уже там (у ведущего его там нет)
   const id = message.id, x = hintIn(message);
   // недееспособному окна нет: Alt из DialogV2 не доходит (SubmitEvent) — обход только кнопкой карточки
   if (!x.spec.notAction?.(x.h) && cantAct(globalThis.fromUuidSync?.(x.actor))) return;
