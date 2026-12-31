@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const settings = { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "button", "mode.zone": "auto", "mode.macro": "auto", "mode.damageGate": "auto", useToolbeltTargetHelper: false };
+const settings = { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "button", "mode.zone": "auto", "mode.macro": "auto", "mode.damageGate": "auto" };
 const hooks = {};
 globalThis.game = {
   settings: { get: (_m, k) => settings[k] }, modules: new Map(), messages: { contents: [], get: () => null }, scenes: [],

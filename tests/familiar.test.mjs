@@ -44,7 +44,7 @@ const FE = (id) => `Compendium.pf2e.feat-effects.Item.${id}`;
 const validate = rules.validateRule;
 
 beforeEach(() => {
-  Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", useToolbeltTargetHelper: false, yieldToAutomations: false, resumeMinutes: 30 });
+  Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", yieldToAutomations: false, resumeMinutes: 30 });
   msgs = new Map(); uuids = new Map(); created = []; dialogs = { shown: [], pick: 0 }; actors = []; world = { combat: { id: "c1", round: 1 } }; now = 1_000_000;
   Date.now = () => now;
 });

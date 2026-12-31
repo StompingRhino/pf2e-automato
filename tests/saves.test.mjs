@@ -29,7 +29,7 @@ const baseUse = (extra = {}) => ({
 });
 
 beforeEach(() => {
-  Object.assign(settings, { "mode.macro": "auto", "mode.apply": "button", "mode.challenge": "auto", useToolbeltTargetHelper: false, resumeMinutes: 30 });
+  Object.assign(settings, { "mode.macro": "auto", "mode.apply": "button", "mode.challenge": "auto", resumeMinutes: 30 });
   msgs = new Map(); gmNotes = []; macroCalls.length = 0;
   uuids = new Map([
     ["tok.t1", tok("t1")], ["tok.t2", tok("t2")],

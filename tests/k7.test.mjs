@@ -200,27 +200,6 @@ test("passive: пассивная черта с эффектом в тексте
   assert.equal(d("action").confidence, "low");
 });
 
-/* ---------- Toolbelt: результат приходит хуком, без saving-throw-сообщения ---------- */
-
-test("acceptToolbeltSave: бросок и переброс пишутся в результаты; чужое/без испытания игнорируется", async () => {
-  const { acceptToolbeltSave } = await import("../scripts/saves.mjs");
-  const rule = { v: 1, onUse: { targets: "selected", challenge: { statistic: "reflex", dc: { value: 15 }, basic: true, byDegree: {} }, apply: [] } };
-  const m = mk("tb", rule, { targets: [{ key: "t1", uuid: "Scene.s.Token.t1" }] });
-  world({ "mode.apply": "button", useToolbeltTargetHelper: false }, [m]);
-  globalThis.game.user = { isActiveGM: true, id: "gm" };
-  globalThis.game.users = { activeGM: { id: "gm" } };
-  const target = { id: "t1" };
-  await acceptToolbeltSave({ data: { success: "failure", value: 12 }, message: m, roll: {}, target });
-  assert.deepEqual([st(m).state.challenge.results.t1.degree, st(m).state.challenge.results.t1.src], [1, "toolbelt"]);
-  await acceptToolbeltSave({ data: { success: "success", value: 19 }, message: m, roll: {}, target });   // не переброс — дубль игнорируется
-  assert.equal(st(m).state.challenge.results.t1.degree, 1);
-  await acceptToolbeltSave({ data: { success: "success", value: 19 }, message: m, roll: {}, target, isReroll: true });
-  assert.deepEqual([st(m).state.challenge.results.t1.degree, st(m).state.challenge.results.t1.total], [2, 19]);
-  assert.equal(await acceptToolbeltSave({ data: { success: "bogus", value: 1 }, message: m, roll: {}, target }), null);
-  const noCh = mk("n", { v: 1, onUse: { targets: "self", apply: [] } });
-  assert.equal(await acceptToolbeltSave({ data: { success: "success", value: 1 }, message: noCh, roll: {}, target }), null);
-});
-
 test("B4: «невосприимчива» (pf2ru) и «иммунитет» — эффект получает цель", () => {
   const E = "Compendium.pf2e.feat-effects.Item.eff00000000000x";
   const d = (text) => deriveFromMarkup({ type: "action", name: "T", system: { actionType: { value: "action" }, description: { value: `<p>${text} @UUID[${E}]</p>` } } }, labels, slugOfUuid);

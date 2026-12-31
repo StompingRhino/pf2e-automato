@@ -207,8 +207,8 @@ export function lineOf(entry, name) {
 
 /** Нанесение по этой цели пропускается: отряд уже получил, или (первое нанесение) урон нанесён ручной кнопкой pf2e / Toolbelt / Блоком щитом. */
 export function skipsRow(dmg, done, token, key) {
-  // !done[key]: после отката нашего нанесения наша же отметка щита на сообщении не должна запрещать повтор кнопкой
-  return troopTaken(done, token.flags?.pf2e?.troop?.id ?? null, key) || (!done?.[key] && alreadyApplied(dmg, token.id));
+  // done без cleared: откат до появления отметки — устаревшие true не должны отнимать кнопку повтора; cleared: отметки сняты откатом, значит true поставлен заново
+  return troopTaken(done, token.flags?.pf2e?.troop?.id ?? null, key) || ((!done?.[key] || done[key].cleared) && alreadyApplied(dmg, token.id, !!done?.[key]));   // сплеш, нанесённый до отката (индекс 1), повтор не закрывает; после отката Toolbelt со сплешем отмечает и основной бросок
 }
 
 /** Строки, по которым run действительно нанесёт (отряд — один раз и внутри этой же пачки). */
@@ -312,7 +312,7 @@ async function run(dmgId, { manual = false, redo = false } = {}) {
   const todo = [...plan.fresh, ...(redo ? plan.changed : [])];
   for (const row of todo) {
     const token = byKey.get(row.key), troop = token.flags?.pf2e?.troop?.id ?? null;
-    const entry = { degree: row.degree, mult: row.mult, name: token.name, troop, taken: null, skipped: false, reverted: false, told: null };   // все поля явно: update сливает объекты, старые отметки иначе остались бы
+    const entry = { degree: row.degree, mult: row.mult, name: token.name, troop, taken: null, skipped: false, reverted: false, cleared: false, told: null };   // все поля явно: update сливает объекты, старые отметки иначе остались бы
     const cur = linkOf(game.messages.get(dmgId)), old = cur?.done?.[row.key];
     if (old && !old.reverted && !old.skipped) {   // пересчёт: старое нанесение откатывается, и только доказанно
       const takenMsg = old.taken ? game.messages.get(old.taken) : null, proof = undoProof(old, takenMsg);
@@ -397,7 +397,11 @@ export async function onUpdate(message, changes) {
   if (!mk) return;
   await queue(`basic:${mk.dmgId}`, async () => {
     const dmg = game.messages.get(mk.dmgId), key = revertedKey(message, linkOf(dmg));
-    if (key) await dmg.update({ [`flags.${MOD}.basicDamage.done.${key}.reverted`]: true });
+    // откат pf2e наши отметки «нанесено» не снимает: снимаем сами, чтобы повторное нанесение из Toolbelt снова их поставило и было видно
+    if (key) await dmg.update({
+      [`flags.${MOD}.basicDamage.done.${key}.reverted`]: true, [`flags.${MOD}.basicDamage.done.${key}.cleared`]: true,
+      [`flags.${MOD}.shieldBlock.done.${key}`]: false, [EXTERNAL.flags.tbApplied(key)]: false
+    });
   });
 }
 
@@ -466,6 +470,7 @@ export async function bind(message, html) {
   if (!link || !root) return;
   guardButtons(message, root);   // у всех пользователей: игрок может нажать у своего токена
   const cardMsg = game.messages.get(link.card), use = cardMsg?.flags?.[MOD]?.use, mode = modeOf("damage");
+  root.classList.toggle("paf-tb-dmg", modeOf("challenge") !== "off" && !use?.state?.yielded);   // спасброски бросает модуль: кнопки броска в строках урона Toolbelt лишние
   if (!game.user?.isGM) {   // без итогов: кому и сколько — не говорим
     if (use && mode !== "off" && waitsGm(use, link) && !Object.keys(link.done ?? {}).length) {
       const el = document.createElement("div");

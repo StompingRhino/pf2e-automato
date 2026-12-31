@@ -43,11 +43,8 @@ test("роли: кнопка броска у ГМа везде, у владел�
   assert.deepEqual(rows(other), [false, false]);
 });
 
-test("режим challenge=off убирает бросок; Toolbelt — тоже", () => {
+test("режим challenge=off убирает бросок", () => {
   assert.deepEqual(buildViewModel(mkMsg({}), gm, mkEnv({ modes: { challenge: "off" } })).challenge.rows.map((r) => r.canRoll), [false, false]);
-  const vm = buildViewModel(mkMsg({}), gm, mkEnv({ env: { toolbelt: true } }));
-  assert.ok(vm.challenge.toolbelt);
-  assert.ok(vm.challenge.rows.every((r) => !r.canRoll));
 });
 
 test("результат: Применить только ГМу и по режиму apply; applied -> Отменить; changedAfterApply", () => {

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 globalThis.foundry ??= { data: { regionBehaviors: { RegionBehaviorType: class {} }, fields: new Proxy({}, { get: () => class {} }) }, utils: { getProperty: (o, p) => p.split(".").reduce((a, k) => a?.[k], o), mergeObject: Object.assign, deepClone: structuredClone } };
 const { MOD } = await import("../scripts/util.mjs");
 const { aimable, recordResult, runChallenge } = await import("../scripts/saves.mjs");
-const SET = { "mode.macro": "off", "mode.apply": "auto", "mode.challenge": "auto", "mode.effect": "auto", "mode.damage": "off", "mode.reaction": "off", useToolbeltTargetHelper: false, resumeMinutes: 30 };
+const SET = { "mode.macro": "off", "mode.apply": "auto", "mode.challenge": "auto", "mode.effect": "auto", "mode.damage": "off", "mode.reaction": "off", resumeMinutes: 30 };
 const setDeep = (o, p, v) => { const k = p.split("."), l = k.pop(), at = k.reduce((a, x) => (a[x] ??= {}), o); if (l.startsWith("-=")) delete at[l.slice(2)]; else at[l] = v; };
 
 function world(uu, m) {

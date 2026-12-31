@@ -33,7 +33,7 @@ const CH = { statistic: "fortitude", dc: { value: 25 }, byDegree: { failure: [{ 
 const zoneRule = (triggers, z = {}) => ({ v: 1, onUse: { targets: "area", zone: { duration: { seconds: 60 }, triggers, ...z }, apply: [] } });
 
 beforeEach(() => {
-  Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", useToolbeltTargetHelper: false, yieldToAutomations: false, resumeMinutes: 30 });
+  Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", yieldToAutomations: false, resumeMinutes: 30 });
   msgs = new Map(); uuids = new Map(); created = [];
   game.user.isActiveGM = true; game.combats = [];
 });

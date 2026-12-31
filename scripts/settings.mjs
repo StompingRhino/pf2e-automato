@@ -49,7 +49,7 @@ export const TABS = {
   use: ["mode.target", "mode.actions", "mode.limits", "mode.computed", "summon.packs"],
   effects: ["mode.effect", "mode.zone", "sustain.parse", "mode.frightened", "mode.sickened", "mode.healTime", "affliction.noteMode", "vision.marks", "formTokens"],
   reactions: ["mode.reaction", "reaction.showWindow", "mode.shieldBlock"],
-  other: ["mode.macro", "yieldToAutomations", "useToolbeltTargetHelper", "resumeMinutes", "nexusTokens", "debug"]
+  other: ["mode.macro", "yieldToAutomations", "resumeMinutes", "nexusTokens", "debug"]
 };
 const TAB_GROUP = "paf-settings";
 
@@ -109,7 +109,6 @@ export function init() {
   game.settings.register(MOD, "turnSince", { scope: "world", config: false, type: Number, default: 0, onChange: () => Hooks.callAll("pf2e-automato.turnSince") });
   reg("sustain.parse", { type: Boolean, default: true });   // Sustain из чата pf2e засчитывается якорю автора
   reg("yieldToAutomations", { type: Boolean, default: true });
-  reg("useToolbeltTargetHelper", { type: Boolean, default: true });
   reg("challenge.messageMode", {
     type: String, default: "gm",
     choices: { public: "PF2E_AUTOMATO.messageMode.public", gm: "PF2E_AUTOMATO.messageMode.gm" }

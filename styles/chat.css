@@ -83,10 +83,12 @@
 .pf2e-automato .paf-tally { font-variant-numeric: tabular-nums; }
 
 /* спасбросок ведёт модуль — кнопки и строки целей Toolbelt на этой карточке лишние (класс ставит chat.mjs; CSS, а не удаление: Toolbelt дорисовывает после нас).
-   Кнопку урона по области Toolbelt переносит внутрь своего блока — её не прячем */
-.paf-tb-off .pf2e-toolbelt-target-buttons > :not([data-action="roll-area-damage"], .pf2e-toolbelt-target-setTargets),
-.paf-tb-off:not(.paf-tb-aim) .pf2e-toolbelt-target-buttons > .pf2e-toolbelt-target-setTargets,
-.paf-tb-off:not(.paf-tb-rows) .pf2e-toolbelt-target-targetRows:not(.pf2e-toolbelt-target-damage) { display: none !important; }
+   Кнопку урона по области Toolbelt переносит внутрь своего блока — её не прячем.
+   В строках урона (класс .paf-tb-dmg, basic-damage.bind) прячем только бросок и переброс спасброска, над ними — «бросить за всех NPC»: кнопки урона остаются */
+.paf-tb-off .pf2e-toolbelt-target-buttons > :not([data-action="roll-area-damage"]),
+.paf-tb-off .pf2e-toolbelt-target-targetRows:not(.pf2e-toolbelt-target-damage),
+.paf-tb-dmg .pf2e-toolbelt-target-damage :is([data-action="roll-save"], [data-action="reroll-save"]),
+.paf-tb-dmg .pf2e-toolbelt-target-rollSaves { display: none !important; }
 
 /* свёрнутый отработанный блок: summary видна только у .paf-settled */
 .pf2e-automato .paf-challenge > summary { display: none; }
@@ -218,10 +220,9 @@ a.inline-check.paf-check-text > i { display: none; }
 .chat-message .pf2e-automato button.paf-ghost:hover:not(:disabled) { color: #2a2420; background: transparent; border-color: transparent; text-decoration: underline; }
 .chat-message .pf2e-automato .paf-bulk > button.paf-ghost { justify-self: center; }
 /* ===== Вкладка «Ход» (scripts/turn-tab.mjs) ===== */
-/* кнопка переехала во вкладку: с карточки игрока уходят кнопки подсказки и ссылки броска Toolbelt (строки, итоги и переброс остаются) */
+/* кнопка переехала во вкладку: с карточки игрока уходят кнопки подсказки */
 .paf-card .paf-turn-moved, .paf-turn-hidden { display: none !important; }
 .paf-card .paf-turn-link { display: block; margin: 0 10px 10px; }
-.paf-turn-own .pf2e-toolbelt-target-targetRows a.roll[data-action="roll-save"] { display: none !important; }
 body.paf-turn-on #chat-notifications .message.paf-turn-task { display: none !important; }
 #sidebar-tabs li:has(> .paf-turn-badge) { position: relative; }
 .paf-turn-badge[hidden] { display: none; }

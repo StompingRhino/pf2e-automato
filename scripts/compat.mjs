@@ -207,21 +207,6 @@ export function workbenchSpellDamage(message) {
   } catch { return false; }
 }
 
-export function toolbeltTargetHelper() {
-  const off = { enabled: false, checks: false, targets: false, api: null };
-  const tb = globalThis.game?.toolbelt;
-  if (!game.modules.get("pf2e-toolbelt")?.active || !tb?.getToolSetting) return off;
-  const get = (k) => !!tb.getToolSetting("targetHelper", k);
-  return { enabled: get("enabled"), checks: get("checks"), targets: get("targets"), api: tb.api?.targetHelper ?? null };
-}
-
-export function toolbeltMessageTargets(message) {
-  const th = toolbeltTargetHelper();
-  if (!th.enabled || !th.api?.getMessageTargets) return null;
-  const t = th.api.getMessageTargets(message);
-  return t?.length ? t : null;
-}
-
 /** Флаги pf2e-auto-action-tracker для карточки, созданной модулем от имени актёра: kind "use" (действие/заклинание) | "sustain" (+ item — что поддержано). {} — трекер выключен. */
 export function trackerFlags(kind, item = null) {
   const t = EXTERNAL.flags.tracker;

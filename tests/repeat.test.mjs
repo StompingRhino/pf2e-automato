@@ -34,7 +34,7 @@ const chRule = (step, extra = {}) => ({ v: 1, onUse: { targets: "selected", chal
 const step = (o = {}) => ({ to: "target", condition: { slug: "frightened", value: 1 }, repeat: REP, ...o });
 
 beforeEach(() => {
-  Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", useToolbeltTargetHelper: false, yieldToAutomations: false, resumeMinutes: 30 });
+  Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", yieldToAutomations: false, resumeMinutes: 30 });
   msgs = new Map(); uuids = new Map(); created = []; warned.length = 0;
 });
 

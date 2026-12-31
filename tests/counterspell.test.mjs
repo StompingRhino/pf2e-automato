@@ -50,7 +50,7 @@ const { ruleToForm, formToRule } = await import("../scripts/sheet.mjs");
 const validate = rules.validateRule;
 
 beforeEach(() => {
-  Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", "mode.damageGate": "auto", "mode.zone": "auto", useToolbeltTargetHelper: false, yieldToAutomations: false, resumeMinutes: 30 });
+  Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", "mode.damageGate": "auto", "mode.zone": "auto", yieldToAutomations: false, resumeMinutes: 30 });
   msgs = new Map(); uuids = new Map(); created = []; updates.length = 0; users = Object.assign([], { activeGM: { id: "gm" } });
   reply = () => "yes"; hints = [];
   hold.replayers.clear();

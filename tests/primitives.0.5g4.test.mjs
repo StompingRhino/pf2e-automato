@@ -36,7 +36,7 @@ const ok = (apply) => validate({ v: 1, onUse: { targets: "self", apply } });
 const bad = (apply) => assert.equal(ok(apply).ok, false, JSON.stringify(apply));
 
 beforeEach(() => {
-  Object.assign(settings, { "mode.challenge": "auto", "mode.apply": "auto", "mode.macro": "auto", useToolbeltTargetHelper: false, yieldToAutomations: true, resumeMinutes: 30 });
+  Object.assign(settings, { "mode.challenge": "auto", "mode.apply": "auto", "mode.macro": "auto", yieldToAutomations: true, resumeMinutes: 30 });
   msgs = new Map(); uuids = new Map();
   game.users = [];
   setSocket(null);

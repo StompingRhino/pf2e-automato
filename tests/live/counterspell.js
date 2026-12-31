@@ -45,7 +45,6 @@ async () => {
   const prevScene = game.scenes.viewed, prevCombat = game.combats.viewed;
   const pfSet = game.user.flags.pf2e?.settings ?? {};
   const origFlags = { showCheckDialogs: pfSet.showCheckDialogs, showDamageDialogs: pfSet.showDamageDialogs };
-  const tbPrev = game.settings.get(MOD, "useToolbeltTargetHelper");
   const notes = [];
   const N = ui.notifications, nOrig = { warn: N.warn, error: N.error };
   const ceOrig = console.error;
@@ -664,7 +663,6 @@ async () => {
   const applyPrev = setting("mode.apply");
   try {
     await setFlags({ showCheckDialogs: false, showDamageDialogs: false });
-    await game.settings.set(MOD, "useToolbeltTargetHelper", false);
     if (applyPrev !== "auto") await game.settings.set(MOD, "mode.apply", "auto");
     for (const s of pick) {
       const t = { fails: [], n: 0, ok(c, label) { this.n++; if (!c) this.fails.push(label); } };
@@ -694,7 +692,6 @@ async () => {
     console.error = ceOrig;
     window.removeEventListener("error", onErr); window.removeEventListener("unhandledrejection", onErr);
     try { await game.settings.set(MOD, "mode.apply", applyPrev); } catch { /* ok */ }
-    try { await game.settings.set(MOD, "useToolbeltTargetHelper", tbPrev); } catch { /* ok */ }
     try { await setFlags(origFlags); } catch { /* ok */ }
     await sweep();
     await prevScene?.view();

@@ -53,10 +53,9 @@ async () => {
   // --- отпечаток игроков и настройки для отката ---
   const fingerprint = () => JSON.stringify(game.actors.filter((a) => a.hasPlayerOwner).map((a) => [a.id, a._stats.modifiedTime]).sort());
   const fpBefore = fingerprint();
-  const SETTINGS = ["useToolbeltTargetHelper", "yieldToAutomations", "mode.zone", "mode.effect", "mode.challenge", "mode.apply", "mode.reaction", "mode.macro", "reaction.onlyWhenChanges"];
+  const SETTINGS = ["yieldToAutomations", "mode.zone", "mode.effect", "mode.challenge", "mode.apply", "mode.reaction", "mode.macro", "reaction.onlyWhenChanges"];
   const savedSettings = Object.fromEntries(SETTINGS.map((k) => [k, game.settings.get(MOD, k)]));
   const setS = (k, v) => game.settings.set(MOD, k, v);
-  await setS("useToolbeltTargetHelper", false);   // восстанавливается в уборке; режим Toolbelt проверяет S14
 
   // уборка сообщений — только созданных этим клиентом за прогон (не чужие и не прочие ГМа)
   const createdMsgs = new Set();
@@ -466,22 +465,14 @@ async () => {
       eq(S, "на Лиарэль нет висящего эффекта", effBefore, liarel.itemTypes.effect.length);
     });
 
-    // ================= S14: результат от Toolbelt (без нашего маркера) =================
-    await sc("14 Toolbelt-эмуляция", ["use", "saves", "zone"], async (S) => {
+    // ================= S14: внешний спасбросок (без нашего маркера) =================
+    await sc("14 внешний спасбросок", ["use", "saves", "zone"], async (S) => {
       await setS("mode.challenge", "button");   // сами не бросаем: результаты приходят «извне»
       await tokOf(tW1).update({ x: 1000, y: 500 }); await wait(800);
       const { m } = await castBF();
       const cone = await mkRegion("B", bfx, shot.cone(1350, 550), "cone", m);
-      await waitFor(() => { const k = useOf(m)?.state?.area?.keys ?? []; return k.includes(tW1.id) && k.includes(tW2.id); }, { timeout: 12000, label: "area keys tb" });
-      // (а) хук Toolbelt: бросок и переброс. Вызываем только наши обработчики: pf2e-automations на том же хуке ждёт настоящий rollMessage
-      const fireOurs = (name, re, payload) => { for (const h of Hooks.events[name] ?? []) if (re.test(String(h.fn))) h.fn(payload); };
-      fireOurs("pf2e-toolbelt.rollSave", /toolbelt rollSave/, { data: { success: "failure", value: 12, die: 5 }, message: game.messages.get(m.id), roll: { total: 12 }, rollMessage: null, target: tokOf(tW1) });
-      const r1 = await waitFor(() => useOf(m)?.state?.challenge?.results?.[tW1.id], { timeout: 6000, label: "toolbelt result" });
-      eq(S, "хук rollSave: результат принят (failure=1, src toolbelt)", [1, 12, "toolbelt"], [r1?.degree, r1?.total, r1?.src]);
-      fireOurs("pf2e-toolbelt.rerollSave", /toolbelt rerollSave/, { data: { success: "success", value: 19, die: 12 }, keptRoll: { total: 19 }, message: game.messages.get(m.id), newRoll: { total: 19 }, oldRoll: { total: 12 }, target: tokOf(tW1) });
-      const r2 = await waitFor(() => { const r = useOf(m)?.state?.challenge?.results?.[tW1.id]; return r?.degree === 2 && r; }, { timeout: 6000, label: "toolbelt reroll" });
-      eq(S, "хук rerollSave: результат заменён (success=2)", [2, 19], [r2?.degree, r2?.total]);
-      // (б) обычное saving-throw-сообщение с origin-предметом и токеном цели, без нашего маркера
+      await waitFor(() => { const k = useOf(m)?.state?.area?.keys ?? []; return k.includes(tW1.id) && k.includes(tW2.id); }, { timeout: 12000, label: "area keys s14" });
+      // обычное saving-throw-сообщение с origin-предметом и токеном цели, без нашего маркера
       try {
         await A2().saves.reflex.check.roll({ dc: { value: 15 }, origin: pyro, item: bfx, token: tokOf(tW2), skipDialog: true, extraRollOptions: [] });
         const r3 = await waitFor(() => useOf(m)?.state?.challenge?.results?.[tW2.id], { timeout: 8000, label: "plain save by origin" });

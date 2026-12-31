@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const settings = { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "button", "mode.zone": "auto", "mode.macro": "auto", "mode.damageGate": "auto", useToolbeltTargetHelper: false };
+const settings = { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "button", "mode.zone": "auto", "mode.macro": "auto", "mode.damageGate": "auto" };
 const docs = new Map();
 const hooks = {};
 const toolbelt = { active: true };
@@ -28,7 +28,7 @@ const withRule = (onUse, state = {}) => ({ rule: { onUse }, state });
 
 test("automatedStats: бросает модуль и есть кому — статистика правила", () => {
   assert.deepEqual(automatedStats(base()), ["will"]);
-  assert.deepEqual(automatedStats(base({ use: withRule({ targets: "selected", check: { statistic: ["athletics", "acrobatics"], rollerRole: "author" } }), toolbelt: true })), ["athletics", "acrobatics"]);   // проверку автора Toolbelt не ведёт
+  assert.deepEqual(automatedStats(base({ use: withRule({ targets: "selected", check: { statistic: ["athletics", "acrobatics"], rollerRole: "author" } }) })), ["athletics", "acrobatics"]);
   assert.deepEqual(automatedStats(base({ mode: "button" })), ["will"]);
 });
 
@@ -42,7 +42,6 @@ for (const [name, over] of [
   ["пассивная способность", { item: item([], "passive") }],
   ["целей нет (все вне дальности)", { targets: 0 }],
   ["область не поставлена", { use: withRule({ targets: "area", challenge: { statistic: "will" } }) }],
-  ["спасбросок бросает Toolbelt", { toolbelt: true }],
   ["контрзаклинание", { held: true }],
   ["число действий ещё не выбрано", { use: { rule, state: { awaitingActions: true } } }]
 ]) test(`automatedStats: ссылка живая — ${name}`, () => assert.deepEqual(automatedStats(base(over)), []));
@@ -100,16 +99,13 @@ async function quenched({ use = {}, flags = {}, item: it = item(), inBlock = fal
 }
 docs.set("T1", { id: "t1", actor: { items: [] } });
 
-test("quenchChecks: гаснет без зачёркивания с подсказкой; mode=off, Toolbelt, контрзаклинание, блок модуля, текст карточки — живая", async () => {
+test("quenchChecks: гаснет без зачёркивания с подсказкой; mode=off, контрзаклинание, блок модуля, текст карточки — живая", async () => {
   const s = await quenched();
   assert.equal(s.dataset.tooltip, "Бросок автоматизирован");
   assert.doesNotMatch(s.style.cssText, /line-through/);
   settings["mode.challenge"] = "off";
   assert.equal(await quenched(), null);
   settings["mode.challenge"] = "auto";
-  settings.useToolbeltTargetHelper = true;
-  assert.equal(await quenched(), null);
-  settings.useToolbeltTargetHelper = false;
   assert.equal(await quenched({ flags: { gate: { hold: "counter" } } }), null);
   assert.equal(await quenched({ inBlock: true }), null);
   assert.equal(await quenched({ text: "a creature that enters the area" }), null);
@@ -131,16 +127,6 @@ test("quenchChecks: без целей, вне дальности и при им�
   docs.set("T2", { id: "t2", actor: { items: [{ type: "effect", flags: { "pf2e-automato": { immunity: { slug: "x" } } } }] } });
   assert.equal(await quenched({ use: { rule: immune, targets: [{ key: "t2", uuid: "T2" }] } }), null);
   assert.notEqual(await quenched({ use: { rule: immune } }), null);
-});
-
-test("quenchChecks: цель Toolbelt без строки на карточке не считается", async () => {
-  settings.useToolbeltTargetHelper = true;
-  game.toolbelt.api = { targetHelper: { getMessageTargets: () => [docs.get("T1")] } };
-  const ck = { onUse: { targets: "selected", check: { statistic: "will", rollerRole: "author" } } };
-  assert.notEqual(await quenched({ use: { rule: ck } }), null);
-  assert.equal(await quenched({ use: { rule: ck, targets: [] } }), null);
-  delete game.toolbelt.api;
-  settings.useToolbeltTargetHelper = false;
 });
 
 test("quenchChecks: сообщение активации без message.item — гаснет по общим правилам, предмет из снимка", async () => {

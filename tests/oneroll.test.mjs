@@ -53,7 +53,7 @@ const mkTok = (k, will) => {
 const results = (m) => Object.fromEntries(Object.entries(m.flags[MOD].use.state.challenge?.results ?? {}).map(([k, v]) => [k, v.degree]));
 
 beforeEach(() => {
-  Object.assign(settings, { "mode.macro": "auto", "mode.apply": "button", "mode.challenge": "auto", useToolbeltTargetHelper: false, resumeMinutes: 30, "challenge.messageMode": "gmroll" });
+  Object.assign(settings, { "mode.macro": "auto", "mode.apply": "button", "mode.challenge": "auto", resumeMinutes: 30, "challenge.messageMode": "gmroll" });
   msgs = new Map(); rolls = []; frightened = new Set(["t1", "t2"]);
   const author = { uuid: "Actor.o", name: "Cleric", hasPlayerOwner: false, getActiveTokens: () => [],
     getStatistic: (s) => s === "diplomacy" ? { check: { roll: async (p) => { rolls.push(p); p.callback?.(null, null, { id: "rm1" }); return { degreeOfSuccess: 2, total: 22, dice: [{ results: [{ active: true, result: 10 }] }] }; } } } : null };
@@ -144,20 +144,7 @@ test("натуральные 1/20 у неглавной цели сдвигаю�
   assert.deepEqual(results(m2), { t1: 1, t2: 1 });
 });
 
-test("Toolbelt + challenge.when: результат цели, не подходящей под when, не пишется", async () => {
-  const { acceptToolbeltSave } = await import("../scripts/saves.mjs");
-  const rule = ok({ v: 1, onUse: { targets: "area", challenge: { statistic: "will", dc: { value: 20 }, when: ["target:condition:frightened"], byDegree: {} } } });
-  const m = mkMsg("MT", { rule, state: { area: { regionUuid: "Region.r", keys: ["t1", "t3"] } } });
-  settings.useToolbeltTargetHelper = true;
-  globalThis.game.modules = { get: () => ({ active: true }) };
-  globalThis.game.toolbelt = { getToolSetting: () => true, api: { targetHelper: { getMessageTargets: () => [uuids.get("tok.t1"), uuids.get("tok.t3")] } } };
-  const res = { data: { success: "failure", value: 10 }, message: m, roll: {} };
-  await acceptToolbeltSave({ ...res, target: uuids.get("tok.t3") });   // не испуган
-  await acceptToolbeltSave({ ...res, target: uuids.get("tok.t1") });
-  assert.deepEqual(Object.keys(m.flags[MOD].use.state.challenge?.results ?? {}), ["t1"]);
-});
-
-test("область без региона (цели выделены руками, спасы через Toolbelt): цели — снимок, «Применить» есть к кому", async () => {
+test("область без региона (цели выделены руками): цели — снимок, «Применить» есть к кому", async () => {
   const m = mkMsg("M9", { targets: [{ key: "t1", uuid: "tok.t1" }], state: { challenge: { results: { t1: { degree: 1, total: 10 } } } } });
   assert.deepEqual((await challengeTargets(m)).map((t) => t.key), ["t1"]);
 });

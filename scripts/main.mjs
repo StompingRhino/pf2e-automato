@@ -78,10 +78,6 @@ export const HANDLERS = {
     const t = (await saves.challengeTargets(game.messages.get(messageId))).find((x) => x.key === tokenKey);
     return { owns: ownsActor(t?.token?.actor, user) };
   }),
-  recordToolbeltSave: gm("recordToolbeltSave", (messageId, tokenKey, res) => saves.recordToolbeltResult(messageId, tokenKey, res), "owner", async (user, messageId, tokenKey) => {
-    const t = (await saves.challengeTargets(game.messages.get(messageId))).find((x) => x.key === tokenKey);
-    return { owns: ownsActor(t?.token?.actor, user) };
-  }),
   applyByDegree: gm("applyByDegree", (messageId, tokenKey) => saves.applyByDegree(messageId, tokenKey)),
   undoApplied: gm("undoApplied", (messageId, tokenKey) => queue(`msg:${messageId}`, async () => {
     const m = msgOf(messageId);
@@ -160,7 +156,7 @@ Hooks.once("socketlib.ready", () => {
 Hooks.once("setup", () => leader.start());
 
 Hooks.once("init", () => {
-  settings.init(); compat.init(); zone.init(); areaCleanup.init(); height.init(); saves.init(); use.init(); actions.init(); chat.init(); reactions.init(); sheet.init(); badge.init(); vision.init(); invis.init(); workshop.init(); hud.init(); damageGate.init(); damageButton.init(); rechargeButton.init(); turnConditions.init(); escape.init(); events.init(); counterspell.init(); sustain.init(); sightGate.init(); cast.init(); migrateActivate.init(); affliction.init(); conditionHold.init(); summon.init(); initNexus(); initFormToken(); turnTab.init({ attackOf: events.attackOf, summon: { left: summon.summonLeft, active: (id) => summon.placing.get(id) === "picking", failed: (id) => summon.placing.get(id) === "failed" } });
+  settings.init(); compat.init(); zone.init(); areaCleanup.init(); height.init(); use.init(); actions.init(); chat.init(); reactions.init(); sheet.init(); badge.init(); vision.init(); invis.init(); workshop.init(); hud.init(); damageGate.init(); damageButton.init(); rechargeButton.init(); turnConditions.init(); escape.init(); events.init(); counterspell.init(); sustain.init(); sightGate.init(); cast.init(); migrateActivate.init(); affliction.init(); conditionHold.init(); summon.init(); initNexus(); initFormToken(); turnTab.init({ attackOf: events.attackOf, summon: { left: summon.summonLeft, active: (id) => summon.placing.get(id) === "picking", failed: (id) => summon.placing.get(id) === "failed" } });
   game.modules.get(MOD).api = {
     // контракт plan.md §2 main
     attachZone: zone.attachZone, sweepZone: zone.sweepZone, closeZone: zone.closeZone, expireZones: zone.expireZones,

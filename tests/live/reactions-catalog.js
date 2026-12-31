@@ -10,7 +10,7 @@ async () => {
   // Каждое правило: временная сцена, копия героя-владельца (предметы с onDamaged/onFailed у копии удаляются), предмет из компендиума по uuid-ключу каталога
   // (_stats.compendiumSource = ключ, правило берётся живым ruleOfItem), второй токен для who ally/any/familiar, бой. Сначала отрицательная проверка (триггер вне when/степени — подсказки нет),
   // затем положительная. Всё созданное удаляется (по id), сцена пользователя «Тест» не трогается, просматриваемые сцена и бой возвращаются. Настройки mode.apply/mode.reaction,
-  // useToolbeltTargetHelper и флаги pf2e showCheckDialogs/showDamageDialogs на время прогона меняются и возвращаются.
+  // флаги pf2e showCheckDialogs/showDamageDialogs на время прогона меняются и возвращаются.
   // Аварийно: window.__afReact = { cleanOnly: true } — удалит всё «AF тест: реакции…».
   const MOD = "pf2e-automato", PFX = "AF тест: ", TAG = `${PFX}реакции`;
   const opts = { only: null, skip: [], group: "all", limit: Infinity, timeout: 45000, hero: "dJZCamJEuiu1epbf", hero2: "LUYfatRSuX7zW9Wy", familiar: "OgH7nN3Eq0a7ol5O", ...(window.__afReact ?? {}) };
@@ -76,7 +76,7 @@ async () => {
   const prevScene = game.scenes.viewed, prevCombat = game.combats.viewed;
   const pfSet = game.user.flags.pf2e?.settings ?? {};
   const origFlags = { showCheckDialogs: pfSet.showCheckDialogs, showDamageDialogs: pfSet.showDamageDialogs };
-  const prevSet = { apply: game.settings.get(MOD, "mode.apply"), reaction: game.settings.get(MOD, "mode.reaction"), tb: game.settings.get(MOD, "useToolbeltTargetHelper") };
+  const prevSet = { apply: game.settings.get(MOD, "mode.apply"), reaction: game.settings.get(MOD, "mode.reaction") };
   const allMsgs = new Set();
   const hookId = Hooks.on("createChatMessage", (m) => { if (m.author?.id === game.user.id) allMsgs.add(m.id); });
   const notes = [];
@@ -470,7 +470,6 @@ async () => {
   const rows = [];
   try {
     await setFlags({ showCheckDialogs: false, showDamageDialogs: false });
-    await game.settings.set(MOD, "useToolbeltTargetHelper", false);
     if (prevSet.apply !== "auto") await game.settings.set(MOD, "mode.apply", "auto");
     if (prevSet.reaction !== "auto") await game.settings.set(MOD, "mode.reaction", "auto");
     for (const ent of pick) {
@@ -500,7 +499,7 @@ async () => {
     Hooks.off("createChatMessage", hookId);
     Object.assign(N, nOrig); console.error = ceOrig;
     window.removeEventListener("error", onErr); window.removeEventListener("unhandledrejection", onErr);
-    for (const [k, v] of [["mode.apply", prevSet.apply], ["mode.reaction", prevSet.reaction], ["useToolbeltTargetHelper", prevSet.tb]]) { try { await game.settings.set(MOD, k, v); } catch { /* ok */ } }
+    for (const [k, v] of [["mode.apply", prevSet.apply], ["mode.reaction", prevSet.reaction]]) { try { await game.settings.set(MOD, k, v); } catch { /* ok */ } }
     try { await setFlags(origFlags); } catch { /* ok */ }
     await sweep([...allMsgs]);
     await prevScene?.view();

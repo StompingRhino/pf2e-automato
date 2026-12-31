@@ -40,7 +40,7 @@ const au = await import("../scripts/workshop/automation.mjs");
 const validate = rules.validateRule;
 
 beforeEach(() => {
-  Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", useToolbeltTargetHelper: false, yieldToAutomations: false, resumeMinutes: 30 });
+  Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", yieldToAutomations: false, resumeMinutes: 30 });
   msgs = new Map(); uuids = new Map(); created = []; dialogs = { shown: [], pick: 0 };
   globalThis.game.combat = null;
   Date.now = () => now;

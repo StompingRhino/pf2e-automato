@@ -41,7 +41,7 @@ const CARRIER = validate(catalog.bySource[CARRIER_KEY]).rule;
 const MARK = (id) => `Compendium.pf2e-automato.effects.Item.${id}`;
 
 beforeEach(() => {
-  Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", "mode.damageGate": "auto", "mode.reaction": "auto", useToolbeltTargetHelper: false, yieldToAutomations: false, resumeMinutes: 30 });
+  Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", "mode.damageGate": "auto", "mode.reaction": "auto", yieldToAutomations: false, resumeMinutes: 30 });
   msgs = new Map(); uuids = new Map(); created = []; users = { activeGM: { id: "gm" } }; deleted.length = 0;
   hold.replayers.clear();
 });

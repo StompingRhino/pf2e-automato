@@ -51,8 +51,7 @@
         {{#if now.ticks}}<div class="paf-turn-ticks">{{#each now.ticks}}<span>{{this}}</span>{{/each}}</div>{{/if}}
         {{#if now.notes.[0].row}}<ul class="paf-turn-degrees">{{#each now.notes}}<li class="paf-{{degree}}"><span>{{label}}</span>{{#if full}}<div>{{text}}</div>{{else}}<b>{{text}}</b>{{/if}}</li>{{/each}}</ul>
         {{else}}{{#each now.notes}}<p class="paf-turn-meta paf-turn-note"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>{{label}}: <b>{{text}}</b></p>{{/each}}{{/if}}
-        {{#if now.broken}}<p class="paf-turn-plate paf-turn-warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i><span>{{localize "PF2E_AUTOMATO.turn.tab.tbMissing"}}</span></p>
-        {{else}}<button type="button" class="paf-turn-go" data-turn="roll" data-id="{{now.id}}" {{#if now.off}}disabled{{/if}}><i class="fa-solid fa-dice-d20" aria-hidden="true"></i> {{now.roll}}</button>{{/if}}
+        <button type="button" class="paf-turn-go" data-turn="roll" data-id="{{now.id}}" {{#if now.off}}disabled{{/if}}><i class="fa-solid fa-dice-d20" aria-hidden="true"></i> {{now.roll}}</button>
       {{else if now.isStrike}}
         <p class="paf-turn-meta">{{#if named}}<b>{{now.actorName}}</b> · {{/if}}{{{now.line}}}</p>
         {{#if now.inLog}}{{#each now.buttons}}<button type="button" {{#if ../now.single}}class="paf-turn-go"{{/if}} data-turn="damage" data-id="{{../now.id}}" data-arg="{{outcome}}" {{#if ../now.off}}disabled{{/if}}>{{localize label}}</button>{{/each}}

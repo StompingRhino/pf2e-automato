@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 globalThis.foundry = { data: { regionBehaviors: { RegionBehaviorType: class {} }, fields: new Proxy({}, { get: () => class {} }) } };
 globalThis.CONFIG = { PF2E: {} };
 const { buildViewModel, moveToTab, renderBlock } = await import("../scripts/chat.mjs");
-const { tasksOf, collectTasks, analyze, turnEnv, resultLine, tbRowOf, tbBroken } = await import("../scripts/turn-model.mjs");
+const { tasksOf, collectTasks, analyze, turnEnv, resultLine } =await import("../scripts/turn-model.mjs");
 const { onRender, redraw } = await import("../scripts/turn-tab.mjs");
 const { hostChallenge } = await import("../scripts/events.mjs");
 const { buildSnapshot } = await import("../scripts/use.mjs");
@@ -29,7 +29,7 @@ const mkEnv = (over = {}) => ({
   isActorOwner: (uuid, user) => user === me && ["Actor.a", "Actor.me"].includes(uuid),
   isPc: (k) => PC.includes(k), isActorPc: (u) => ["Actor.a", "Actor.me", "Actor.other"].includes(u),
   actorOf: (k) => (k === "gone" ? null : `Actor.${k}`), sourceName: () => "Колдун", checkDc: () => 18,
-  hasCombat: (id) => id === "c1", currentCombat: () => "c1", tbList: () => null, seesAttacker: () => true,
+  hasCombat: (id) => id === "c1", currentCombat: () => "c1", seesAttacker: () => true,
   statLabel: (s) => s, conditionLabel: (s) => s, uuidName: (u) => u?.replace("Actor.", "") ?? null, ...over.env
 });
 
@@ -174,34 +174,6 @@ test("ошибка в модели — задач нет", () => {
   try { assert.deepEqual(saves(msg(selected()), boom), []); } finally { console.error = error; }
 });
 
-test("Toolbelt ведёт броски: задача есть, свои ссылки строк прячутся, пока строка найдена", () => {
-  const env = mkEnv({ env: { toolbelt: true, tbList: () => [{ id: "a", uuid: "Token.a", name: "Амири" }, { id: "b", uuid: "Token.b", name: "Борис" }] } });
-  const m = msg(selected(challenge(), { targets: [] }));
-  assert.deepEqual(saves(m, env).map((t) => t.key), ["a"]);
-  assert.equal(saves(m, env)[0].tokenUuid, "Token.a");
-  assert.equal(analyze(m, me, env).covered, true);
-  assert.equal(analyze(m, gm, env).covered, false);
-  tbBroken.add(m.id);
-  assert.equal(analyze(m, me, env).covered, false);
-});
-
-test("строка Toolbelt: номер — в порядке строк игрока (свои вперёд, скрытых нет)", () => {
-  const wolf = (id, mine, extra = {}) => ({ id, name: "Волк", isOwner: mine, hasPlayerOwner: mine, ...extra });
-  const wolves = [wolf("foe", false), wolf("m1", true), wolf("m2", true)];
-  assert.deepEqual(["m1", "m2", "foe"].map((id) => tbRowOf(wolves, id).nth), [0, 1, 2]);
-  assert.equal(tbRowOf([wolf("h", false, { hidden: true }), wolf("foe", false)], "foe").nth, 0);
-  assert.equal(tbRowOf([wolf("h", false, { hidden: true })], "h"), null);
-});
-
-test("строка Toolbelt: по имени; токена нет среди целей — null", () => {
-  const list = [{ id: "1", name: "Орк" }, { id: "2", name: "Амири" }, { id: "3", name: "Орк" }];
-  assert.deepEqual(tbRowOf(list, "3"), { name: "Орк", nth: 1 });
-  assert.deepEqual(list.map((t) => t.id), ["1", "2", "3"], "чужой список не переставляется");
-  assert.deepEqual(tbRowOf(list, "2"), { name: "Амири", nth: 0 });
-  assert.equal(tbRowOf(list, "9"), null);
-  assert.equal(tbRowOf(null, "1"), null);
-});
-
 test("«Сейчас / Потом / Другие»: реакции первыми, общий NPC свой, чужой PC — в «Другие», невидимое — нет", () => {
   const many = msg(selected(challenge(), { targets: [{ key: "npc", name: "Страж" }, { key: "b", name: "Борис" }] }), { timestamp: 200 });
   const env = mkEnv({ modes: { challenge: "button" } });
@@ -249,7 +221,7 @@ test("отрисовка карточки: у игрока кнопка брос
   const was = { from: globalThis.fromUuidSync, get: game.settings.get, foundry: globalThis.foundry.applications };
   const token = { id: "a", actor: { uuid: "Actor.a", hasPlayerOwner: true, testUserPermission: (u) => u === me } };
   globalThis.fromUuidSync = (u) => (u === "Token.a" ? token : null);
-  game.settings.get = (_m, k) => ({ turnSince: 100, resumeMinutes: 30, useToolbeltTargetHelper: false }[k] ?? "button");
+  game.settings.get = (_m, k) => ({ turnSince: 100, resumeMinutes: 30 }[k] ?? "button");
   let vm;
   globalThis.foundry.applications = { handlebars: { getTemplate: async () => (data) => { vm = data.vm; return ""; } } };
   const none = () => ({ addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], classList: { add() {} } });
@@ -266,10 +238,8 @@ test("отрисовка карточки: у игрока кнопка брос
     const player = await render(m, me);
     assert.ok(player.vm.challenge.moved && !player.vm.challenge.rollMain && player.save.hidden);
     const master = await render(m, gm);
-    assert.ok(master.vm.challenge.rows[0].rollHere && !master.vm.challenge.moved && !master.save.hidden && !master.classes["paf-turn-own"]);
-    tbBroken.add(m.id);
-    const broken = await render(m, me);
-    assert.ok(broken.vm.challenge.rollMain && !broken.vm.challenge.moved && !broken.save.hidden);
+    assert.ok(master.vm.challenge.rows[0].rollHere && !master.vm.challenge.moved && !master.save.hidden);
+    assert.ok(player.classes["paf-tb-off"] && master.classes["paf-tb-off"]);
   } finally {
     game.user = me; game.settings.get = was.get; globalThis.fromUuidSync = was.from; globalThis.foundry.applications = was.foundry;
   }

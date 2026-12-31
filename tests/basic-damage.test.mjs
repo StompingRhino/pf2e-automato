@@ -149,3 +149,24 @@ test("isMainRoll: блокировка только основного брос�
   assert.equal(bd.isMainRoll("0"), true);
   assert.equal(bd.isMainRoll("1"), false);
 });
+
+test("после отката pf2e отметки «нанесено» сняты: повтор кнопкой доступен, новое нанесение из Toolbelt его снова закрывает", async () => {
+  const MOD = "pf2e-automato", id = "dmgR";
+  const dmg = { id, flags: {
+    [MOD]: { basicDamage: { card: "c", done: { tok: { mult: 1, taken: "t1" } } }, shieldBlock: { done: { tok: true } } },
+    "pf2e-toolbelt": { targetHelper: { applied: { tok: { 0: true } } } }
+  }, update: async (u) => { for (const [path, v] of Object.entries(u)) { const k = path.split("."), last = k.pop(); k.reduce((o, p) => (o[p] ??= {}), dmg)[last] = v; } } };
+  game.messages = { get: () => dmg };
+  globalThis.foundry = { utils: { getProperty: (o, p) => p.split(".").reduce((x, k) => x?.[k], o) } };
+  const taken = { id: "t1", flags: { pf2e: { appliedDamage: { isReverted: true }, context: { options: [bd.markerOf(id, "tok")] } } } };
+  await bd.onUpdate(taken, { flags: { pf2e: { appliedDamage: { isReverted: true } } } });
+  const pick = () => bd.pickRows(dmg, dmg.flags[MOD].basicDamage.done, [{ key: "tok", mult: 1 }], () => ({ id: "tok", flags: {} })).length;
+  assert.deepEqual([dmg.flags[MOD].basicDamage.done.tok.reverted, dmg.flags[MOD].shieldBlock.done.tok, dmg.flags["pf2e-toolbelt"].targetHelper.applied.tok[0]], [true, false, false]);
+  assert.equal(pick(), 1);
+  dmg.flags["pf2e-toolbelt"].targetHelper.applied.tok[1] = true;   // сплеш, нанесённый до отката, повтор не закрывает
+  assert.equal(pick(), 1);
+  dmg.flags["pf2e-toolbelt"].targetHelper.applied.tok[0] = true;
+  assert.equal(pick(), 0);
+  delete dmg.flags[MOD].basicDamage.done.tok.cleared;   // откат до появления отметки: устаревшие true кнопку не отнимают
+  assert.equal(pick(), 1);
+});

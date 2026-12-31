@@ -579,7 +579,6 @@ export async function runRegion(region, message) {
     const u = areaUpdate(use, region.uuid, tokens), point = areaPoint(null, region);
     await message.update({
       [flagPath("use", "state", "area")]: { ...u.area, ...(point && { point }) },   // точка — для сдвига от центра после удаления региона
-      ...(S.get("useToolbeltTargetHelper") && compat.toolbeltTargetHelper().enabled && { "flags.pf2e-toolbelt.targetHelper.targets": tokens.map((t) => t.uuid) }),   // skip Toolbelt: цели области пишем вместо его Template Helper
       [flagPath("use", "targets")]: u.targets,
       ...Object.assign({}, ...u.drop.map((k) => forcedDelete(flagPath("use", "state", "challenge", "results", k))))
     });

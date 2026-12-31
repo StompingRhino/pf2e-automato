@@ -50,7 +50,6 @@ async () => {
   const prevScene = game.scenes.viewed, prevCombat = game.combats.viewed;
   const pfSet = game.user.flags.pf2e?.settings ?? {};
   const origFlags = { showCheckDialogs: pfSet.showCheckDialogs, showDamageDialogs: pfSet.showDamageDialogs };
-  const tbPrev = game.settings.get(MOD, "useToolbeltTargetHelper");
   const MODES = ["mode.effect", "mode.challenge", "mode.apply"], modePrev = Object.fromEntries(MODES.map((k) => [k, setting(k)]));
   const setMode = (k, v) => game.settings.set(MOD, k, v);
   const notes = [];
@@ -745,7 +744,6 @@ async () => {
   const pick = S.filter((s) => (!opts.only || opts.only.includes(s.id)) && !opts.skip.includes(s.id));
   try {
     await setFlags({ showCheckDialogs: false, showDamageDialogs: false });
-    await game.settings.set(MOD, "useToolbeltTargetHelper", false);
     for (const k of MODES) await setMode(k, "auto");
     for (const s of pick) {
       const infos = [];
@@ -774,7 +772,6 @@ async () => {
   } finally {
     Object.assign(N, nOrig);
     for (const k of MODES) { try { await setMode(k, modePrev[k]); } catch { /* ok */ } }
-    try { await game.settings.set(MOD, "useToolbeltTargetHelper", tbPrev); } catch { /* ok */ }
     try { await setFlags(origFlags); } catch { /* ok */ }
     await sweep();
     await prevScene?.view();

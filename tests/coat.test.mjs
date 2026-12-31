@@ -36,7 +36,7 @@ const { stepText } = await import("../scripts/chat.mjs");
 const validate = rules.validateRule;
 
 beforeEach(() => {
-  Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", useToolbeltTargetHelper: false, yieldToAutomations: false });
+  Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", yieldToAutomations: false });
   msgs = new Map(); uuids = new Map(); created = [];
   game.user.isActiveGM = true;
 });

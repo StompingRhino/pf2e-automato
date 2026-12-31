@@ -2,8 +2,8 @@
 import { MOD, L, DEGREES, callGM, damageLabel, sluggify, condValued } from "./util.mjs";
 import { placeUnder } from "./damage-button.mjs";
 import { modeOf, effectiveMode, S } from "./settings.mjs";
-import { automationsGroups, toolbeltTargetHelper, EXTERNAL } from "./compat.mjs";
-import { analyze, turnEnv, tbBroken } from "./turn-model.mjs";
+import { automationsGroups, EXTERNAL } from "./compat.mjs";
+import { analyze, turnEnv } from "./turn-model.mjs";
 import * as saves from "./saves.mjs";
 import * as checks from "./checks.mjs";
 import * as cast from "./cast.mjs";
@@ -60,7 +60,6 @@ export const defaultEnv = () => ({
   lang: game.i18n.lang,
   resumeMinutes: S.get("resumeMinutes"),
   groups: automationsGroups,
-  toolbelt: (() => { const th = toolbeltTargetHelper(); return th.enabled && th.checks && S.get("useToolbeltTargetHelper"); })(),
   tokenDoc: tokenDocOf,
   message: (id) => game.messages.get(id),
   tokenName: (key, use) => tokenDocOf(key, use)?.name ?? key,
@@ -69,7 +68,6 @@ export const defaultEnv = () => ({
   isActorPc: (uuid) => !!fromUuidSync(uuid)?.hasPlayerOwner,
   isPc: (key, use) => !!tokenDocOf(key, use)?.actor?.hasPlayerOwner,
   activeGM: !!game.users?.activeGM,
-  tbTargets: !!S.get("useToolbeltTargetHelper"),
   // имя атакующего: то же правило, что у pf2e для имён токенов
   seesAttacker: (h) => !game.pf2e?.settings?.tokens?.nameVisibility || game.messages.get(h.attack)?.token?.playersCanSeeName !== false,
   isOwner: (key, use, user) => !!tokenDocOf(key, use)?.actor?.testUserPermission(user, "OWNER"),
@@ -291,7 +289,7 @@ export function buildViewModel(message, user, env = null) {
     if (on.zone || on.challenge || on.check || on.apply?.length || rule.macros?.length) {
       const ageMin = (env.now - (use.createdAt ?? env.now)) / 60000;
       // модуль сам бросает за цели-NPC: ведущему ждать некого (кроме зависшего — тогда «Дозапустить»)
-      const rolling = on.challenge && !on.check && env.mode("challenge") === "auto" && ageMin < env.resumeMinutes && !env.toolbelt && env.activeGM !== false
+      const rolling = on.challenge && !on.check && env.mode("challenge") === "auto" && ageMin < env.resumeMinutes && env.activeGM !== false
         && (use.targets ?? []).some((x) => !x.far && !env.isPc?.(x.key, use));
       vm.waiting = { text: t(!rolling ? "chat.waiting" : isGM ? "chat.rolling" : "chat.gmRolls"), canResume: isGM && ageMin >= env.resumeMinutes };
     }
@@ -351,7 +349,7 @@ export function buildViewModel(message, user, env = null) {
         changed: r?.changedAfterApply ? t("chat.changed") : null,
         applied: ap && seen ? ap.ops?.length && ap.ops.every((x) => x.op === "kept") ? t("chat.kept") : t("chat.applied", { degree: t(`chat.degree.${DEGREES[ap.degree]}`) }) : null,
         plan,
-        canRoll: !r && !held && !immune && !state.awaitingActions && modeChallenge !== "off" && !(modeChallenge === "auto" && !state.challenge?.rollTried?.[key] && (ck ? env.isActorPc && !env.isActorPc(use.actor) : env.isPc && !env.isPc(key, use))) && ck?.roll !== "system" && (ck ? (isGM || env.isActorOwner(use.actor, user)) : !env.toolbelt && (isGM || env.isOwner(key, use, user))),
+        canRoll: !r && !held && !immune && !state.awaitingActions && modeChallenge !== "off" && !(modeChallenge === "auto" && !state.challenge?.rollTried?.[key] && (ck ? env.isActorPc && !env.isActorPc(use.actor) : env.isPc && !env.isPc(key, use))) && ck?.roll !== "system" && (ck ? (isGM || env.isActorOwner(use.actor, user)) : (isGM || env.isOwner(key, use, user))),
         canApply: isGM && !!r && !ap && !immune && !state.counter?.reverted && (effects(steps) || !!imm) && (modeApply === "button" || (modeApply === "auto" && (!!state.challenge?.autoTried?.[key] || deferred))),   // auto применяет сам; после попытки (сбой, «Отменить») кнопка возвращается
         canUndo: isGM && !!ap,
         waiting: !r && !immune,
@@ -375,19 +373,11 @@ export function buildViewModel(message, user, env = null) {
     for (const r of rows) {
       if (r.canApply) Object.assign(r, { main: !bulkApply && !rollMain, applyText: t(!bulkApply && separate ? "chat.applyEffects" : "chat.apply") });
     }
-    // Toolbelt прячем, только если у каждой строки без итога есть свой путь: кнопка у имеющего право или бросок, который модуль действительно сделает
-    const moduleRolls = env.activeGM !== false && Number.isFinite(use.dc ?? ch.dc?.value);
-    const hasPath = (r) => {
-      if (state.awaitingActions) return false;
-      if (env.isPc?.(r.key, use)) return true;
-      return modeChallenge === "auto" && !state.challenge?.rollTried?.[r.key] ? moduleRolls : env.activeGM !== false;
-    };
-    const ownRolls = !ck && rows.length > 0 && modeChallenge !== "off" && !env.toolbelt && !use.targets?.some((x) => x.far) && rows.filter((r) => r.waiting).every(hasPath);
-    // своя мишень: добавить цель после сотворения (мишень Toolbelt правит только его список, наш снимок её не видит)
-    const canAim = canAct && !env.tbTargets && !env.toolbelt && saves.aimable(use, modeChallenge);
+    // своя мишень: добавить цель после сотворения
+    const canAim = canAct && saves.aimable(use, modeChallenge);
     const noTarget = canAim && !!use.needsTarget && !rows.length && !use.targets?.length;
     // строк нет и ни область, ни число действий не ждём (все иммунны, отсеяны when, цели не выбраны) — ждать нечего
-    if (!state.counter?.reverted && !allFar && (rows.length || noTarget || state.awaitingActions || ((state.awaitingRegion || waitsArea) && !state.area)) && modeChallenge !== "off" && !(env.toolbelt && !ck) && ck?.roll !== "system") {
+    if (!state.counter?.reverted && !allFar && (rows.length || noTarget || state.awaitingActions || ((state.awaitingRegion || waitsArea) && !state.area)) && modeChallenge !== "off" && ck?.roll !== "system") {
       const resolved = rows.length > 0 && rows.every((r) => !r.waiting);
       vm.path = pathSteps({
         actions: state.awaitingActions != null || message.flags?.[MOD]?.cast?.actions ? !state.awaitingActions : null,
@@ -397,9 +387,7 @@ export function buildViewModel(message, user, env = null) {
       })?.map((s) => ({ ...s, label: t(`chat.path.${s.id}`) }));
     }
     vm.challenge = {
-      ownRolls: ownRolls || noTarget,   // кнопки Toolbelt на карточке прячем (chat.css .paf-tb-off)
-      keepTbRows: Object.values(state.challenge?.results ?? {}).some((r) => r.src === "toolbelt"),   // бросали через Toolbelt — в его строках переброс
-      keepTbAim: !!env.tbTargets,   // мишень Toolbelt — источник целей модуля
+      hideTb: modeChallenge !== "off",   // кнопки и строки целей Toolbelt на карточке прячем (chat.css .paf-tb-off)
       canAim,
       rollMain,
       bulkMain: !rollMain,
@@ -414,7 +402,7 @@ export function buildViewModel(message, user, env = null) {
       dc: dcKnown != null ? t("chat.dc", { dc: dcKnown }) : null,
       dcUnknown: !ck && showDc && dcKnown == null ? t("chat.dcUnknown") : null,
       canSetDC: isGM && !allFar && (ck ? ck.vs?.dc != null : dcKnown == null) && isEmpty(state.challenge?.results),   // у проверки с фиксированной СЛ — ГМ правит её (Lingering Composition: СЛ по уровню существ)
-      toolbelt: ck ? (rows.length || allFar || !(isUse || isRoll) ? null : t(isRoll ? "checks.noTargetRoll" : "checks.noTargets")) : env.toolbelt ? t("chat.challengeOff")
+      note: ck ? (rows.length || allFar || !(isUse || isRoll) ? null : t(isRoll ? "checks.noTargetRoll" : "checks.noTargets"))
         : use.needsTarget && !state.awaitingActions && !rows.length && !use.targets?.length ? t(noTarget ? "chat.aimNone" : "checks.noTargets") : null,
       rows,
       pending: pendingText(applicable, env),
@@ -529,14 +517,10 @@ export async function renderBlock(message, html) {
   const showVm = vm && !vm.empty;
   // блок — прямой потомок .message-content, у шёпота реакции — внутри его карточки (.paf-sheet)
   const drop = () => root.querySelectorAll(":scope > .pf2e-automato, .paf-sheet > .pf2e-automato").forEach((el) => el.remove());
-  root.classList.toggle("paf-tb-off", !!vm?.challenge?.ownRolls);
-  root.classList.toggle("paf-tb-rows", !!vm?.challenge?.keepTbRows);
-  root.classList.toggle("paf-tb-aim", !!vm?.challenge?.keepTbAim);
+  root.classList.toggle("paf-tb-off", !!vm?.challenge?.hideTb);
   // бросок, который стал задачей вкладки «Ход», с карточки игрока уходит (у ведущего задач нет)
   const own = showVm && vm.challenge && !game.user.isGM ? analyze(message, game.user, turnEnv()) : null;
-  // строку Toolbelt не нашли — вкладка отсылает на карточку, «кнопка во вкладке» на ней была бы неправдой
-  const moved = new Set(own && !tbBroken.has(message.id) ? own.tasks.flatMap((t) => t.keys ?? []) : []);
-  root.classList.toggle("paf-turn-own", !!own?.covered);
+  const moved = new Set(own?.tasks.flatMap((t) => t.keys ?? []));
   if (moved.size) moveToTab(vm, moved);
   if (!showVm && !reaction) return void drop();
   template ??= await foundry.applications.handlebars.getTemplate(TEMPLATE);   // до ready() (F5) шаблона ещё нет
@@ -635,7 +619,7 @@ export async function rollTask(messageId, key, tokenUuid = null) {
   if (key === "all") return callGM("rollSaveFor", messageId, key);   // «Бросить за всех»: только ведущему (права rollSaveFor)
   const message = game.messages.get(messageId);
   const use = message?.flags?.[MOD]?.use;
-  const tokenDoc = use && (tokenDocOf(key, use) ?? (tokenUuid ? fromUuidSync(tokenUuid) : null));   // цель только из списка Toolbelt в снимке не числится
+  const tokenDoc = use && (tokenDocOf(key, use) ?? (tokenUuid ? fromUuidSync(tokenUuid) : null));
   const actor = tokenDoc?.actor;
   const ck = use?.rule?.onUse?.check;
   if (ck) {   // бросает автор: PC — локально, NPC — через ГМа

@@ -43,7 +43,7 @@
     {{/inline}}
     <details class="paf-challenge{{#if vm.challenge.settled}} paf-settled{{/if}}" data-resolved="{{vm.challenge.resolved}}" data-rows="{{vm.challenge.rows.length}}" aria-live="polite" open>
       <summary class="paf-summary">{{vm.challenge.summary}}</summary>{{!-- всегда: без summary браузер пишет «Сведения»; виден только у .paf-settled --}}
-      {{#if vm.challenge.toolbelt}}<p class="paf-note">{{vm.challenge.toolbelt}}</p>{{/if}}
+      {{#if vm.challenge.note}}<p class="paf-note">{{vm.challenge.note}}</p>{{/if}}
       {{#if vm.challenge.tally}}<p class="paf-note paf-tally">{{vm.challenge.tally}}</p>{{/if}}
       {{#if vm.challenge.bulkTop}}{{> bulk}}{{/if}}
       {{#if vm.challenge.rows.length}}

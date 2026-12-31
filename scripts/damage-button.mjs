@@ -6,18 +6,17 @@
 // описании гасятся (quench) — но только пока модуль и вправду наносит: режимы effect/challenge/apply (ruleFormulas).
 // Место — под блоком спасбросков модуля (порядок сверху вниз: спасброски, урон); блок рисуется асинхронно, переносит chat.mjs (placeUnder).
 import { MOD, L, DEGREES, callGM } from "./util.mjs";
-import { modeOf, S } from "./settings.mjs";
-import { EXTERNAL, toolbeltTargetHelper } from "./compat.mjs";
+import { modeOf } from "./settings.mjs";
+import { EXTERNAL } from "./compat.mjs";
 import { applyPersistent } from "./apply.mjs";
 import * as saves from "./saves.mjs";
-import { isCheck, hasImmunity } from "./checks.mjs";
+import { hasImmunity } from "./checks.mjs";
 import { asking, pendingActions } from "./builtin/variable-cast.mjs";
 import { maneuversOf } from "./builtin/maneuver.mjs";
 import { castOrigin, itemSlug, paHas } from "./builtin/lib.mjs";
 import { kindOf } from "./builtin/spellshape.mjs";
 import { SLUG as SPIRIT_LINK } from "./builtin/spirit-link.mjs";
 import { isCounterGate } from "./hold.mjs";
-import { tasksOf } from "./turn-model.mjs";
 
 const SEL = EXTERNAL.selectors;
 
@@ -253,11 +252,11 @@ export function savesLater(item, on, cardText = "") {
 }
 
 /** Чистая: статистики, чей бросок по этой карточке делает модуль; пусто — ссылки живые. targets — сколько строк целей ему есть бросать. */
-export function automatedStats({ use, item, mode = "auto", toolbelt = false, held = false, targets = 0, text = "" }) {
+export function automatedStats({ use, item, mode = "auto", held = false, targets = 0, text = "" }) {
   const on = use?.rule?.onUse, ch = on?.challenge ?? on?.check;
   if (!ch?.statistic || use.state?.yielded || use.state?.awaitingActions || held || mode === "off" || !targets) return [];
   if (item?.system?.actionType?.value === "passive" || item?.system?.traits?.value?.includes("aura")) return [];
-  if (ch.roll === "system" || (toolbelt && !isCheck(ch))) return [];   // бросает система или Toolbelt
+  if (ch.roll === "system") return [];   // бросает система
   if (on.targets === "area" && !use.state?.area) return [];
   if (savesLater(item, on, text)) return [];
   return [ch.statistic].flat();
@@ -288,9 +287,7 @@ export async function quenchChecks(message, html) {
     && (use.state?.challenge?.results?.[key] || !(ch.immunity && hasImmunity(token.actor, ch.immunity, use.actor)))).length;
   // сообщение активации без origin: message.item нет — предмет берём из снимка
   const item = message.item ?? (use.item?.uuid ? fromUuidSync(use.item.uuid) : null);
-  // своя задача во вкладке «Ход» — ссылка гаснет и при бросках Toolbelt
-  const toolbelt = S.get("useToolbeltTargetHelper") && toolbeltTargetHelper().checks && !tasksOf(message, game.user).some((t) => t.type === "save");
-  const stats = automatedStats({ use, item, mode: modeOf("challenge"), toolbelt,
+  const stats = automatedStats({ use, item, mode: modeOf("challenge"),
     held: isCounterGate(message), targets, text: html.querySelector(".card-content")?.textContent });
   for (const a of checksToQuench(links, stats)) {
     a.querySelector("[data-pf2-repost]")?.remove();
@@ -307,7 +304,7 @@ export function placeUnder(html, anchor) {
   if (box && anchor) at.after(box);
   const sys = html.querySelector(SEL.spellDamage)?.closest(".spell-button");   // системная «Бросить урон» заклинания — тоже под спасброски
   if (sys && anchor) at.after(sys);
-  // шаг спасбросков пройден (у всех целей итог) — кнопка спасброска pf2e больше не нужна; пока ждём — через неё бросают вручную / Toolbelt
+  // шаг спасбросков пройден (у всех целей итог) — кнопка спасброска pf2e больше не нужна; пока ждём — через неё бросают вручную
   if (anchor?.dataset?.resolved === "true" && Number(anchor.dataset.rows) > 0) for (const b of html.querySelectorAll(SEL.spellSave)) b.hidden = true;
   if (anchor?.dataset?.resolved !== "false") return;
   if (box) box.hidden = true;

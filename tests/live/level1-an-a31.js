@@ -50,7 +50,6 @@ async () => {
   const prevScene = game.scenes.viewed, prevCombat = game.combats.viewed;
   const pfSet = game.user.flags.pf2e?.settings ?? {};
   const origFlags = { showCheckDialogs: pfSet.showCheckDialogs, showDamageDialogs: pfSet.showDamageDialogs };
-  const tbPrev = game.settings.get(MOD, "useToolbeltTargetHelper");
   const applyPrev = game.settings.get(MOD, "mode.apply");
   const notes = [];
   const N = ui.notifications, nOrig = { warn: N.warn, error: N.error };
@@ -334,7 +333,6 @@ async () => {
   const pick = S.filter((s) => (!opts.only || opts.only.includes(s.id)) && !opts.skip.includes(s.id));
   try {
     await setFlags({ showCheckDialogs: false, showDamageDialogs: false });
-    await game.settings.set(MOD, "useToolbeltTargetHelper", false);   // NPC бросают сами
     await game.settings.set(MOD, "mode.apply", "auto");   // степень применяется сама; прежнее значение вернём в finally
     for (const s of pick) {
       const t = { fails: [], n: 0, ok(c, label) { this.n++; if (!c) this.fails.push(label); } };
@@ -364,7 +362,6 @@ async () => {
     Object.assign(N, nOrig);
     console.error = ceOrig;
     window.removeEventListener("error", onErr); window.removeEventListener("unhandledrejection", onErr);
-    try { await game.settings.set(MOD, "useToolbeltTargetHelper", tbPrev); } catch { /* ok */ }
     try { await game.settings.set(MOD, "mode.apply", applyPrev); } catch { /* ok */ }
     try { await setFlags(origFlags); } catch { /* ok */ }
     await sweep();

@@ -55,7 +55,7 @@ const env = (over = {}) => ({ t: (k) => k, mode: (k) => settings[`mode.${k}`], n
 const GM = { id: "gm", isGM: true };
 
 beforeEach(() => {
-  Object.assign(settings, { "mode.challenge": "auto", "mode.apply": "button", "mode.macro": "auto", useToolbeltTargetHelper: false, yieldToAutomations: true, resumeMinutes: 30 });
+  Object.assign(settings, { "mode.challenge": "auto", "mode.apply": "button", "mode.macro": "auto", yieldToAutomations: true, resumeMinutes: 30 });
   msgs = new Map(); whispers = [];
   uuids = new Map([["Scene.s.Token.orc", mkToken()], ["Actor.orc", mkToken().actor]]);
 });
@@ -114,7 +114,7 @@ test("onRollMessage: без цели — блок «нет цели», резу�
   assert.deepEqual(m.flags[MOD].use.targets, []);
   assert.equal(m.flags[MOD].use.state.challenge, undefined);
   assert.equal(await onRollMessage(m), null);
-  assert.equal(buildViewModel(m, GM, env()).challenge.toolbelt, "checks.noTargetRoll");
+  assert.equal(buildViewModel(m, GM, env()).challenge.note, "checks.noTargetRoll");
 });
 
 test("onRollMessage: не наш случай — маркер, нет правила, режим challenge=off, не активный ГМ", async () => {

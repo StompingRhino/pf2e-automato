@@ -10,9 +10,8 @@ import { sustainAct, reshapeAct } from "./sustain.mjs";
 import { rageAct } from "./builtin/rage.mjs";
 import { followAct } from "./builtin/strike-effects.mjs";
 import { parseMarker, rollOfRow } from "./saves.mjs";
-import { toolbeltMessageTargets } from "./compat.mjs";
 import { isCard } from "./damage-button.mjs";
-import { collectTasks, tableModel, tasksOf, turnEnv, lastResult, tbRowOf, tbBroken, strikeState, strikeCardOpen, damagedAttack, rerollPoints, isAttack, isStrikeCard, broken, STRIKE_BUTTONS,
+import { collectTasks, tableModel, tasksOf, turnEnv, lastResult, strikeState, strikeCardOpen, damagedAttack, rerollPoints, isAttack, isStrikeCard, broken, STRIKE_BUTTONS,
   cardOpen, cardCss, consumed, isStepCard, logEl, turnKeyOf, CARD_STEPS, stale, summoning, sustainEnded } from "./turn-model.mjs";
 
 export const TAB = "pafTurn";
@@ -56,7 +55,6 @@ export function context() {
     now.mod = Number.isFinite(mod) ? (mod < 0 ? String(mod) : `+${mod}`) : null;
     const own = ["fortitude", "reflex", "will"].includes(now.statistic) ? `turn.tab.rollSave.${now.statistic}` : null;   // винительный падеж: подпись pf2e — именительный
     now.roll = own ? L(own) : L("turn.tab.roll", { stat: now.statLabel });
-    now.broken = tbBroken.has(now.messageId);
   }
   if (now?.type === "strike") Object.assign(now, { isStrike: true, off: busy.has(now.id), single: now.buttons.length === 1, inLog: !!logEl(now.messageId), rerollLabel: now.reroll ? L("turn.tab.reroll", { n: now.reroll }) : null });
   if (now?.type === "card") Object.assign(now, { isCard: true, off: busy.has(now.id), inLog: !!now.steps, rerollLabel: now.reroll ? L("turn.tab.reroll", { n: now.reroll }) : null,
@@ -74,14 +72,8 @@ function resultContext(env, now) {
   env.attackOf = attackOf;
   last = lastResult(game.user, env);
   // эту атаку или итоги целей этой карточки уже показывает задача — не дублируем
-  if (!last || (now && ((!last.key && now.messageId === last.messageId && now.waiting?.length) || (last.attackId && [now.messageId, now.rerollId].includes(last.attackId))))) return null;
-  let n = 0;
-  if (last.rollId) n = now?.rerollId === last.rollId ? 0 : rerollPoints(game.messages.get(last.rollId));
-  // спасбросок Toolbelt: сообщения броска нет — можно ли перебросить, знает только его строка
-  else if (last.key) {
-    const message = game.messages.get(last.messageId);
-    if (tbLink(message, last.key, "a.reroll")) n = fromUuidSync(message.flags[MOD].use.targets?.find((t) => t.key === last.key)?.uuid)?.actor?.getResource?.("hero-points")?.value ?? 0;
-  }
+  if (!last || (now && ((now.messageId === last.messageId && now.waiting?.length) || (last.attackId && [now.messageId, now.rerollId].includes(last.attackId))))) return null;
+  const n = last.rollId && now?.rerollId !== last.rollId ? rerollPoints(game.messages.get(last.rollId)) : 0;
   return { ...last, rerollLabel: n ? L("turn.tab.reroll", { n }) : null, off: busy.has("result") };
 }
 
@@ -142,14 +134,6 @@ export async function press(task, step, ev = {}) {
   redraw(message);
 }
 
-/** Кнопка selector в строке цели key у Toolbelt (в root или в логе) | null. */
-function tbLink(message, key, selector, root = logEl(message.id)) {
-  const row = root && tbRowOf(toolbeltMessageTargets(message), key);
-  if (!row) return null;
-  return [...root.querySelectorAll(".pf2e-toolbelt-target-targetRows:not(.pf2e-toolbelt-target-damage) .target-row")]
-    .filter((el) => el.querySelector(".name")?.textContent.trim() === row.name)[row.nth]?.querySelector(selector) ?? null;
-}
-
 /** «Урон» нажимает кнопку pf2e на карточке атаки в логе и ждёт бросок; нет кнопки или броска — кнопки возвращаются на карточку. */
 export async function damage(task, outcome) {
   const message = game.messages.get(task.messageId), origin = message.flags.pf2e.origin?.uuid;
@@ -196,32 +180,6 @@ async function reroll(id) {
 
 async function rerollResult() {
   if (last?.rollId) return reroll(last.rollId);
-  if (last?.key) tbLink(game.messages.get(last.messageId), last.key, "a.reroll")?.click();   // окно выбора переброса — у Toolbelt, результат за игрока не выбираем
-}
-
-/** Бросок: при спасбросках Toolbelt жмём кнопку его строки (он пишет результат, перебрасывает и считает урон), иначе обычный путь карточки. */
-async function roll(task) {
-  const message = game.messages.get(task.messageId);
-  const row = turnEnv().toolbelt && !message?.flags?.[MOD]?.use?.rule?.onUse?.check && tbRowOf(toolbeltMessageTargets(message), task.key);
-  if (!row) return rollTask(task.messageId, task.key, task.tokenUuid);
-  const find = (root) => tbLink(message, task.key, 'a.roll[data-action="roll-save"]', root);
-  let root = logEl(message.id), link = root && find(root);
-  if (!link) {
-    root = await message.renderHTML();   // сообщения нет в логе: Toolbelt дорисовывает строки асинхронно
-    for (let i = 0; i < 30 && !(link = find(root)); i++) await new Promise((r) => setTimeout(r, 100));
-  }
-  if (!link) {
-    tbBroken.add(message.id);
-    ui.notifications.warn(L("turn.tab.tbMissing"));
-    return redraw(message);
-  }
-  // у click() нет промиса: держим кнопку до результата Toolbelt
-  let done, hook, timer;
-  const wait = new Promise((r) => { done = r; });
-  hook = Hooks.on("pf2e-toolbelt.rollSave", (p) => { if (p.message?.id === message.id && p.target?.id === task.key) done(); });
-  timer = setTimeout(done, 15_000);
-  link.click();
-  try { await wait; } finally { clearTimeout(timer); Hooks.off("pf2e-toolbelt.rollSave", hook); }
 }
 
 /** Кнопка необязательного действия. Сбой — задачи больше нет, кнопка вернулась на карточку. */
@@ -266,7 +224,7 @@ async function act(target, ev) {
   ui[TAB].render();
   try {
     if (turn === "roll") {
-      const res = await roll(task);
+      const res = await rollTask(task.messageId, task.key, task.tokenUuid);
       if (res?.ok === false && res.reason !== "no-gm") ui.notifications.warn(L("chat.failed", { reason: res.error ?? res.reason }));
     } else if (turn === "prompt") await runPrompt(task, arg, ev);
     else if (turn === "damage") await damage(task, arg);

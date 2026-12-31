@@ -51,7 +51,6 @@ async () => {
   const prevScene = game.scenes.viewed, prevCombat = game.combats.viewed;
   const pfSet = game.user.flags.pf2e?.settings ?? {};
   const origFlags = { showCheckDialogs: pfSet.showCheckDialogs, showDamageDialogs: pfSet.showDamageDialogs };
-  const tbPrev = game.settings.get(MOD, "useToolbeltTargetHelper");
   const notes = [];
   const N = ui.notifications, nOrig = { warn: N.warn, error: N.error };
   const ceOrig = console.error;   // стек ошибок модуля (в уведомление попадает только сообщение)
@@ -576,7 +575,6 @@ async () => {
   const pick = S.filter((s) => (!opts.only || opts.only.includes(s.id)) && !opts.skip.includes(s.id));
   try {
     await setFlags({ showCheckDialogs: false, showDamageDialogs: false });
-    await game.settings.set(MOD, "useToolbeltTargetHelper", false);   // NPC бросают сами
     for (const s of pick) {
       const t = { fails: [], n: 0, ok(c, label) { this.n++; if (!c) this.fails.push(label); } };
       let e = null, status = "ok", detail = "";
@@ -605,7 +603,6 @@ async () => {
     Object.assign(N, nOrig);
     console.error = ceOrig;
     window.removeEventListener("error", onErr); window.removeEventListener("unhandledrejection", onErr);
-    try { await game.settings.set(MOD, "useToolbeltTargetHelper", tbPrev); } catch { /* ok */ }
     try { await setFlags(origFlags); } catch { /* ok */ }
     await sweep();
     await dropPack();

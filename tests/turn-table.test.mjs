@@ -17,7 +17,7 @@ const env = (over = {}) => {
   const e = {
     t: (k, d) => (d ? `${k}${JSON.stringify(d)}` : k), lang: "ru", turnSince: 100, now: 1000, resumeMinutes: 30, metagame: { results: true, dcs: true },
     feed: () => e.messages, message: (id) => e.messages.find((m) => m.id === id), messages: [], mode: (k) => ({ challenge: "auto", damage: "button", apply: "button", effect: "button", zone: "button" })[k] ?? "off",
-    groups: () => [], toolbelt: false, activeGM: true, tbList: () => null, tokenName: (k) => `tok-${k}`, isOwner: () => true, isActorOwner: () => true,
+    groups: () => [], toolbelt: false, activeGM: true, tokenName: (k) => `tok-${k}`, isOwner: () => true, isActorOwner: () => true,
     isPc: (k) => k.startsWith("pc"), isActorPc: (u) => u === "Actor.pc", actorOf: (k) => `Actor.${k}`, sourceName: () => "Меллик", uuidName: () => null,
     statLabel: (s) => s, conditionLabel: (s) => s, online: () => true, combatStarted: (id) => id === "on", tokenDoc: (k) => ({ id: k, flags: {} }),
     rollHeld: () => false, immune: () => false, checkDc: () => 15, castInfo: () => ({}), ...over
@@ -40,7 +40,7 @@ const kinds = (m, over) => only(m, over).rows.map((r) => r.kind);
 const step = (m, over) => { const c = only(m, over); return c && [c.step.replace("turn.tab.gm.", "").replace(/\{.*/, ""), c.badge]; };
 const results = (map) => ({ challenge: { results: Object.fromEntries(Object.entries(map).map(([k, degree]) => [k, { degree, total: 10 + degree }])) } });
 
-test("состояния строки: порядок — итог, иммунитет, удержан, игрок, СЛ, Toolbelt, модуль, ваш бросок", () => {
+test("состояния строки: порядок — итог, иммунитет, удержан, игрок, СЛ, модуль, ваш бросок", () => {
   const state = { challenge: { results: { done: { degree: 2, total: 22 } }, applied: { done: { degree: 2 } } } };
   const on = { targets: "selected", challenge: challenge({ immunity: { slug: "x" } }) };
   const c = only(card({ keys: ["done", "imm", "held", "pc1", "npc"], on, state }), { immune: (k) => k === "imm", rollHeld: (_m, k) => k === "held" });
@@ -77,13 +77,6 @@ test("СЛ не вычислилась (dcFailed) — «задайте СЛ» в
   assert.deepEqual(kinds(card({ state: failed, use: { dc: 20 } })), ["module"]);
   const check = card({ on: { targets: "selected", check: { statistic: "athletics", vs: { dc: 15 } } }, use: { actor: "Actor.npc" } });
   assert.deepEqual(kinds(check, { mode: (k) => (k === "challenge" ? "button" : "off") }), ["yours"]);
-});
-
-test("Toolbelt: спасбросок NPC — строкой и в значке; проверка автора мимо Toolbelt", () => {
-  assert.deepEqual(kinds(card(), { toolbelt: true }), ["toolbelt"]);
-  assert.deepEqual(step(card(), { toolbelt: true }), ["yourRoll", true]);
-  const check = card({ on: { targets: "selected", check: { statistic: "athletics", vs: { dc: 15 } } }, use: { actor: "Actor.npc" } });
-  assert.deepEqual(kinds(check, { toolbelt: true }), ["module"]);
 });
 
 test("oneRoll: один бросок на все цели", () => {

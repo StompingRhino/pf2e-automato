@@ -22,7 +22,6 @@
         "damageGate": { "name": "Damage by attack outcome", "hint": "Automatically: after an attack roll only the matching damage button stays (hit - Damage, critical hit - Critical); misses get none. Strike buttons on the sheet are not covered." }
       },
       "yieldToAutomations": { "name": "Yield to pf2e-automations", "hint": "Do not run rules for items already covered by an active pf2e-automations group. Individual rules can override this." },
-      "useToolbeltTargetHelper": { "name": "Use Toolbelt Target Helper", "hint": "If Target Helper is enabled, it makes the challenge rolls instead of this module." },
       "challenge": {
         "messageMode": { "name": "NPC roll visibility", "hint": "Public or GM only." }
       },

@@ -56,7 +56,6 @@ async () => {
   const prevScene = game.scenes.viewed, prevCombat = game.combats.viewed;
   const pfSet = game.user.flags.pf2e?.settings ?? {};
   const origFlags = { showCheckDialogs: pfSet.showCheckDialogs, showDamageDialogs: pfSet.showDamageDialogs };
-  const tbPrev = game.settings.get(MOD, "useToolbeltTargetHelper");
   const applyPrev = setting("mode.apply");
   const confirmPrev = foundry.applications.api.DialogV2.confirm;
   const notes = [];
@@ -418,7 +417,6 @@ async () => {
   const pick = S.filter((s) => (!opts.only || opts.only.includes(s.id)) && !opts.skip.includes(s.id));
   try {
     await setFlags({ showCheckDialogs: false, showDamageDialogs: false });
-    await game.settings.set(MOD, "useToolbeltTargetHelper", false);   // NPC бросают сами
     if (applyPrev !== "auto") await game.settings.set(MOD, "mode.apply", "auto");
     for (const s of pick) {
       const t = { fails: [], n: 0, ok(c, label) { this.n++; if (!c) this.fails.push(label); } };
@@ -445,7 +443,6 @@ async () => {
     Object.assign(N, nOrig);
     foundry.applications.api.DialogV2.confirm = confirmPrev;
     try { await game.settings.set(MOD, "mode.apply", applyPrev); } catch { /* ok */ }
-    try { await game.settings.set(MOD, "useToolbeltTargetHelper", tbPrev); } catch { /* ok */ }
     try { await setFlags(origFlags); } catch { /* ok */ }
     await sweep();
     await prevScene?.view();

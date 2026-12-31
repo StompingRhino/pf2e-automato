@@ -129,7 +129,7 @@ test("связь: lowWhy разбора доходит до clearBasic", async (
 test("карточка урона: игроку «нанесёт ведущий», пока урон его ждёт", async () => {
   const shown = async (flags) => {
     const p = pair({ flags }), added = [];
-    const root = { addEventListener() {}, querySelectorAll: () => [], querySelector: () => ({ append: (el) => added.push(el.innerHTML) }) };
+    const root = { classList: { toggle: (c, on) => assert.deepEqual([c, on], ["paf-tb-dmg", true]) }, addEventListener() {}, querySelectorAll: () => [], querySelector: () => ({ append: (el) => added.push(el.innerHTML) }) };
     globalThis.HTMLElement = class {}; globalThis.MutationObserver = class { observe() {} disconnect() {} };
     globalThis.document = { createElement: () => ({}) };
     foundry.utils.escapeHTML = (s) => s;
@@ -203,7 +203,7 @@ test("строка ведущего есть в шаблоне", () => {
 });
 
 test("испытание без целей: «выберите цель» — только когда цель нужна", () => {
-  const note = (m) => buildViewModel(m, pl, env()).challenge.toolbelt;
+  const note = (m) => buildViewModel(m, pl, env()).challenge.note;
   assert.equal(note(msg({ targets: [] })), "chat.aimNone");
   assert.equal(note(msg({ targets: [], use: { needsTarget: undefined } })), null);
   assert.equal(note(msg({ targets: [], state: { awaitingActions: true } })), null);

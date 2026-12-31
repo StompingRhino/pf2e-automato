@@ -57,7 +57,6 @@ async () => {
   const prevScene = game.scenes.viewed, prevCombat = game.combats.viewed;
   const pfSet = game.user.flags.pf2e?.settings ?? {};
   const origFlags = { showCheckDialogs: pfSet.showCheckDialogs, showDamageDialogs: pfSet.showDamageDialogs };
-  const tbPrev = game.settings.get(MOD, "useToolbeltTargetHelper");
   const notes = [];
   const N = ui.notifications, nOrig = { warn: N.warn, error: N.error };
   const ceOrig = console.error;   // стек ошибок модуля (в уведомление попадает только сообщение)
@@ -349,28 +348,6 @@ async () => {
     t.ok(e.A(t2).hitPoints.value === hp2, "новые спасброски/урон по повторной области не запущены");
   });
 
-  sc("toolbelt-targets", "Target Helper Toolbelt включён: цели области модуль пишет в флаг Toolbelt (skip на регионе), спасброски — кнопками Toolbelt, до них область на месте", async (e, t) => {
-    openChat();
-    await game.settings.set(MOD, "useToolbeltTargetHelper", true);
-    try {
-      const A0 = await e.foe("автор"), V1 = await victim(e, "провал");
-      const tA = await e.tok(A0, 1000, 1000, -1), t1 = await e.tok(V1, 1100, 1000, 1);
-      await wait(800);
-      const it = await e.ruleItem(e.A(tA), { v: 1, onUse: { targets: "area", challenge: { statistic: "will", dc: { value: 17 }, basic: false, byDegree: { failure: FRIGHT, criticalFailure: FRIGHT } } } });
-      await rigSave(e, e.A(t1), "will", 17, "failure");
-      await e.fix(10);
-      await e.aim(tA);
-      const m = await useAction(e, it);
-      t.ok(!!m && !!(await waitFor(() => e.use(m), 6000)), "карточка со снимком use");
-      const region = await area(e, m, 1050, 1050, 400, "burst");
-      t.ok(!!region && TB(region) === true, "область создана, skip стоит");
-      const tb = () => game.messages.get(m.id)?.flags?.["pf2e-toolbelt"]?.targetHelper?.targets ?? [];
-      t.ok(await waitFor(() => tb().includes(e.T(t1).uuid), 8000), `цель области в флаге Toolbelt (${JSON.stringify(tb())})`);
-      await wait(5000);
-      t.ok(here(e, region) && !Object.keys(e.results(m)).length, `спасброски не брошены — область на месте (${JSON.stringify(e.results(m))})`);
-    } finally { await game.settings.set(MOD, "useToolbeltTargetHelper", false); }
-  });
-
   sc("target-steps-button-apply", "Шаги на цель без испытания при apply=button, effect=auto: область исчезает (ждёт effect, не apply)", async (e, t) => {
     openChat();
     const prev = setting("mode.apply");
@@ -414,7 +391,6 @@ async () => {
   const applyPrev = setting("mode.apply");
   try {
     await setFlags({ showCheckDialogs: false, showDamageDialogs: false });
-    await game.settings.set(MOD, "useToolbeltTargetHelper", false);   // NPC бросают сами
     if (applyPrev !== "auto") await game.settings.set(MOD, "mode.apply", "auto");   // по умолчанию button: результаты не выдаются сами
     for (const s of pick) {
       const t = { fails: [], n: 0, ok(c, label) { this.n++; if (!c) this.fails.push(label); } };
@@ -445,7 +421,6 @@ async () => {
     console.error = ceOrig;
     window.removeEventListener("error", onErr); window.removeEventListener("unhandledrejection", onErr);
     try { await game.settings.set(MOD, "mode.apply", applyPrev); } catch { /* ok */ }
-    try { await game.settings.set(MOD, "useToolbeltTargetHelper", tbPrev); } catch { /* ok */ }
     try { await setFlags(origFlags); } catch { /* ok */ }
     await sweep();
     await prevScene?.view();

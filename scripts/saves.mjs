@@ -1,10 +1,9 @@
 // Испытания: бросок, приём результата (любой saving-throw), применение по степеням. plan.md §2 saves, §3.C, §3.F.
-import { MOD, L, DEGREES, flagPath, forcedDelete, queue, degreeFromTotal, debug, callGM, isActiveGM, afterDice, sceneOfUuid } from "./util.mjs";
+import { MOD, L, DEGREES, flagPath, forcedDelete, queue, degreeFromTotal, debug, isActiveGM, afterDice, sceneOfUuid } from "./util.mjs";
 import { S, modeOf, effectiveMode } from "./settings.mjs";
 import { card } from "./card.mjs";
 import { headOf } from "./builtin/lib.mjs";
 import { inRange } from "./range.mjs";
-import { toolbeltTargetHelper, toolbeltMessageTargets } from "./compat.mjs";
 import { applyOps, opposed } from "./apply.mjs";
 import { moveOrder, areaPoint } from "./move.mjs";
 import { challengeWho, challengeSteps } from "./rules.mjs";
@@ -30,11 +29,6 @@ export async function uuidLabel(uuid) {
 const safeSync = (uuid) => { try { return uuid ? fromUuidSync(uuid) : null; } catch { return null; } };
 export const marker = (messageId, key) => `${MOD}:${messageId}:${key}`;
 
-export function init() {
-  // Toolbelt Target Helper бросает спасброски с createMessage:false и saving-throw-сообщений не создаёт — результат только в хуках
-  Hooks.on("pf2e-toolbelt.rollSave", (p) => acceptToolbeltSave(p).catch((e) => console.error(`${MOD} | toolbelt rollSave`, e)));
-  Hooks.on("pf2e-toolbelt.rerollSave", (p) => acceptToolbeltSave({ ...p, roll: p.keptRoll, isReroll: true }).catch((e) => console.error(`${MOD} | toolbelt rerollSave`, e)));
-}
 export const isPcActor = (actor) => !!actor?.hasPlayerOwner;
 
 /** Маркер `pf2e-automato:<msgId>:<tokenKey>` в roll options -> {messageId, tokenKey}|null. */
@@ -123,7 +117,7 @@ export async function resolveDC(use, ctx = {}) {
 
 /* ---------- цели ---------- */
 
-/** Цели испытания: [{key, token:TokenDocument}] — Toolbelt (если ведёт цели) -> область -> снимок. */
+/** Цели испытания: [{key, token:TokenDocument}] — область -> снимок. */
 export async function challengeTargets(message) {
   const use = useOf(message);
   if (!use) return [];
@@ -144,20 +138,13 @@ export function challengeApplies(ch, actor, authorUuid, resolved = false) {
 }
 
 async function challengeTargetsAll(message, use) {
-  if (S.get("useToolbeltTargetHelper")) {
-    const tb = toolbeltMessageTargets(message);
-    const far = new Set((use.targets ?? []).filter((t) => t.far).map((t) => t.key));   // цели Toolbelt берутся из его списка — вне дальности отсеиваем по снимку
-    if (tb) return tb.filter((t) => !far.has(t.id)).map((t) => ({ key: t.id, token: t }));
-  }
-  if (use.rule?.onUse?.targets === "area" && use.state?.area) {   // регион не ставили (цели выделены руками, спасы через Toolbelt) — снимок ниже
+  if (use.rule?.onUse?.targets === "area" && use.state?.area) {   // регион не ставили (цели выделены руками) — снимок ниже
     const area = use.state.area;
     const scene = (safeSync(area?.regionUuid)?.parent) ?? sceneOfUuid(area?.regionUuid) ?? canvas?.scene;
     return (area?.keys ?? []).map((k) => scene?.tokens.get(k)).filter(Boolean).map((t) => ({ key: t.id, token: t }));
   }
   return inRange(use.targets).map((t) => safeSync(t.uuid)).filter(Boolean).map((t) => ({ key: t.id, token: t }));
 }
-
-const toolbeltRolls = () => S.get("useToolbeltTargetHelper") && toolbeltTargetHelper().checks;
 
 /** Все цели имеют результат либо иммунны (иммунная цель не бросает: без этого afterChallenge не дождался бы её). */
 export async function allResolved(message) {
@@ -227,7 +214,7 @@ export async function runChallenge(message, { only, keys } = {}) {
   const use = useOf(message), ch = challengeOf(use);
   if (!isActiveGM() || !ch || use.state?.yielded || use.state?.awaitingActions || isCounterGate(message)) return [];
   const mode = modeOf("challenge");
-  if (mode === "off" || (mode === "button" && !only) || (!isCheck(ch) && toolbeltRolls())) return [];
+  if (mode === "off" || (mode === "button" && !only)) return [];
   if (isCheck(ch)) return runCheck(message, { only });
 
   const dc = await resolveDC(use);
@@ -304,32 +291,6 @@ export async function acceptSavingThrow(message) {
   } catch (e) { console.error(`${MOD} | acceptSavingThrow`, e); return null; }
 }
 
-/**
- * Результат Toolbelt: хук {data:{success,value}, message, roll, target(TokenDocument)}. Любой клиент: активный ГМ пишет сам,
- * остальные — через сокет recordToolbeltSave (права: владелец актёра цели).
- */
-// ponytail: анимацию костей Toolbelt (dice3d.animateRoll без сообщения, createMessage:false) не ждём: хук не отдаёт ни id сообщения, ни промис анимации; итог пишется сразу, Toolbelt сам откладывает показ результата в строке (awaits)
-export async function acceptToolbeltSave({ data, message, roll, target, isReroll = false }) {
-  const use = useOf(message);
-  if (!challengeOf(use) || use.state?.yielded || !target?.id) return null;
-  const idx = DEGREES.indexOf(data?.success);
-  const degree = idx >= 0 ? idx : (roll?.degreeOfSuccess ?? null);
-  const total = data?.value ?? roll?.total;
-  if (!Number.isInteger(degree) || degree < 0 || degree > 3 || !Number.isFinite(total)) return null;
-  const res = { degree, total, isReroll };
-  if (isActiveGM()) return recordToolbeltResult(message.id, target.id, res);
-  return callGM("recordToolbeltSave", message.id, target.id, res);
-}
-
-/** ГМ: запись результата Toolbelt (поля из сокета перечисляются явно). */
-export async function recordToolbeltResult(messageId, tokenKey, { degree, total, isReroll }) {
-  // Toolbelt пишет результат любой своей цели: challenge.when проверяем здесь (у решённой цели challengeTargets его не пересчитывает)
-  const message = game.messages.get(messageId);
-  if (useOf(message)?.targets?.some((t) => t.key === tokenKey && t.far)) return { ok: false, reason: "not-target" };   // вне дальности / провал чистой проверки
-  if (challengeOf(useOf(message))?.when && !(await challengeTargets(message)).some((t) => t.key === tokenKey)) return { ok: false, reason: "not-target" };
-  return recordResult(messageId, tokenKey, { degree, total, by: game.user.id, rollMessageId: null, src: "toolbelt", isReroll: !!isReroll });
-}
-
 async function findByOrigin(message, ctx) {
   const originUuid = message.flags.pf2e.origin?.uuid;
   if (!originUuid) return null;
@@ -367,7 +328,6 @@ export async function recordResult(messageId, tokenKey, result) {
       [flagPath("use", "state", "challenge", "results", tokenKey)]: {
         degree: result.degree, total: result.total, by: result.by ?? null, rollMessageId: result.rollMessageId ?? null,
         src: result.src ?? "own", changedAfterApply: changed || !!cur?.changedAfterApply,
-        ...(result.src === "toolbelt" && { after: game.messages.contents?.at(-1)?.id ?? null }),   // сообщения броска у Toolbelt нет: место в ленте — для итога во вкладке «Ход»
         ...(Number.isFinite(result.dc) && { dc: result.dc })
       },
       ...(cur && idle && forcedDelete(flagPath("use", "state", "challenge", "applied", tokenKey)))

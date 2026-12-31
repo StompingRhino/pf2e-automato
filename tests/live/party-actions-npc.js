@@ -9,7 +9,6 @@ async () => {
   const prev = game.scenes.viewed;
   const myMsgs = new Set(); const hM = Hooks.on("createChatMessage", (m) => { if (m.author?.id === game.user.id) myMsgs.add(m.id); });
   const userFlags = foundry.utils.deepClone(game.user.flags.pf2e?.settings ?? {});
-  const tbPrev = game.settings.get(MOD, "useToolbeltTargetHelper");
   let stop = false; const seen = new Set();
   (async () => {   // окна: ChoiceSet pf2e — первый вариант; наши DialogV2 — кнопка ok/первая
     while (!stop) {
@@ -36,7 +35,6 @@ async () => {
   const step = async (name, fn) => { if (only && !only.includes(name)) return; try { out[name] = await fn(); } catch (e) { out[name] = { error: String(e?.stack ?? e).slice(0, 400) }; } };
   try {
     await game.user.update({ "flags.pf2e.settings.showCheckDialogs": false, "flags.pf2e.settings.showDamageDialogs": false });
-    await game.settings.set(MOD, "useToolbeltTargetHelper", false);   // спасброски NPC — автоброском ГМа (Toolbelt проверен отдельно)
     await scene.view(); await wait(800);
     const mkActor = async (data) => { const a = await Actor.create({ folder: null, ownership: { default: 0 }, ...data }); actors.push(a); return a; };
     const gob = (await fromUuid("Compendium.pf2e.pathfinder-monster-core.Actor.fLLKuOXwPq1Iq0U4")).toObject();
@@ -219,13 +217,12 @@ async () => {
   finally {
     stop = true; out.answerDialogs = false;
     Object.assign(N, orig); Hooks.off("createChatMessage", hM);
-    try { await game.settings.set(MOD, "useToolbeltTargetHelper", tbPrev); } catch { }
     await game.user.update({ "flags.pf2e.settings": userFlags });
     game.user.targets.forEach((t) => t.setTarget(false, { releaseOthers: false }));
     if (myMsgs.size) await ChatMessage.deleteDocuments([...myMsgs].filter((id) => game.messages.has(id)));
     await prev?.view(); await scene.delete();
     for (const a of actors) await a.delete();
-    out.cleanup = { leftActors: game.actors.filter((a) => /^AF tmp/.test(a.name)).length, tb: game.settings.get(MOD, "useToolbeltTargetHelper") };
+    out.cleanup = { leftActors: game.actors.filter((a) => /^AF tmp/.test(a.name)).length };
   }
   return out;
 }

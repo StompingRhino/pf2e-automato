@@ -46,7 +46,7 @@ const validate = rules.validateRule;
 const EFF = "Compendium.pf2e.spell-effects.Item.RfCEHpMoEAZvB9IZ";
 
 beforeEach(() => {
-  Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", useToolbeltTargetHelper: false, yieldToAutomations: false, resumeMinutes: 30 });
+  Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", yieldToAutomations: false, resumeMinutes: 30 });
   msgs = new Map(); uuids = new Map(); created = []; hints = []; dialogs = { shown: [], pick: 0 }; flags = {}; now = 1_000_000;
   globalThis.game.combat = null;
   Date.now = () => now;

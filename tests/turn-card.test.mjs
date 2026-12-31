@@ -157,15 +157,14 @@ const saveMsg = (state = {}) => card({
 const saveEnv = (over = {}) => Object.assign(mkEnv({ steps: () => [] }), {
   now: 1_000_000, resumeMinutes: 30, groups: () => [], toolbelt: false, activeGM: true, tokenName: (k) => `tok-${k}`, isOwner: () => false, isActorOwner: () => true,
   isPc: () => false, isActorPc: () => true, actorOf: (k) => `Actor.${k}`, sourceName: () => "Амири", checkDc: () => 18, hasCombat: () => true, currentCombat: () => null,
-  tbList: () => null, seesAttacker: () => true, statLabel: (s) => s, conditionLabel: (s) => s, uuidName: () => null, ...over
+  seesAttacker: () => true, statLabel: (s) => s, conditionLabel: (s) => s, uuidName: () => null, ...over
 });
 
-test("ожидание испытаний — из модели, и при пустых шагах; цели Toolbelt; скрытое имя не выдано; challenge=off — нет", () => {
+test("ожидание испытаний — из модели, и при пустых шагах; скрытое имя не выдано; challenge=off — нет", () => {
   reset();
   const m = saveMsg();
   assert.deepEqual(task(m, saveEnv()).waiting.map((w) => w.name), ["Гоблин"]);
   assert.equal(task(m, saveEnv({ mode: () => "off" })), null);
-  assert.deepEqual(task(m, saveEnv({ tbList: () => [{ id: "o", uuid: "Token.o", name: "Орк" }] })).waiting.map((w) => w.name), ["Орк"]);
   game.pf2e = { settings: { tokens: { nameVisibility: true } } };
   docs["Token.g"] = { name: "Гоблин", playersCanSeeName: false, actor: {} };
   assert.deepEqual(task(m, saveEnv()).waiting.map((w) => w.name), ["PF2E_AUTOMATO.reactions.unknown"]);
@@ -462,18 +461,15 @@ test("итог: цели своего заклинания — когда зап
   delete game.pf2e;
 });
 
-test("итог: спасбросок по чужой карточке — из записи модуля; Toolbelt — по времени записи", () => {
+test("итог: спасбросок по чужой карточке — из записи модуля", () => {
   reset();
   const m = saveMsg();
   m.author = GM; m.actor = { uuid: "Actor.orc" };
   const save = check("saving-throw", "failure");
   m.flags[MOD].use.state = { challenge: { results: { g: { degree: 2, total: 22, rollMessageId: save.id } } } };
   assert.deepEqual([last().degree, last().total, last().rollId], ["success", 22, save.id]);
-  m.flags[MOD].use.state = { challenge: { results: { g: { degree: 1, total: 9, rollMessageId: null, after: save.id } } } };
-  const env = own({ isOwner: () => true });
-  assert.deepEqual([last(env).key, last(env).degree], ["g", "failure"]);
-  check("skill-check", "success", { timestamp: 1 });
-  assert.equal(last(env).degree, "success", "следующее действие новее записи Toolbelt");
+  m.flags[MOD].use.state = { challenge: { results: { g: { degree: 1, total: 9, rollMessageId: null, src: "toolbelt", after: save.id } } } };   // старая запись Toolbelt не роняет
+  assert.equal(last(own({ isOwner: () => true })).degree, "failure", "остаётся итог самого броска");
 });
 
 test("вкладка: итог восстанавливается из лога без хуков; атаку, которую держит задача, не дублирует", async () => {
@@ -525,15 +521,4 @@ test("вкладка: список целей виден, когда задач�
   const ctx = await new CONFIG.ui.pafTurn()._prepareContext();
   assert.deepEqual([ctx.now?.messageId, ctx.now?.waiting.length, ctx.result?.list.length], [m.id, 0, 1]);
   delete game.pf2e; logs.clear();
-});
-
-test("Toolbelt: в записи итога — последнее сообщение ленты на момент записи, не часы ГМа", async () => {
-  const { recordToolbeltResult } = await import("../scripts/saves.mjs");
-  const was = game.messages;
-  let written;
-  const m = { id: "card", flags: { [MOD]: { use: { rule: { onUse: { challenge: { statistic: "reflex" } } }, targets: [], state: {} } } }, update: async (x) => { written = Object.values(x)[0]; } };
-  game.messages = { contents: [m, { id: "tail" }], get: () => m };
-  try { await recordToolbeltResult("card", "g", { degree: 2, total: 20 }); }
-  finally { game.messages = was; }
-  assert.deepEqual([written.after, written.at], ["tail", undefined]);
 });

@@ -33,24 +33,15 @@ test("игрок с одной своей строкой — главная кн
   assert.equal(vmOf({}).challenge.rollMain, null);
 });
 
-test("Toolbelt прячем, только когда бросает модуль и есть цели", () => {
-  assert.equal(vmOf({}).challenge.ownRolls, true);
-  assert.equal(vmOf({ targets: [] }).challenge.ownRolls, false);
-  assert.equal(vmOf({}, gm, { env: { toolbelt: true } }).challenge.ownRolls, false);
-  assert.equal(vmOf({}, gm, { modes: { challenge: "off" } }).challenge.ownRolls, false);
-});
-
-test("Toolbelt остаётся, если у какой-то строки без итога нет пути или есть цель вне дальности", () => {
-  const own = (use, env) => vmOf(use, gm, env).challenge.ownRolls;
-  assert.equal(own({ state: { awaitingActions: true } }), false);
-  assert.equal(own({}, { env: { activeGM: false } }), false);                                   // NPC без ведущего никто не бросит
-  assert.equal(own({ targets: [{ key: "b", name: "PC" }] }, { env: { activeGM: false } }), true);   // PC бросает сам
-  assert.equal(own({ dc: null }), false);                                                        // без СЛ модуль не бросает
-  assert.equal(own({ targets: [...targets(2), { key: "z", name: "Z", far: { d: 60, r: 30 } }] }), false);
-  assert.equal(own({ state: { challenge: results(2) } }, { env: { activeGM: false } }), true);     // все с итогом
-  const tb = vmOf({ state: { challenge: { results: { a: { degree: 1, total: 3, src: "toolbelt" } } } } }, gm, { env: { tbTargets: true } }).challenge;
-  assert.deepEqual([tb.keepTbRows, tb.keepTbAim], [true, true]);
-  assert.deepEqual([vmOf({}).challenge.keepTbRows, vmOf({}).challenge.keepTbAim], [false, false]);
+test("строки Toolbelt скрыты на карточке модуля при любом состоянии; off и уступка — нет", () => {
+  const hide = (use, env) => vmOf(use, gm, env).challenge?.hideTb;
+  assert.equal(hide({}), true);
+  assert.equal(hide({}, { modes: { challenge: "button" } }), true);
+  assert.equal(hide({ targets: [{ key: "z", name: "Z", far: { d: 60, r: 30 } }] }), true);
+  assert.equal(hide({}, { env: { activeGM: false } }), true);
+  assert.equal(hide({ state: { challenge: { results: { a: { degree: 1, total: 3, src: "toolbelt" } } } } }), true);   // старая запись не мешает
+  assert.equal(hide({}, { modes: { challenge: "off" } }), false);
+  assert.ok(!hide({ state: { yielded: "pf2e-automations" } }));
 });
 
 test("ведущий: два ждущих NPC по кнопке — «Бросить за всех», один — обычный главный бросок; заливка одна", () => {
@@ -73,8 +64,7 @@ test("строк нет, а цели или область есть — пути
   assert.equal(vmOf({ targets: [], rule: { v: 1, onUse: { ...ruleOf().onUse, targets: "area" } }, state: { area: { keys: [] } } }).path, undefined);
 });
 
-test("ожидание: с Toolbelt или без ведущего в сети — прежний текст", () => {
-  assert.equal(vmOf({}, pl, { env: { toolbelt: true } }).waiting.text, "chat.waiting");
+test("ожидание: без ведущего в сети — прежний текст", () => {
   assert.equal(vmOf({}, pl, { env: { activeGM: false } }).waiting.text, "chat.waiting");
 });
 
@@ -118,14 +108,13 @@ test("pathSteps: только шаги способности, текущий �
   assert.equal(pathSteps({ roll: false }), null);
 });
 
-test("путь на карточке: бросок -> урон -> ничего; без Toolbelt-ветки", () => {
+test("путь на карточке: бросок -> урон -> ничего", () => {
   const rule = ruleOf({ basic: true });
   const now = (state, env) => vmOf({ rule, state }, gm, env).path?.find((s) => s.current)?.id;
   assert.equal(now({}), "roll");
   assert.equal(now({ challenge: results(2) }), "damage");
   assert.equal(now({ challenge: results(2), basicDamage: { msg: "d" } }), undefined);
   assert.equal(now({ awaitingActions: true }), "actions");
-  assert.equal(now({}, { env: { toolbelt: true } }), undefined);
 });
 
 test("сводка по степеням — от 5 целей и только когда итоги видны", () => {
@@ -188,12 +177,11 @@ test("шаблон: summary всегда есть (иначе браузер п�
   assert.match(readFileSync(new URL("../templates/chat-block.hbs", import.meta.url), "utf8"), /^\s*<summary class="paf-summary">\{\{vm\.challenge\.summary\}\}<\/summary>/m);
 });
 
-test("мишень: у автора и ведущего; не у чужого, не до размещения области, не в oneRoll с итогом, не при целях Toolbelt", () => {
+test("мишень: у автора и ведущего; не у чужого, не до размещения области, не в oneRoll с итогом", () => {
   const aim = (use, user = gm, env) => vmOf(use, user, env).challenge?.canAim;
   assert.equal(aim({}), true);
   assert.equal(aim({}, pl), true);
   assert.equal(aim({}, { id: "other", isGM: false }), false);
-  assert.equal(aim({}, gm, { env: { tbTargets: true } }), false);
   assert.equal(aim({}, gm, { modes: { challenge: "off" } }), false);
   assert.equal(aim({ state: { awaitingActions: true } }), false);
   const area = { v: 1, onUse: { ...ruleOf().onUse, targets: "area" } };
@@ -201,5 +189,5 @@ test("мишень: у автора и ведущего; не у чужого, �
   assert.equal(aim({ rule: area, state: { area: { regionUuid: "Scene.s.Region.r", keys: ["a"] } } }), true);
   assert.equal(aim({ rule: ruleOf({ oneRoll: true }), state: { challenge: results(2) } }), false);
   const none = vmOf({ targets: [], needsTarget: true });
-  assert.deepEqual([none.challenge.toolbelt, none.challenge.ownRolls, none.path.find((s) => s.current).id], ["chat.aimNone", true, "target"]);
+  assert.deepEqual([none.challenge.note, none.challenge.hideTb,none.path.find((s) => s.current).id], ["chat.aimNone", true, "target"]);
 });

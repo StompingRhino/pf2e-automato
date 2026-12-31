@@ -4,7 +4,7 @@
 import { MOD, DEGREES } from "./util.mjs";
 import { testPartial } from "./predicate.mjs";
 import { S } from "./settings.mjs";
-import { toolbeltMessageTargets, workbenchAutoDamage, workbenchSpellDamage, EXTERNAL } from "./compat.mjs";
+import { workbenchAutoDamage, workbenchSpellDamage, EXTERNAL } from "./compat.mjs";
 import { isCard, rollsOf } from "./damage-button.mjs";
 import { combatOf, turnActor } from "./builtin/lib.mjs";
 import { AUTO_DAMAGE, isLive, running } from "./builtin/strikes.mjs";
@@ -37,7 +37,6 @@ export const turnEnv = () => Object.assign(Object.create(defaultEnv()), {
   combatStarted: (id) => !!game.combats?.get(id)?.started,
   // есть ли в сети игрок-владелец актёра
   online: (uuid) => { const d = docOf(uuid), a = d?.actor ?? d; return !!a && game.users.some((u) => !u.isGM && u.active && a.testUserPermission(u, "OWNER")); },
-  tbList: (message) => (S.get("useToolbeltTargetHelper") ? toolbeltMessageTargets(message) : null),
   currentCombat: () => game.combat?.id ?? null,
   feed: () => game.messages.contents,
   turnKey: turnKeyOf,
@@ -73,9 +72,6 @@ export const turnEnv = () => Object.assign(Object.create(defaultEnv()), {
     return seenName(a.token ?? { name: a.name, playersCanSeeName: false, actor: a });
   }
 });
-
-/** Карточки, где нужную строку Toolbelt найти не удалось: их кнопки не прячем. */
-export const tbBroken = new Set();
 
 const plain = (s) => [s].flat();
 
@@ -278,25 +274,10 @@ function notesOf(plan, env) {
   return [{ ...list[0], label: run && lo === 0 ? env.t("turn.tab.andWorse", { degree: label(hi) }) : run && hi === 3 ? env.t("turn.tab.andBetter", { degree: label(lo) }) : ds.map(label).join(", ") }];
 }
 
-/** Цели ведёт Toolbelt — подставляем его список в снимок (как saves.challengeTargets). */
-function withTbTargets(message, use, env) {
-  const list = !use.rule.onUse?.check && env.tbList(message);
-  if (!list) return use;
-  const far = new Set((use.targets ?? []).filter((t) => t.far).map((t) => t.key));
-  const targets = list.filter((t) => !far.has(t.id)).map((t) => ({ key: t.id, uuid: t.uuid, name: t.name }));
-  const state = use.rule.onUse?.targets === "area" ? { ...use.state, area: { ...use.state?.area, keys: targets.map((t) => t.key) } } : use.state;
-  return { ...use, targets, state };
-}
-
-/** Карточка использования глазами этого пользователя (с целями Toolbelt) -> { use, ck, ch, vm } | null. Граница по бою и времени — у вызывающего. */
+/** Карточка использования глазами этого пользователя -> { use, ck, ch, vm } | null. Граница по бою и времени — у вызывающего. */
 function cardVm(message, user, env) {
-  let use = message.flags[MOD].use, card = message;
-  const shown = withTbTargets(message, use, env);
-  if (shown !== use) {
-    use = shown;
-    card = { id: message.id, author: message.author, flags: { ...message.flags, [MOD]: { ...message.flags[MOD], use } } };
-  }
-  const vm = buildViewModel(card, user, Object.assign(Object.create(env), { toolbelt: false }));
+  const use = message.flags[MOD].use;
+  const vm = buildViewModel(message, user, env);
   if (!vm) return null;
   const ck = use.rule.onUse?.check;
   return { use, ck, ch: use.rule.onUse?.challenge ?? ck, vm };
@@ -647,12 +628,11 @@ export function damagedAttack(feed, message, attackOf) {
 }
 
 /**
- * Один разбор сообщения за проход: { tasks, card (модель карточки спасброска для «Другие»), covered }.
- * covered — все свои цели карточки в задачах или уже с итогом: ссылки броска Toolbelt на ней лишние.
+ * Один разбор сообщения за проход: { tasks, card (модель карточки спасброска для «Другие») }.
  * У ведущего задач нет; ошибка в модели — тоже нет: кнопка остаётся на карточке.
  */
 export function analyze(message, user, env = null) {
-  const none = { tasks: [], card: null, covered: false };
+  const none = { tasks: [], card: null };
   try {
     if (!user || user.isGM || !(message?.flags?.[MOD] || isAttack(message) || isStepCard(message))) return none;
     env ??= turnEnv();
@@ -660,19 +640,10 @@ export function analyze(message, user, env = null) {
     if (isAttack(message)) return { ...none, tasks: strikeTasks(message, user, env) };
     if (promptOf(message)) return { ...none, tasks: promptTask(message, user, env) };
     const card = saveCard(message, user, env);
-    if (!card) {
-      // карточка уже не задача (бой кончился, прошлая сессия), но записанные итоги остаются — кнопка Toolbelt по ним лишняя
-      const use = message.flags?.[MOD]?.use, own = (use?.targets ?? []).filter((t) => env.isOwner(t.key, use, user));
-      return { ...none, tasks: [...hintTask(message, user, env), ...cardTasks(message, user, env, null)], covered: !!own.length && own.every((t) => !!use.state?.challenge?.results?.[t.key]) };
-    }
-    const tasks = saveTasks(message, user, env, card), keys = new Set(tasks.flatMap((t) => t.keys));
+    if (!card) return { ...none, tasks: [...hintTask(message, user, env), ...cardTasks(message, user, env, null)] };
+    const tasks = saveTasks(message, user, env, card);
     tasks.push(...cardTasks(message, user, env, card));
-    // ведёт модуль: задача, удержанный бросок, записанный итог или бросок самого модуля за NPC
-    const { use } = card, mode = env.mode("challenge");
-    const led = (r) => !r.waiting || keys.has(r.key) || !env.isOwner(r.key, use, user) || !!env.rollHeld?.(message, r.key)
-      || (mode === "auto" && !env.isPc(r.key, use) && !use.state?.challenge?.rollTried?.[r.key]);
-    const covered = mode !== "off" && !tbBroken.has(message.id) && card.vm.challenge.rows.length > 0 && card.vm.challenge.rows.every(led);
-    return { tasks, card, covered };
+    return { tasks, card };
   } catch (e) { console.error(`${MOD} | turn tasks`, e); return none; }
 }
 
@@ -797,7 +768,6 @@ function checkResult(m, env) {
 function targetsResult(m, user, env) {
   let use = m.flags?.[MOD]?.use;
   if (!use?.rule?.onUse?.challenge || use.rule.onUse.check || use.state?.yielded || isCounterGate(m)) return undefined;
-  use = withTbTargets(m, use, env);
   if (!use.targets?.length) return undefined;
   const list = use.targets.flatMap((t) => {
     const r = use.state?.challenge?.results?.[t.key];
@@ -813,7 +783,7 @@ function targetsResult(m, user, env) {
 }
 
 /** Итог последнего своего действия (автор — этот игрок, или ГМ за его актёра) ->
- *  { messageId, degree, degreeLabel?, name, kind, target?, total?, dmg?, list?, attackId?, rollId?, key? } | null. Ошибка — блока нет. */
+ *  { messageId, degree, degreeLabel?, name, kind, target?, total?, dmg?, list?, attackId?, rollId? } | null. Ошибка — блока нет. */
 export function lastResult(user, env = null) {
   try { return findResult(user, env ?? turnEnv()); }
   catch (e) { console.error(`${MOD} | turn result`, e); return null; }
@@ -821,16 +791,8 @@ export function lastResult(user, env = null) {
 
 function findResult(user, env) {
   const feed = env.feed(), byRoll = new Map();
-  let belt = null;   // спасбросок Toolbelt: сообщения броска нет, место в ленте — по id последнего сообщения на момент записи
-  for (const m of feed) {
-    const use = m.flags?.[MOD]?.use;
-    for (const [key, r] of Object.entries(use?.state?.challenge?.results ?? {})) {
-      if (r.rollMessageId) { byRoll.set(r.rollMessageId, { card: m, key }); continue; }
-      const pos = r.after ? feed.findIndex((x) => x.id === r.after) : -1;
-      if (pos > (belt?.pos ?? -1) && env.isOwner(key, withTbTargets(m, use, env), user)) belt = { pos, card: m, key };
-    }
-  }
-  const beltLine = () => belt && { ...resultLine(belt.card, belt.key, env), messageId: belt.card.id, key: belt.key };
+  for (const m of feed) for (const [key, r] of Object.entries(m.flags?.[MOD]?.use?.state?.challenge?.results ?? {}))
+    if (r.rollMessageId) byRoll.set(r.rollMessageId, { card: m, key });
   // whisper мимо игрока `visible` не прячет — только isContentVisible; свой blind остаётся («?»)
   const seen = (m) => m.isContentVisible !== false || (m.author?.id === user.id && !!m.blind);
   const own = (m) => seen(m) && (m.author?.id === user.id || (!!m.author?.isGM && !!attacker(m) && env.isActorOwner(attacker(m), user)));
@@ -846,9 +808,9 @@ function findResult(user, env) {
       line = card ? { ...resultLine(card.card, card.key, env), messageId: m.id, rollId: m.id } : checkResult(m, env);
     } else if (isCard(m)) line = targetsResult(m, user, env);
     if (line?.rollId && spent(m)) line.rollId = null;
-    if (line !== undefined) return belt && belt.pos >= i ? beltLine() : line;
+    if (line !== undefined) return line;
   }
-  return beltLine();
+  return null;
 }
 
 /** Итог из записи модуля; при скрытых результатах (метаигра) — без степени. */
@@ -867,7 +829,7 @@ export function resultLine(message, key, env = null) {
 
 // ---- «Ход стола» ведущего: что ждут карточки ----
 
-const WAITING = new Set(["held", "player", "setDC", "toolbelt", "module", "yours"]);
+const WAITING = new Set(["held", "player", "setDC", "module", "yours"]);
 
 /** Состояние строки цели: порядок проверок — первое совпадение | null — сказать нечего. */
 function rowState(r, message, env, { use, ck, ch, vm }) {
@@ -881,7 +843,6 @@ function rowState(r, message, env, { use, ck, ch, vm }) {
   if (st.challenge?.dcFailed && !Number.isFinite(use.dc)) return "setDC";
   const pc = ck ? env.isActorPc(use.actor) : env.isPc(r.key, use);
   if (pc && env.online(ck ? use.actor : env.actorOf(r.key, use))) return "player";
-  if (!ck && env.toolbelt) return "toolbelt";
   if (!pc && mode === "auto" && !st.challenge?.rollTried?.[r.key] && env.activeGM !== false) return "module";
   return "yours";
 }
@@ -899,7 +860,7 @@ function cardStep(message, env, card, rows) {
   const waiting = rows.filter((r) => WAITING.has(r.kind));
   if (waiting.length) {
     const count = (list) => (ck?.oneRoll ? 1 : list.length);
-    const mine = waiting.filter((r) => r.kind === "yours" || r.kind === "toolbelt");
+    const mine = waiting.filter((r) => r.kind === "yours");
     if (mine.length) return is("yourRoll", true, { n: count(mine) });
     if (waiting.some((r) => r.kind === "setDC")) return is("setDC", true);
     const n = count(waiting), cat = new Intl.PluralRules(env.lang ?? "ru").select(n);
@@ -963,14 +924,3 @@ export function tableModel(messages, user, env = null, picked = null) {
   return { now, later: cards, badge };
 }
 
-/**
- * Строку спасброска у Toolbelt опознаём по имени токена и номеру среди одноимённых -> {name, nth} | null. Номер — в порядке строк Toolbelt у игрока
- * (createTargetsRows): скрытых токенов нет; свои, затем с игроком-владельцем, затем по имени.
- */
-export function tbRowOf(targets, tokenId) {
-  const hidden = (t) => !!t.hidden || (!t.hasPlayerOwner && !!t.scene?.tokenVision && !!t.actor?.hasCondition?.("unnoticed", "undetected"));
-  const rows = (targets ?? []).filter((t) => !hidden(t))
-    .sort((a, b) => !!b.isOwner - !!a.isOwner || !!b.hasPlayerOwner - !!a.hasPlayerOwner || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  const t = rows.find((x) => x.id === tokenId);
-  return t ? { name: t.name, nth: rows.filter((x) => x.name === t.name).indexOf(t) } : null;
-}

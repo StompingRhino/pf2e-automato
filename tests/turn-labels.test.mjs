@@ -21,7 +21,7 @@ const env = {
   t, mode: (k) => ({ challenge: "auto", apply: "button", damage: "auto", effect: "auto" })[k], now: 1e6, resumeMinutes: 30, groups: () => [], toolbelt: false,
   turnSince: 100, activeGM: true, metagame: { dcs: true, results: true }, tokenName: (k) => k, isOwner: () => true, isActorOwner: (u) => u === "Actor.me",
   isPc: () => true, isActorPc: (u) => u === "Actor.me", actorOf: (k) => `Actor.${k}`, sourceName: () => "Азоми", checkDc: () => 18, hasCombat: () => true, currentCombat: () => null,
-  tbList: () => null, statLabel: (s) => s, conditionLabel: (s) => ({ clumsy: "Неуклюжесть", frightened: "Испуг" })[s] ?? s, damageLabel: (s) => ({ mental: "ментальный", fire: "огонь" })[s] ?? s,
+  statLabel: (s) => s, conditionLabel: (s) => ({ clumsy: "Неуклюжесть", frightened: "Испуг" })[s] ?? s, damageLabel: (s) => ({ mental: "ментальный", fire: "огонь" })[s] ?? s,
   uuidName: (u) => (u === "fx.power" ? "Эффект: Украденная сила (Азоми)" : null), immune: () => false
 };
 

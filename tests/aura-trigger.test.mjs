@@ -33,7 +33,7 @@ const one = (e) => validate({ v: 1, onEvent: [{ side: "near", challenge: AURA, .
 const STEP = [{ to: "target", condition: { slug: "frightened" } }];
 
 beforeEach(() => {
-  Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", useToolbeltTargetHelper: false, yieldToAutomations: false, resumeMinutes: 30 });
+  Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", yieldToAutomations: false, resumeMinutes: 30 });
   msgs = new Map(); uuids = new Map(); created = []; cid++;   // fired в events.mjs общий на модуль: бой у каждого теста свой
   game.user.isActiveGM = true; game.combats = [];
 });

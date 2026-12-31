@@ -22,7 +22,7 @@ const env = (over = {}) => ({
   t: (k, d) => (d ? `${k}${JSON.stringify(d)}` : k), mode: (k) => ({ challenge: "auto", apply: "button", damage: "auto", effect: "button" })[k],
   now: 1_000_000, resumeMinutes: 30, groups: () => [], toolbelt: false, turnSince: 100, activeGM: true, metagame: { dcs: true, results: true },
   tokenName: (k) => k, isOwner: (k) => k === "a", isActorOwner: (u) => u === "Actor.me", isPc: (k) => k !== "goblin", isActorPc: (u) => u === "Actor.me",
-  actorOf: (k) => `Actor.${k}`, sourceName: () => "Колдун", checkDc: () => 18, hasCombat: () => true, currentCombat: () => "c1", tbList: () => null,
+  actorOf: (k) => `Actor.${k}`, sourceName: () => "Колдун", checkDc: () => 18, hasCombat: () => true, currentCombat: () => "c1",
   statLabel: (s) => s, conditionLabel: (s) => s, uuidName: (u) => u ?? null, rollHeld, ...over
 });
 const PRONE = { condition: { slug: "prone" } };
@@ -216,19 +216,6 @@ test("«на цель» убрано только там, где цель — с
   assert.match(stepText({ ...PRONE, to: "self" }, e, "target"), /stepSelf/);
   chat.clear();
   assert.equal(tasksOf(put("c", { use: useOf() }), me, env())[0].notes[0].text, "prone");
-});
-
-test("Toolbelt при любой настройке: задача, удержание, записанный итог — ссылка броска лишняя", () => {
-  chat.clear();
-  const card = put("card", { use: useOf() });
-  assert.equal(analyze(card, me, env()).covered, true);
-  held("r", { type: "saving-throw", options: [`${MOD}:card:a`] });
-  assert.equal(analyze(card, me, env()).covered, true, "удержан");
-  chat.delete("r");
-  assert.equal(analyze(card, me, env({ mode: () => "off" })).covered, false);
-  card.flags[MOD].use.state = { challenge: { results: { a: { degree: 2, total: 21 } } } };
-  assert.equal(analyze(card, me, env()).covered, true, "итог");
-  assert.equal(analyze(card, me, env({ turnSince: 1000, hasCombat: () => false })).covered, true, "старая карточка с итогом");
 });
 
 test("вёрстка: значок держится за словом, отступ «Ждём» после правила строки", () => {

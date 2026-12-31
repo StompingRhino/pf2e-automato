@@ -56,7 +56,6 @@ async () => {
   const prevScene = game.scenes.viewed, prevCombat = game.combats.viewed;
   const pfSet = game.user.flags.pf2e?.settings ?? {};
   const origFlags = { showCheckDialogs: pfSet.showCheckDialogs, showDamageDialogs: pfSet.showDamageDialogs };
-  const tbPrev = game.settings.get(MOD, "useToolbeltTargetHelper");
   const notes = [];
   const N = ui.notifications, nOrig = { warn: N.warn, error: N.error };
   const ceOrig = console.error;   // стек ошибок модуля (в уведомление попадает только сообщение)
@@ -514,7 +513,6 @@ async () => {
   const limitsPrev = setting("mode.limits");
   try {
     await setFlags({ showCheckDialogs: false, showDamageDialogs: false });
-    await game.settings.set(MOD, "useToolbeltTargetHelper", false);   // NPC бросают сами
     if (limitsPrev !== "auto") await game.settings.set(MOD, "mode.limits", "auto");   // прогон проверяет включённый режим; «off» сценарии включают сами
     if (applyPrev !== "auto") await game.settings.set(MOD, "mode.apply", "auto");   // по умолчанию button: результаты не выдаются сами
     for (const s of pick) {
@@ -547,7 +545,6 @@ async () => {
     window.removeEventListener("error", onErr); window.removeEventListener("unhandledrejection", onErr);
     try { await game.settings.set(MOD, "mode.apply", applyPrev); } catch { /* ok */ }
     try { await game.settings.set(MOD, "mode.limits", limitsPrev); } catch { /* ok */ }
-    try { await game.settings.set(MOD, "useToolbeltTargetHelper", tbPrev); } catch { /* ok */ }
     try { await setFlags(origFlags); } catch { /* ok */ }
     await sweep();
     await prevScene?.view();

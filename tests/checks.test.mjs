@@ -153,7 +153,8 @@ test("чат check: «Бросить» по автору — автор-PC бр�
 
 test("чат check: нет целей -> подсказка", () => {
   const m = mkMsg(); m.flags[MOD].use.targets = [];
-  assert.equal(buildViewModel(m, gm, mkEnv()).challenge.toolbelt, "checks.noTargets");
+  assert.equal(buildViewModel(m, gm, mkEnv()).challenge.note, "checks.noTargets");
+  assert.equal(buildViewModel(m, gm, mkEnv()).challenge.hideTb, true);   // проверка автора: строки Toolbelt тоже скрыты
 });
 
 /* ---------- бросок автора и приём ---------- */
@@ -169,7 +170,7 @@ const useFor = (over = {}) => ({
 const mkTarget = (items = []) => ({ id: "t1", uuid: "tok.t1", name: "Orc", actor: { name: "Orc", uuid: "Actor.orc", items, saves: { will: dcOf(19) } } });
 
 beforeEach(() => {
-  Object.assign(settings, { "mode.macro": "auto", "mode.apply": "button", "mode.challenge": "auto", useToolbeltTargetHelper: false, resumeMinutes: 30, "challenge.messageMode": "gmroll" });
+  Object.assign(settings, { "mode.macro": "auto", "mode.apply": "button", "mode.challenge": "auto", resumeMinutes: 30, "challenge.messageMode": "gmroll" });
   msgs = new Map(); rolls = []; notes = [];
   const authorActor = { uuid: "Actor.o", name: "Hero", hasPlayerOwner: false, getActiveTokens: () => [],
     getStatistic: (s) => s === "intimidation" ? { check: { roll: async (p) => { rolls.push(p); p.callback?.(null, null, { id: "rm1" }); return { degreeOfSuccess: 2, total: 25, dice: [] }; } } } : null };

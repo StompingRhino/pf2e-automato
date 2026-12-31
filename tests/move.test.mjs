@@ -98,7 +98,7 @@ const mkMsg = (use, id = "M1") => { const m = { id, flags: { [MOD]: { use } }, a
 const push = (n) => [{ to: "target", move: { mode: "push", distance: n } }];
 let scene, author, foe;
 beforeEach(() => {
-  Object.assign(settings, { "mode.challenge": "auto", "mode.apply": "auto", "mode.macro": "auto", useToolbeltTargetHelper: false, yieldToAutomations: true, resumeMinutes: 30 });
+  Object.assign(settings, { "mode.challenge": "auto", "mode.apply": "auto", "mode.macro": "auto", yieldToAutomations: true, resumeMinutes: 30 });
   msgs = new Map(); uuids = new Map(); walls = []; warns.length = 0; game.users = []; setSocket(null);
   scene = mkScene(); globalThis.canvas = { scene };
   author = mkTok(scene, "Scene.s.Token.author", 0, 0, { uuid: "Actor.hero", level: 5, attributes: {}, items: [], itemTypes: { condition: [], effect: [] }, getActiveTokens: () => [] });

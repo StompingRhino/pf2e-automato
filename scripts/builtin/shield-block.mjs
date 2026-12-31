@@ -32,10 +32,10 @@ export function damageTargets(message, authorTargets = []) {
   return [...new Set(list)];
 }
 
-/** Чистая: урон по этому токену уже применён — toolbelt (applied[tokenId][rollIndex]) или наша метка. */
-export function alreadyApplied(message, tokenId) {
+/** Чистая: урон по этому токену уже применён — toolbelt (applied[tokenId][rollIndex]; mainOnly — только основной бросок) или наша метка. */
+export function alreadyApplied(message, tokenId, mainOnly = false) {
   const tb = message?.flags?.[TB]?.targetHelper?.applied?.[tokenId];
-  return !!(tb && Object.values(tb).some(Boolean)) || !!message?.flags?.[MOD]?.shieldBlock?.done?.[tokenId];
+  return !!(mainOnly ? tb?.[0] : tb && Object.values(tb).some(Boolean)) || !!message?.flags?.[MOD]?.shieldBlock?.done?.[tokenId];
 }
 
 // Эффекты, текст которых прямо говорит «после Блока щитом заклинание заканчивается» (Щит). Glass Shield и Fire Shield такого не говорят.

@@ -52,7 +52,6 @@ async () => {
   const prevScene = game.scenes.viewed, prevCombat = game.combats.viewed;
   const pfSet = game.user.flags.pf2e?.settings ?? {};
   const origFlags = { showCheckDialogs: pfSet.showCheckDialogs, showDamageDialogs: pfSet.showDamageDialogs };
-  const tbPrev = game.settings.get(MOD, "useToolbeltTargetHelper");
   const MODES = ["mode.effect", "mode.apply", "mode.challenge"], modesPrev = window.__afL1RogueModesPrev ?? Object.fromEntries(MODES.map((k) => [k, game.settings.get(MOD, k)]));
   window.__afL1RogueModesPrev = modesPrev;   // обрыв прогона: cleanOnly вернёт режимы
   const notes = [];
@@ -499,7 +498,6 @@ async () => {
   const pick = S.filter((s) => (!opts.only || opts.only.includes(s.id)) && !opts.skip.includes(s.id));
   try {
     await setFlags({ showCheckDialogs: false, showDamageDialogs: false });
-    await game.settings.set(MOD, "useToolbeltTargetHelper", false);   // NPC бросают сами
     for (const k of MODES) if (modesPrev[k] !== "auto") await game.settings.set(MOD, k, "auto");
     for (const s of pick) {
       const t = { fails: [], n: 0, ok(c, label) { this.n++; if (!c) this.fails.push(label); } };
@@ -524,7 +522,6 @@ async () => {
     }
   } finally {
     Object.assign(N, nOrig);
-    try { await game.settings.set(MOD, "useToolbeltTargetHelper", tbPrev); } catch { /* ok */ }
     for (const k of MODES) try { await game.settings.set(MOD, k, modesPrev[k]); } catch { /* ok */ }
     delete window.__afL1RogueModesPrev;
     try { await setFlags(origFlags); } catch { /* ok */ }

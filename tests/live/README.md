@@ -7,7 +7,7 @@
 - Игроки могут быть в сети, но лучше нет: окна и шёпоты уходят и им, а чат-сообщения тестов удаляются.
 - Модуль `pf2e-automato` активен, pf2e 8.6.x, Foundry v14. Сайдбар чата виден (кнопки в шёпотах ищутся в DOM `#chat`; сценарии сами переключают вкладку).
 - Токен-действия HUD (`tah-*`) идут только при активном `token-action-hud-core`, иначе `SKIP`.
-- Тесты не пишут в мировые данные кроме временных `AF тест: …` (актёры, сцены, бои, сообщения). Настройки пользователя (`showCheckDialogs`, `showDamageDialogs`) и `useToolbeltTargetHelper` на время прогона меняются и возвращаются в конце. Просматриваемые сцена и бой восстанавливаются.
+- Тесты не пишут в мировые данные кроме временных `AF тест: …` (актёры, сцены, бои, сообщения). Настройки пользователя (`showCheckDialogs`, `showDamageDialogs`) на время прогона меняются и возвращаются в конце. Просматриваемые сцена и бой восстанавливаются.
 
 ## Как запустить
 Через chrome-devtools: прочитать файл и передать его содержимое как `function` в `evaluate_script` (оно уже `async () => {...}`).
@@ -35,7 +35,7 @@ window.__afSuite = { only: ["flanking", "range"], skip: [], cleanOnly: false }  
 ```
 window.__afSuite = { cleanOnly: true }  // и запустить suite.js
 ```
-Затем вручную: вернуть просматриваемый бой (`ui.combat.initialize({combat})`), снять цели (`game.user.targets.forEach(t => t.setTarget(false))`), проверить `game.user.flags.pf2e.settings.showCheckDialogs` (нужно `true`, если было так) и настройку модуля `useToolbeltTargetHelper`.
+Затем вручную: вернуть просматриваемый бой (`ui.combat.initialize({combat})`), снять цели (`game.user.targets.forEach(t => t.setTarget(false))`), проверить `game.user.flags.pf2e.settings.showCheckDialogs` (нужно `true`, если было так).
 
 ## Хрупкие места
 - d20 фиксируется подменой `CONFIG.Dice.randomUniform`; если Foundry поменяет формулу, сценарии с фиксацией помечаются `SKIP` (проверка `1d20` после подмены).

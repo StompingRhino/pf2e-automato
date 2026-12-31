@@ -31,7 +31,7 @@ const EFF = "Compendium.pf2e.spell-effects.Item.RfCEHpMoEAZvB9IZ";
 const one = (e) => validate({ v: 1, onEvent: [e] });
 
 beforeEach(() => {
-  Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", useToolbeltTargetHelper: false, yieldToAutomations: false, resumeMinutes: 30 });
+  Object.assign(settings, { "mode.challenge": "auto", "mode.effect": "auto", "mode.apply": "auto", "mode.macro": "auto", yieldToAutomations: false, resumeMinutes: 30 });
   msgs = new Map(); uuids = new Map(); created = [];
 });
 

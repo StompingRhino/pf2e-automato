@@ -19,7 +19,7 @@ globalThis.game = { user: me, i18n: { localize: (k) => k, format: (k) => k }, se
 
 let feed = [];
 const env = (over = {}) => ({ t: (k, d) => (d ? `${k}${JSON.stringify(d)}` : k), feed: () => feed, metagame: { results: true }, statLabel: (s) => s, uuidName: (u) => u,
-  isActorOwner: (u) => u === "Actor.me", isOwner: () => false, tbList: () => null, turnSince: 1, pos: () => ({ combat: null }), actorDoc: () => null, ...over });
+  isActorOwner: (u) => u === "Actor.me", isOwner: () => false, turnSince: 1, pos: () => ({ combat: null }), actorDoc: () => null, ...over });
 const roll = (options, target, type = "saving-throw") => ({ id: "r", author: me, actor: { uuid: "Actor.me" }, rolls: [{ total: 12 }],
   flags: { pf2e: { context: { type, options, outcome: "success", target } } } });
 const result = (...messages) => { feed = messages; return lastResult(me, env()); };
