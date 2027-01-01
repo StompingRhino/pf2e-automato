@@ -35,8 +35,9 @@ const card = ({ keys = ["npc"], on, state = {}, use = {}, author = player, at = 
     targets: keys.map((k) => ({ key: k, uuid: `Token.${k}`, name: k })), state, ...use
   } } }
 });
-const model = (m, over = {}, picked = null) => { const e = env(over); e.messages = [m].flat(); return tableModel(e.messages, gm, e, picked); };
-const only = (m, over) => model(m, over).now;
+const model = (m, over = {}) => { const e = env(over); e.messages = [m].flat(); return tableModel(e.messages, gm, e); };
+const only = (m, over) => model(m, over).cards[0] ?? null;
+const ids = (m) => m.cards.map((c) => c.id);
 const kinds = (m, over) => only(m, over).rows.map((r) => r.kind);
 const step = (m, over) => { const c = only(m, over); return c && [c.step.replace("turn.tab.gm.", "").replace(/\{.*/, ""), c.badge]; };
 const results = (map) => ({ challenge: { results: Object.fromEntries(Object.entries(map).map(([k, degree]) => [k, { degree, total: 10 + degree }])) } });
@@ -161,13 +162,13 @@ test("граница: начатый бой есть, не начатый и у�
   assert.equal(only(card({ at: 50 })), null);
 });
 
-test("порядок и значок: новейшая карточка сверху, выбранная поднимается; значок — только ждущие ведущего", () => {
+test("порядок и значок: ждущая ведущего выше новейшей; значок — только ждущие ведущего", () => {
   const old = card({ at: 200, use: { dc: null }, state: { challenge: { dcFailed: true } } }), fresh = card({ at: 900 });
   const m = model([old, fresh]);
-  assert.deepEqual([m.now.id, m.later.map((c) => c.id), m.badge], [fresh.id, [old.id], [old.id]]);
-  assert.equal(m.now.dcValue, 20);
-  assert.equal(model([old, fresh], {}, old.id).now.id, old.id);
-  assert.deepEqual(model([]), { now: null, later: [], badge: [] });
+  assert.deepEqual([ids(m), m.badge], [[old.id, fresh.id], [old.id]]);
+  assert.match(m.cards[1].note, /, turn\.dc 20$/);
+  assert.equal(m.cards[1].tag, m.cards[1].step);
+  assert.deepEqual(model([]), { cards: [], badge: [] });
 });
 
 test("задач игрока у ведущего нет", () => {
@@ -182,7 +183,7 @@ const hint = (flag, h = {}, over = {}) => ({
 });
 const shield = (raised = true) => ({ attributes: { shield: { raised, hardness: 5 } } });
 const withUsers = (users, fn) => { game.users = users; try { return fn(); } finally { game.users = []; } };
-const row = (m, over) => { const c = only(m, over); return c && [c.title, c.step.replace("turn.tab.gm.hint.", ""), c.badge]; };
+const row = (m, over) => { const c = only(m, over); return c && [c.title, `${c.tag.replace("turn.tab.gm.hint.", "")} ${c.note}`, c.badge]; };
 
 test("подсказки всех видов: игрок в сети — решает он, не в значке; не в сети или не адресат — решает ведущий", () => {
   const damage = { id: "dmg", flags: {} };
@@ -190,8 +191,8 @@ test("подсказки всех видов: игрок в сети — реш�
     const solved = { reaction: { used: true } }[flag] ?? { state: "skipped" };
     const mk = (h, over) => hint(flag, { item: "Item.x", before: 2, after: 1, bonus: 2, attackerName: "Орк", popup: "?", ...h }, over);
     withUsers([player], () => {
-      assert.deepEqual(row([damage, mk()]), ["Приём", 'player{"name":"Амири"}', false], flag);
-      assert.deepEqual(row([damage, mk({}, { whisper: ["gm"] })]), ["Приём", 'yours{"name":"Амири"}', true], flag);
+      assert.deepEqual(row([damage, mk()]), ["Приём", 'player Амири', false], flag);
+      assert.deepEqual(row([damage, mk({}, { whisper: ["gm"] })]), ["Приём", 'yours Амири', true], flag);
       assert.equal(row([damage, mk(solved)]), null, flag);
       assert.equal(row([damage, mk({}, { whisper: ["p"] })]), null, `${flag}: ведущий не адресат`);
       assert.equal(row([damage, mk({}, { timestamp: 50 })]), null, `${flag}: до turnSince`);
@@ -202,8 +203,8 @@ test("подсказки всех видов: игрок в сети — реш�
 });
 
 test("подсказка: имя — токена, у прикрытия — держателя щита", () => {
-  assert.equal(row(hint("strike"), { actorDoc: () => ({ token: { name: "Гоблин 2" } }) })[1], 'yours{"name":"Гоблин 2"}');
-  assert.equal(row(hint("shieldBlock", { guard: "Actor.g", guardName: "Кепи", itemName: undefined, choices: [{ name: "Щит" }] }), { actorDoc: (u) => (u === "Actor.g" ? shield() : null) })[1], 'yours{"name":"Кепи"}');
+  assert.equal(row(hint("strike"), { actorDoc: () => ({ token: { name: "Гоблин 2" } }) })[1], 'yours Гоблин 2');
+  assert.equal(row(hint("shieldBlock", { guard: "Actor.g", guardName: "Кепи", itemName: undefined, choices: [{ name: "Щит" }] }), { actorDoc: (u) => (u === "Actor.g" ? shield() : null) })[1], 'yours Кепи');
 });
 
 test("решать нечего: урон нанесён (наша метка или строка Toolbelt), щит опущен", () => {
@@ -227,16 +228,15 @@ test("начало боя не возвращает подсказку стар�
   assert.ok(row(hint("damaged"), fight(950)), "свежая, бой начался сразу после неё");
 });
 
-test("порядок: ждущая игрока — после карточек, ждущая ведущего — по новизне; повторы Удара сворачиваются", () => {
+test("порядок: ждущая ведущего — выше всех, ждущая игрока — после карточек; повторы Удара сворачиваются", () => {
   const c = card({ at: 200 }), his = hint("damaged"), mine = hint("damaged", {}, { whisper: ["gm"], timestamp: 300 });
   withUsers([player], () => {
     const m = model([c, his, mine]);
-    assert.deepEqual([m.now.id, m.later.map((x) => x.id), m.badge], [mine.id, [c.id, his.id], [mine.id]]);
-    assert.equal(model([c, his, mine], {}, his.id).now.id, his.id);
+    assert.deepEqual([ids(m), m.badge], [[mine.id, c.id, his.id], [mine.id]]);
   });
   const a = hint("strike", {}, { timestamp: 400 }), b = hint("strike", {}, { timestamp: 500 }), other = hint("strike", { actor: "Actor.b" }, { timestamp: 450 });
   const m = model([a, b, other]);
-  assert.deepEqual([m.now.id, m.later.map((x) => x.id), m.badge], [b.id, [other.id], [b.id, other.id]]);
+  assert.deepEqual([ids(m), m.badge], [[b.id, other.id], [b.id, other.id]]);
   b.flags[MOD].strike.state = "skipped";
   assert.deepEqual(model([a, b, other]).badge, [other.id], "пропущена последняя — прежние не всплывают");
   assert.equal(model([hint("damaged"), hint("damaged")]).badge.length, 2, "разные решения не сворачиваются");
@@ -251,5 +251,19 @@ test("замер: 60 карточек", (t) => {
   const m = tableModel(e.messages, gm, e);
   const ms = performance.now() - from;
   t.diagnostic(`tableModel, 60 карточек: ${ms.toFixed(1)} мс`);
-  assert.equal(m.later.length, 59);
+  assert.equal(m.cards.length, 60);
+});
+
+test("плашка: целей нет или выбирают действия — шаг под названием, метка только «вы»; у проверки СЛ не повторяется; бросок ведущего отмечен", () => {
+  const actions = only(card({ state: { awaitingActions: true } }));
+  assert.deepEqual([actions.note, actions.tag], [actions.step, null]);
+  const check = only(card({ on: { targets: "selected", check: { statistic: "athletics", vs: { dc: 15 } } }, use: { actor: "Actor.npc" } }), { activeGM: false });
+  assert.equal(check.tag, check.step);
+  assert.doesNotMatch(check.note, /, turn\.dc /);
+  assert.deepEqual(only(card({ keys: ["pc1", "npc"] }), { activeGM: false }).rows.map((r) => r.you), [false, true]);
+});
+
+test("стили: .paf-turn-card — метка карточки игрока в чате, оформления у неё нет", async () => {
+  const { readFileSync } = await import("node:fs");
+  assert.doesNotMatch(readFileSync(new URL("../styles/chat.css", import.meta.url), "utf8"), /\.paf-turn-card\b/);
 });

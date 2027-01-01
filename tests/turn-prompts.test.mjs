@@ -647,12 +647,12 @@ test("ведущий: карточка перерисована, когда кн
   globalThis.fromUuidSync = (u) => docs.get(u) ?? null;
   ui.chat = { element: { querySelector: () => ({}) }, updateMessage: (x) => drawn.push(x.id) };
   try {
-    const t = context().optional;
+    const t = context().table.optional;
     assert.deepEqual([t.map((x) => x.kind), drawn], [["retch"], [m.id]]);
     context();
     assert.equal(drawn.length, 1, "без изменений не перерисовываем");
     me.active = true;
-    assert.deepEqual([context().optional, drawn], [[], [m.id, m.id]]);
+    assert.deepEqual([context().table.optional, drawn], [[], [m.id, m.id]]);
   } finally {
     delete me.active; delete game.combat; game.user = me;
     game.settings = was.settings; ui.chat = was.chat; globalThis.fromUuidSync = () => null;

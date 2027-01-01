@@ -440,7 +440,7 @@ function promptTask(message, user, env) {
   return [{
     ...found, id: `${message.id}:prompt`, type: "prompt", kind: p.kind, messageId: message.id, reaction: p.kind === "rage",   // окно от инициативы, может выпасть на чужой ход
     at: message.timestamp ?? 0,
-    actorUuid: p.actor, actorName: actor.name, line
+    actorUuid: p.actor, actorName: actor.name, who: actor.token?.name ?? actor.name, line
   }];
 }
 
@@ -920,16 +920,20 @@ function tableCard(message, user, env) {
   if (!card) return null;
   const rows = (card.vm.challenge?.rows ?? []).map((r) => {
     const kind = rowState(r, message, env, card), res = card.use.state?.challenge?.results?.[r.key];
-    if (kind !== "result") return { kind, name: r.name, state: kind && (kind === "immune" ? env.t("checks.immune") : env.t(`turn.tab.gm.row.${kind}`)) };
+    if (kind !== "result") return { kind, you: kind === "yours" || kind === "setDC", name: r.name, state: kind && (kind === "immune" ? env.t("checks.immune") : env.t(`turn.tab.gm.row.${kind}`)) };
     const degree = env.t(`chat.degree.${DEGREES[res.degree]}`).replace(/^./, (c) => c.toUpperCase());
     const applied = card.use.state.challenge.applied?.[r.key] ? env.t("turn.tab.gm.row.applied") : null;
     return { kind, name: r.name, degree: DEGREES[res.degree], state: [degree, res.total, applied].filter((x) => x != null).join(" · ") };
   });
   const step = cardStep(message, env, card, rows);
-  return step && {
+  if (!step) return null;
+  // цели видны — шаг меткой справа, под названием испытание и СЛ (у проверки «против чего» уже в подписи); сказать о целях нечего — шаг под названием
+  const dc = card.ck ? null : card.use.dc ?? card.ch?.dc?.value, stat = rows.some((r) => r.kind) ? card.vm.challenge?.stat : null;
+  return {
     ...step, rows, id: message.id, messageId: message.id, at: message.timestamp ?? 0,
     title: card.use.item?.name ?? card.vm.title ?? env.t("chat.title"),
-    dcValue: card.use.dc ?? card.ch?.dc?.value ?? null
+    note: stat ? [stat, dc != null && `${env.t("turn.dc")} ${dc}`].filter(Boolean).join(", ") : step.step,
+    tag: stat ? step.step : step.badge ? env.t("turn.tab.gm.hint.yours") : null
   };
 }
 
@@ -937,9 +941,10 @@ function tableCard(message, user, env) {
 function tableHint(message, user, env) {
   const [x] = hintTask(message, user, env);
   if (!x) return null;
-  const badge = skipDecides(message, user), name = env.actorDoc?.(x.actorUuid)?.token?.name ?? x.actorName;
+  const badge = skipDecides(message, user);
   return {
-    id: message.id, messageId: message.id, at: x.at, title: x.title, step: env.t(`turn.tab.gm.hint.${badge ? "yours" : "player"}`, { name }), badge, rows: [], hint: true
+    id: message.id, messageId: message.id, at: x.at, title: x.title, badge, rows: [], hint: true,
+    note: env.actorDoc?.(x.actorUuid)?.token?.name ?? x.actorName, tag: env.t(`turn.tab.gm.hint.${badge ? "yours" : "player"}`)
   };
 }
 
@@ -950,10 +955,10 @@ function strikeKey(message) {
 }
 
 /**
- * Вкладка ведущего -> { now (новейшая запись или поднятая из «Ещё»), later, badge (id записей, ждущих ведущего) }.
- * Подсказки, ждущие игрока, — после всех: нерешённая не должна закрывать то, что ждёт ведущего.
+ * Вкладка ведущего -> { cards, badge (id записей, ждущих ведущего) }.
+ * Порядок: ждущие ведущего, остальные карточки, подсказки игроков; внутри — новейшие выше.
  */
-export function tableModel(messages, user, env = null, picked = null) {
+export function tableModel(messages, user, env = null) {
   env ??= turnEnv();
   let cards = [];
   const strikes = new Map();   // ключ -> id последней подсказки
@@ -962,10 +967,8 @@ export function tableModel(messages, user, env = null, picked = null) {
     catch (e) { console.error(`${MOD} | turn table`, e); }
   }
   const last = (c) => !!c.hint && !c.badge;
-  cards.sort((a, b) => last(a) - last(b) || b.at - a.at);
+  cards.sort((a, b) => b.badge - a.badge || last(a) - last(b) || b.at - a.at);
   cards = cards.filter((c) => !c.key || strikes.get(c.key) === c.id);
-  const badge = cards.filter((c) => c.badge).map((c) => c.id);
-  const [now = null] = cards.splice(Math.max(0, cards.findIndex((c) => c.id === picked)), 1);
-  return { now, later: cards, badge };
+  return { cards, badge: cards.filter((c) => c.badge).map((c) => c.id) };
 }
 

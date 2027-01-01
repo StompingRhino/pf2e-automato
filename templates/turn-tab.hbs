@@ -1,20 +1,29 @@
 <div class="paf-turn">
   {{#with table}}
     <p class="paf-turn-k">{{localize "PF2E_AUTOMATO.turn.tab.gm.title"}}</p>
-    {{#with now}}
-    <section class="paf-turn-gm">
+    {{#each cards}}
+    <section class="paf-turn-entry{{#if badge}} paf-turn-mine{{/if}}">
       <div class="paf-turn-head">
         <button type="button" class="paf-turn-title" data-turn="log" data-id="{{messageId}}" data-tooltip="PF2E_AUTOMATO.turn.tab.inLog">{{title}}&nbsp;<i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></button>
-        {{#if dcValue}}<span class="paf-turn-dc"><small>{{localize "PF2E_AUTOMATO.turn.dc"}}</small>{{dcValue}}</span>{{/if}}
+        {{#if tag}}<span class="paf-turn-tag">{{tag}}</span>{{/if}}
       </div>
-      <p class="paf-turn-meta">{{step}}</p>
-      {{#if rows.length}}<ul class="paf-turn-degrees">{{#each rows}}<li{{#if degree}} class="paf-{{degree}}"{{/if}}><b>{{name}}</b><span>{{state}}</span></li>{{/each}}</ul>{{/if}}
+      <p class="paf-turn-meta">{{note}}</p>
+      {{#if rows.length}}<ul class="paf-turn-degrees">{{#each rows}}<li{{#if degree}} class="paf-{{degree}}"{{/if}}><b>{{name}}</b><span{{#if you}} class="paf-turn-you"{{/if}}>{{state}}</span></li>{{/each}}</ul>{{/if}}
     </section>
-    {{else}}<p class="paf-turn-plate"><i class="fa-solid fa-mug-hot" aria-hidden="true"></i><span>{{localize "PF2E_AUTOMATO.turn.tab.gm.empty"}}</span></p>{{/with}}
-    {{#if later.length}}
-    <section class="paf-turn-foot">
-      {{#each later}}<button type="button" class="paf-turn-line" data-turn="pick" data-id="{{id}}"><i class="fa-solid fa-clock" aria-hidden="true"></i><span>{{localize "PF2E_AUTOMATO.turn.tab.gm.more"}}: <b>{{title}}</b> — {{step}}</span></button>{{/each}}
+    {{else}}<p class="paf-turn-plate"><i class="fa-solid fa-mug-hot" aria-hidden="true"></i><span>{{localize "PF2E_AUTOMATO.turn.tab.gm.empty"}}</span></p>{{/each}}
+    {{#if optional.length}}
+    <p class="paf-turn-k paf-turn-foot">{{localize "PF2E_AUTOMATO.turn.tab.optional"}}</p>
+    {{#each optional}}
+    <section class="paf-turn-entry paf-turn-maybe">
+      <div class="paf-turn-head">
+        <button type="button" class="paf-turn-title" data-turn="log" data-id="{{messageId}}" data-tooltip="PF2E_AUTOMATO.turn.tab.inLog">{{title}}&nbsp;<i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></button>
+        {{#if glyph}}<span class="action-glyph" aria-hidden="true">{{glyph}}</span>{{/if}}
+      </div>
+      <p class="paf-turn-meta">{{who}}</p>
+      {{#if this.log}}<button type="button" data-turn="log" data-id="{{this.log}}">{{localize "PF2E_AUTOMATO.turn.tab.show"}}</button>{{/if}}
+      {{#each buttons}}<button type="button" {{#if cls}}class="{{cls}}"{{/if}} data-turn="prompt" data-id="{{../id}}" data-arg="{{arg}}" {{#if ../off}}disabled{{/if}}>{{label}}</button>{{/each}}
     </section>
+    {{/each}}
     {{/if}}
   {{/with}}
   {{#if noGm}}<p class="paf-turn-plate paf-turn-warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i><span>{{localize "PF2E_AUTOMATO.turn.tab.noGm"}}</span></p>{{/if}}

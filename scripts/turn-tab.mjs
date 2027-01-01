@@ -43,7 +43,7 @@ function badge() {
 /** Контекст шаблона вкладки. */
 export function context() {
   if (game.user.isGM) {
-    const table = tableModel(game.messages.contents, game.user, turnEnv(), picked);
+    const table = tableModel(game.messages.contents, game.user, turnEnv());
     shown = new Set(table.badge);   // необязательное никого не держит — в число не входит
     const { now, later, optional: own = [] } = collectTasks(game.messages.contents, game.user);
     const optional = [...own, now, ...later].filter(Boolean);   // Вспыльчивость у игрока стоит в «Сейчас», здесь — в общей группе
@@ -52,7 +52,7 @@ export function context() {
     const was = moved;
     moved = new Set(optional.filter((t) => !t.field).map((t) => t.messageId));
     for (const id of new Set([...was, ...moved])) if (was.has(id) !== moved.has(id)) { const m = game.messages.get(id); if (m) redraw(m); }
-    return { table, optional };
+    return { table: { ...table, optional } };
   }
   const env = turnEnv(), { now, later, optional = [], others, named } = collectTasks(game.messages.contents, game.user, env, picked);
   const all = now ? [now, ...later] : [];

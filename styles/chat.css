@@ -268,7 +268,18 @@ body.paf-turn-on #chat-notifications .message.paf-turn-task { display: none !imp
 .paf-turn-degrees li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; margin: 0; }
 .paf-turn-degrees li::before { content: ""; height: 8px; border-radius: 2px; background: var(--dc); }
 .paf-turn-degrees li > span { white-space: nowrap; color: var(--paf-mute); }
-.paf-turn-gm .paf-turn-degrees li[class] > span { color: color-mix(in srgb, var(--dc) 75%, currentColor); }   /* итог строки — цветом степени */
+.paf-turn-entry { margin: 0 0 8px; padding: 9px 10px; background: color-mix(in srgb, currentColor 4%, transparent); border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 4px; }   /* «Ход стола»: запись — плашка */
+.paf-turn-entry.paf-turn-mine { background: color-mix(in srgb, #a02020 24%, transparent); border-color: color-mix(in srgb, #c03a30 55%, transparent); }   /* ждёт ведущего */
+.paf-turn-entry.paf-turn-maybe { background: none; border-style: dashed; border-color: var(--paf-line); }   /* необязательное */
+.paf-turn-entry .paf-turn-head { margin-top: 0; }
+.paf-turn-entry .action-glyph { font-size: 18px; line-height: 1; }
+.paf-turn-entry .paf-turn-degrees li:not([class])::before { background: color-mix(in srgb, currentColor 25%, transparent); }   /* итога ещё нет */
+.paf-turn .paf-turn-entry .paf-turn-meta { margin: 0; }
+.paf-turn-mine { --paf-mute: color-mix(in srgb, currentColor 78%, transparent); }
+.paf-turn button.paf-turn-title:is(.paf-turn-entry *) { font-size: 14px; }
+.paf-turn-tag { max-width: 50%; font-size: 11px; font-weight: 600; text-align: right; color: var(--paf-mute); }
+.paf-turn-mine .paf-turn-tag, .paf-turn .paf-turn-degrees .paf-turn-you { font-weight: 600; color: var(--color-text-primary); }
+.paf-turn-entry .paf-turn-degrees li[class] > span { color: color-mix(in srgb, var(--dc) 75%, currentColor); }   /* итог строки — цветом степени */
 .paf-turn button { width: 100%; height: auto; min-height: 30px; margin: 4px 0 0; padding: 4px 10px; white-space: normal; font: 500 13px/1.3 Roboto, system-ui, sans-serif; color: inherit; background: transparent; border: 1px solid var(--paf-line); border-radius: 3px; box-shadow: none; }
 .paf-turn button:hover:not(:disabled) { background: color-mix(in srgb, currentColor 10%, transparent); }
 .paf-turn button:disabled { opacity: .5; cursor: not-allowed; }
