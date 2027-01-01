@@ -56,6 +56,13 @@ test("правило каталога с range главнее оверлея; ba
   assert.equal(r.onUse.challenge.damageByDegree, undefined);
 });
 
+test("itemRange: Loud Singer расширяет Goblin Song до 60 фт — и на карточке, и в полосе", async () => {
+  const { setRangeSource } = await import("../scripts/range.mjs"), { rangeEntry } = await import("../scripts/rules.mjs");
+  setRangeSource(() => ({ ft: 30 }));
+  const song = (...slugs) => itemRange({ type: "feat", slug: "goblin-song", actor: { level: 1, items: slugs.map((slug) => ({ slug })) } });
+  try { assert.deepEqual([song(), song("loud-singer")], [30, 60]); } finally { setRangeSource(rangeEntry); }
+});
+
 test("itemRange: дальность предмета из каскада; уровневый рост; area не проверяется как дальность цели", () => {
   assert.equal(itemRange(doc()), 60);
   rules.initOverlays({ v: 1, bySource: { [SRC]: { ft: 30, grow: { add: 10, every: 2 } } } }, null);

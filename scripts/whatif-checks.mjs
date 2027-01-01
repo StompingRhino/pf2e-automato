@@ -3,7 +3,8 @@
 import { MOD } from "./util.mjs";
 import { EXTERNAL } from "./compat.mjs";
 import { farFor } from "./builtin/melee-reach.mjs";
-import { violationFor } from "./builtin/maneuver-gate.mjs";
+import { textCheck, violationFor } from "./builtin/maneuver-gate.mjs";
+import { slugOf } from "./rules.mjs";
 import { farFrom } from "./range.mjs";
 import { chance, unseenBy } from "./whatif.mjs";
 
@@ -65,6 +66,9 @@ export function blastRef(actor, element, damageType, melee, n) {
 
 /* ---------- действия с проверкой против цели ---------- */
 
+/** Нарушение — расстояние: над целью «Далеко»; прочие требования (рука, размер, захват) — полосы просто нет. */
+const farOf = (v) => (Number.isFinite(v?.r) ? { d: Math.round(v.d), r: v.r } : null);
+
 /**
  * Группа — всё из game.pf2e.actions, где СЛ берётся у цели (difficultyClass — имя защиты или навыка).
  * escape: СЛ того, кто держит, а чей это захват, по наведению не узнать; у модуля свой сценарий (escape.mjs).
@@ -86,7 +90,7 @@ export function actionRef(actor, slug, variant, map = 0, statistic = undefined) 
       aimed: !!action.traits?.includes("attack") || ["demoralize", "feint"].includes(slug),   // остальные (Обмануть, Спрятаться, Красться) в существо не нацелены
       targets: ["creature"],   // pf2e целью действия берёт только существо
       ready: () => !!actor.getStatistic?.(statistic ?? action.statistic),   // без навыка use() показал бы ошибку
-      far: (doc) => { const v = broken(doc); return v?.key === "reach" || v?.key === "range30" ? { d: Math.round(v.d), r: v.r } : null; },
+      far: (doc) => farOf(broken(doc)),
       async odds(doc, mode) {
         if (!doc.object || broken(doc)) return null;   // требования не выполнены — броска не будет
         return roll(doc, mode);
@@ -97,20 +101,7 @@ export function actionRef(actor, slug, variant, map = 0, statistic = undefined) 
   };
 }
 
-const SAVES = ["fortitude", "reflex", "will"];
-/** Единственная проверка против защиты цели в тексте способности: `@Check[thievery|defense:reflex]` -> параметры | null (нет или их несколько). */
-export function textCheck(html) {
-  const found = new Map();
-  for (const [, raw] of String(html ?? "").matchAll(/@Check\[([^\]]+)\]/g)) {
-    const p = Object.fromEntries(raw.split("|").map((s, i) => { const [k, ...v] = s.trim().split(":"); return v.length ? [k, v.join(":").trim()] : [i ? k : "type", i ? true : k]; }));
-    const against = p.against ?? p.defense;
-    p.type = p.type?.toLowerCase();   // pf2e приводит к slug («Athletics»)
-    if (p.type && p.rollerRole !== "target" && !p.type.includes(",") && !SAVES.includes(p.type) && against && !p.dc) found.set(`${p.type}|${against}`, { ...p, against });
-  }
-  return found.size === 1 ? [...found.values()][0] : null;
-}
-
-/** Способность, чья проверка записана в описании (Грязный приём): бросок — как у ссылки pf2e в карточке. Требований её текста не знаем. */
+/** Способность, чья проверка записана в описании (Грязный приём): бросок — как у ссылки pf2e в карточке, требования — те же, что проверит бросок (maneuver-gate). */
 export function textRef(actor, item) {
   const p = textCheck(item._source?.system?.description?.value);
   if (!p) return null;
@@ -120,12 +111,13 @@ export function textRef(actor, item) {
   // то же, что допишет ссылка pf2e (InlineRollLinks, createActionOptions): на эти опции смотрят бонусы и штрафы
   const options = [...traits, ...traits.map((t) => `item:trait:${t}`), ...list(p.options), `target:action:slug:${item.slug}`,
     ...(cost ? [`action:${item.slug}`, `action:cost:${cost.value}`, `self:action:slug:${item.slug}`, `self:action:cost:${cost.value}`, ...(item.system.traits?.value ?? []).map((t) => `self:action:trait:${t}`)] : [])];
+  const broken = (doc) => (cost ? violationFor(slugOf(null, item), actor, firstToken(actor), doc, item) : null);   // без стоимости pf2e не пишет action:<slug>, и бросок не проверяется
   return {
     actor, key: `${actor.uuid}|text|${item.id}`,
     own: {
-      aimed: traits.includes("attack"), targets: ["creature"], ready: () => !!stat(), far: () => null,
+      aimed: traits.includes("attack"), targets: ["creature"], ready: () => !!stat(), far: (doc) => farOf(broken(doc)),
       async odds(doc, mode) {
-        if (!doc.actor.getStatistic?.(p.against)) return null;
+        if (!doc.actor.getStatistic?.(p.against) || broken(doc)) return null;
         const found = await chance((mark) => stat().roll({
           extraRollOptions: [...options, mark], traits, item, target: doc.actor, token: firstToken(actor),
           dc: { slug: p.against, modifiers: shift ? [new game.pf2e.Modifier({ label: "PF2E.InlineCheck.DCAdjustment", modifier: shift })] : [] }, skipDialog: true, createMessage: false

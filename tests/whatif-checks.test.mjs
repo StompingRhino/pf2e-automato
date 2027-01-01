@@ -42,7 +42,8 @@ globalThis.canvas = { ready: true, scene: {}, grid: { isSquare: true }, tokens: 
 
 const checkHook = await import("../scripts/builtin/check-hook.mjs");
 checkHook.install();
-const { actionRef, blastRef, noteWorkbench, parseMacro, textCheck, textRef, workbenchRef } = await import("../scripts/whatif-checks.mjs");
+const { actionRef, blastRef, noteWorkbench, parseMacro, textRef, workbenchRef } = await import("../scripts/whatif-checks.mjs");
+const { textCheck } = await import("../scripts/builtin/maneuver-gate.mjs");
 
 const mkDoc = (actor, dist, size = "med") => ({ name: "враг", actor: { size, ...actor }, object: { dist, scene: canvas.scene } });
 const mkActor = (hands = 1) => {
@@ -113,13 +114,17 @@ test("проверка из описания (Грязный приём): нав
   assert.deepEqual(textCheck("Attempt a @Check[thievery|defense:reflex] check"), { type: "thievery", defense: "reflex", against: "reflex" });
   for (const t of ["@Check[reflex|against:class-spell|basic]", "@Check[athletics|dc:20]", "@Check[athletics|defense:fortitude|rollerRole:target]", "@Check[athletics|defense:reflex] @Check[athletics|defense:fortitude]", "", null]) assert.equal(textCheck(t), null, t);
   assert.equal(textCheck("@Check[type:Athletics|defense:fortitude]").type, "athletics");
-  const calls = [], actor = { uuid: "A.t", getActiveTokens: () => [], getStatistic: (s) => (s === "thievery" ? { roll: async (p) => { calls.push(p); return attackRule(p.extraRollOptions.at(-1), 7); } } : null) };
+  const calls = [], actor = { ...mkActor(), uuid: "A.t", getStatistic: (s) => (s === "thievery" ? { roll: async (p) => { calls.push(p); return attackRule(p.extraRollOptions.at(-1), 7); } } : null) };
   const item = { id: "dt", slug: "dirty-trick", actionCost: { type: "action", value: 1 }, _source: { system: { description: { value: "@Check[thievery|defense:reflex]" } } }, system: { traits: { value: ["attack"] } } };
-  const { own } = textRef(actor, item), foe = { getStatistic: () => ({}) };
+  const { own } = textRef(actor, item), near = mkDoc({ getStatistic: () => ({}) }, 5), foe = near.actor;
   assert.ok(own.ready() && own.aimed);
-  assert.ok((await own.odds({ actor: foe }, "exact")).check);
+  assert.ok((await own.odds(near, "exact")).check);
   assert.deepEqual([calls.length, calls[0].createMessage, calls[0].target === foe, calls[0].dc.slug], [1, false, true, "reflex"]);
   for (const o of ["item:trait:attack", "action:dirty-trick", "self:action:cost:1", "self:action:trait:attack", "target:action:slug:dirty-trick"]) assert.ok(calls[0].extraRollOptions.includes(o), o);
+  // требования — те же, что у броска: далеко — «Далеко», нет руки — тишина
+  const away = mkDoc({ getStatistic: () => ({}) }, 10), armed = textRef({ ...actor, handsFree: 0 }, item).own;
+  assert.deepEqual(own.far(away), { d: 10, r: 5 });
+  assert.deepEqual([await own.odds(away, "exact"), armed.far(near), await armed.odds(near, "exact"), calls.length], [null, null, null, 1]);
   assert.equal(textRef(actor, { ...item, _source: {} }), null);
 });
 

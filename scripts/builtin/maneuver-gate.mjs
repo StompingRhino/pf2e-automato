@@ -2,6 +2,7 @@
 // Перемещение — рука или удержание цели, размер; Финт — досягаемость ближнего боя; Грязный приём — рука и досягаемость; Деморализация и Остроумная фраза — 30 фт.
 // pf2e этого не проверяет (в pf2e.mjs нет проверок руки/размера у действий). Форма — как melee-reach.mjs: подписчик check-hook.mjs (единая обёртка game.pf2e.Check.roll), броска нет, предупреждение, Alt обходит.
 // Рука — handsReallyFree: щит занимает руку (текст правил); pf2e handsFree щит намеренно не считает. Предметы с чертой free-hand руку не занимают. Оружие манёвра — готовый Удар с чертой trip/shove/disarm/grapple (TraitDescription*: «даже без свободной руки, досягаемость оружия»).
+// Способности со своей проверкой против защиты цели в тексте («Сковать», «Саботаж», «Бросок в портал») — та же таблица: требования выписаны из descEn, в игре описание переведено и на ходу не разбирается. Простую дальность берём из rules/ranges.json (itemRange).
 // Ловим только «голое» действие: бросок с context.item другого предмета (Slam Down, Ты следующий) и атака заклинанием пропускаются — у них свои условия.
 import { L, MOD } from "../util.mjs";
 import { modeOf } from "../settings.mjs";
@@ -9,13 +10,26 @@ import { pickSource } from "./melee-reach.mjs";
 import * as checkHook from "./check-hook.mjs";
 import { cantActBlocked } from "./cant-act.mjs";
 import { parseMarker } from "../saves.mjs";
+import { itemRange } from "../range.mjs";
+import { slugOf } from "../rules.mjs";
 
 const MAN = { hand: true, size: true, reach: true };
-/** Действия группы: hand — нужна свободная рука; hold — рука не нужна, если цель уже схвачена; size — не больше +1 размера; reach — досягаемость ближнего боя; range — дальность, фт; trait — оружие с чертой. */
+/** Действия группы: hand — нужна свободная рука; hold — рука не нужна, если цель уже схвачена; size — не больше +1 размера; reach — досягаемость ближнего боя; range — дальность, фт; adjacent — цель рядом (5 фт); held — цель схвачена или обездвижена; trait — оружие с чертой. */
 export const ACTS = {
   grapple: { ...MAN, hold: true, trait: "grapple" }, trip: { ...MAN, trait: "trip" }, shove: { ...MAN, trait: "shove" }, disarm: { ...MAN, trait: "disarm" },
-  reposition: { ...MAN, hold: true }, feint: { reach: true, anyStrike: true }, "dirty-trick": { hand: true, reach: true }, demoralize: { range: 30 }, "bon-mot": { range: 30 }
+  reposition: { ...MAN, hold: true }, feint: { reach: true, anyStrike: true }, "dirty-trick": { hand: true, reach: true, anyStrike: true }, demoralize: { range: 30 }, "bon-mot": { range: 30 },
+  sabotage: { hand: true, reach: true }, tamper: { hand: true, reach: true }, "lassoing-lash": { size: true, reach: true, anyStrike: true }
 };
+/* Группы с одним требованием. Не вошли: одноимённые способности с разным текстом (vine-lash, wing-buffet, envelop, fling…), «или согласное существо» (drink-blood), реакция на уход из досягаемости (kneecapper);
+   рука у blasting-beams — одно из пробуждений её снимает, а выбрано ли оно, не узнать. */
+for (const [req, slugs] of [
+  [{ reach: true, anyStrike: true }, "stay-down surgical-shock daring-act daring-gambit entombing-grasp shield-rip-and-chew"],
+  [{ adjacent: true }, "dance-of-the-tiger catfolk-dance freeze-it log-roll leading-dance swift-elusion opportune-trickster efficient-capture swift-capture instinctual-tinker uncanny-tinker false-foe imperious-retreat"],
+  [{ held: true }, "explosive-death-drop explosive-deathdrop hurling-toss bury-beneath-stone portal-throw launch tail-drag encase cage-prey thrashing-chomp retract-tongue chain-up"],
+  // дальность, которой нет в rules/ranges.json (там — только когда все тёзки согласны)
+  [{ range: 30 }, "do-you-know-who-i-am declare-anathema grudging-compliment convincing-illusion denounce-tyranny blasting-beams primadonna crushing-insult distracting-drone corrupt-speech want-to-try-me"],
+  [{ range: 20 }, "riptide-undersea-privateer hurl-net"], [{ range: 120 }, "dramatic-entrance hundred-dimension-grasp"]
+]) for (const s of slugs.split(" ")) ACTS[s] = req;
 const KEY = { "dirty-trick": "DirtyTrick", "bon-mot": "BonMot" };
 const RANK = { tiny: 0, sm: 1, med: 2, lg: 3, huge: 4, grg: 5 };
 const MANEUVERS = ["disarm", "grapple", "reposition", "shove", "trip"];
@@ -27,7 +41,7 @@ const MANEUVERS = ["disarm", "grapple", "reposition", "shove", "trip"];
  * ponytail: Disarming Stance, Larger Than Life, Four-Armed Aspect, Staff Acrobat — по наличию черты, без проверки стойки/доспеха/посоха; Alt и так обходит, ложный пропуск лучше ложного блока.
  */
 export const RELIEF = {
-  "titan-wrestler": { size: (a) => (a?.skills?.athletics?.rank >= 4 ? 2 : 1), acts: MANEUVERS },
+  "titan-wrestler": { size: (a) => (a?.skills?.athletics?.rank >= 4 ? 2 : 1), acts: [...MANEUVERS, "lassoing-lash"] },
   "skybearers-belt": { size: () => 1, acts: ["disarm", "grapple", "shove", "trip"] },
   "bullying-staff": { size: () => 2, acts: ["shove", "trip"] },
   "disarming-stance": { size: () => 1, acts: ["disarm"] },
@@ -36,7 +50,8 @@ export const RELIEF = {
   "staff-acrobat-dedication": { hand: true, acts: ["shove", "trip"] },
   "powerful-tail": { hand: true, acts: ["trip"] },
   "climbing-tail": { hand: true, acts: ["trip"] },
-  "four-armed-aspect": { hand: true, acts: ["disarm", "grapple", "shove", "trip"] }
+  "four-armed-aspect": { hand: true, acts: ["disarm", "grapple", "shove", "trip"] },
+  "cheaters-always-prosper": { hand: true, acts: ["dirty-trick"] }
 };
 
 /** Чистая: сводка снятий для действия по slug'ам предметов актёра -> { size, hand }. */
@@ -61,11 +76,13 @@ export function actionOf(options) {
 export const isOtherItem = (slug, ctx) => (ctx?.item && ctx.item.slug !== slug) || (ctx?.domains ?? []).includes("spell-attack");
 
 /**
- * Чистая: нарушение требований или null. f: { hands, strikes:[{traits, reach}], base, holding, size, tSize, dist, relief:{size,hand} }.
+ * Чистая: нарушение требований или null. f: { hands, strikes:[{traits, reach}], base, holding, hasTarget, size, tSize, dist, relief:{size,hand} }.
  * Нет числа (нет цели, нет токенов, гексы) — соответствующую проверку пропускаем.
  */
 export function violation(slug, f) {
   const a = ACTS[slug];
+  if (!a) return null;
+  if (a.held && f.hasTarget && !f.holding) return { key: "held" };
   const free = f.hands > 0 || f.relief?.hand || (a.hold && f.holding);
   const weapon = a.trait ? (f.strikes ?? []).find((s) => s.traits?.includes(a.trait)) : null;
   if (a.hand && !free && !weapon) return { key: a.trait ? "noHandTrait" : "noHand", trait: a.trait };
@@ -78,11 +95,35 @@ export function violation(slug, f) {
     const rs = c.filter(Number.isFinite), r = Math.max(...rs), d = (x) => f.distFor?.(x) ?? f.dist;   // distFor: диагональная поправка pf2e зависит от досягаемости кандидата
     if (rs.length && rs.every((x) => d(x) > x)) return { key: "reach", d: d(r), r };
   }
-  if (a.range && Number.isFinite(f.dist) && f.dist > a.range) return { key: "range30", d: f.dist, r: a.range };
-  return null;
+  if (a.adjacent) return beyond("adjacent", 5, f);
+  return a.range ? beyond("range30", a.range, f) : null;
 }
 
-const titleOf = (slug, actor) => {
+const beyond = (key, r, f) => { const d = f.distFor?.(r) ?? f.dist; return Number.isFinite(d) && d > r ? { key, d, r } : null; };
+
+const SAVES = ["fortitude", "reflex", "will"];
+/** Единственная проверка против защиты цели в тексте способности: `@Check[thievery|defense:reflex]` -> параметры | null (нет или их несколько). */
+export function textCheck(html) {
+  const found = new Map();
+  for (const [, raw] of String(html ?? "").matchAll(/@Check\[([^\]]+)\]/g)) {
+    const p = Object.fromEntries(raw.split("|").map((s, i) => { const [k, ...v] = s.trim().split(":"); return v.length ? [k, v.join(":").trim()] : [i ? k : "type", i ? true : k]; }));
+    const against = p.against ?? p.defense;
+    p.type = p.type?.toLowerCase();   // pf2e приводит к slug («Athletics»)
+    if (p.type && p.rollerRole !== "target" && !p.type.includes(",") && !SAVES.includes(p.type) && against && !p.dc) found.set(`${p.type}|${against}`, { ...p, against });
+  }
+  return found.size === 1 ? [...found.values()][0] : null;
+}
+
+/** Нарушение требований действия или способности item; у способности с одной проверкой в тексте — и дальность из таблицы (rules/ranges.json). */
+function violated(slug, item, f, card = false) {
+  const v = violation(slug, f), a = ACTS[slug];
+  if (v || card || a?.range || a?.adjacent || !textCheck(item?._source?.system?.description?.value)) return v;
+  const r = itemRange(item);
+  return r == null ? null : beyond("range30", r, f);
+}
+
+const titleOf = (slug, actor, item) => {
+  if (item?.name) return item.name;
   const k = `PF2E.Actions.${KEY[slug] ?? slug[0].toUpperCase() + slug.slice(1)}.Title`;
   if (game.i18n.has?.(k)) return game.i18n.localize(k);
   return actor?.items?.find((i) => i.slug === slug)?.name ?? slug.replace(/-/g, " ");
@@ -97,7 +138,7 @@ export function freeHands(actor) {
 }
 
 /** Факты с листа и сцены -> violation. Только квадратная сетка и токены текущей сцены (как melee-reach). */
-function gather(slug, ctx) {
+function gather(slug, ctx, item = null) {
   const actor = ctx.actor ?? ctx.origin?.actor;
   if (!actor) return null;
   const t = ctx.target?.token?.object, tActor = ctx.target?.actor ?? t?.actor;
@@ -110,26 +151,36 @@ function gather(slug, ctx) {
   const onScene = src && t && src.scene === canvas.scene && t.scene === canvas.scene;
   const base = actor.attributes?.reach?.base;
   return {
-    hands: freeHands(actor), strikes, base, holding, relief: reliefFor(slug, actor.items.map((i) => i.slug), actor),
+    hands: freeHands(actor), strikes, base, holding, hasTarget: !!tActor, relief: reliefFor(slug, actor.items.map((i) => i.slug), actor),
     // блок по размеру/досягаемости — только при сетке; рука проверяется всегда
     size: grid ? RANK[actor.size] : NaN, tSize: grid ? RANK[tActor?.size] : NaN,
-    dist: onScene ? src.distanceTo(t, { reach: base }) : NaN, distFor: onScene ? (r) => src.distanceTo(t, { reach: r }) : undefined, name: titleOf(slug, actor), target: t?.name ?? tActor?.name
+    dist: onScene ? src.distanceTo(t, { reach: base }) : NaN, distFor: onScene ? (r) => src.distanceTo(t, { reach: r }) : undefined, name: titleOf(slug, actor, item), target: t?.name ?? tActor?.name
   };
 }
 
+/** Что бросают: базовое действие или способность по ссылке из её же текста (pf2e пишет `action:<slug предмета>`) -> [slug, item, с карточки модуля] | null. */
+function subjectOf(ctx) {
+  const options = [...(ctx?.options ?? [])], slug = actionOf(options), item = ctx?.item;
+  if (slug && !isOtherItem(slug, ctx)) return [slug, item];
+  if (!["feat", "action"].includes(item?.type)) return null;
+  // карточка модуля: проверка автора (не спасбросок цели) — те же требования, что по ссылке; дальность из таблицы уже учтена (вышедшие за неё цели не бросаются)
+  if (fromCard(options)) return ctx.type !== "saving-throw" && item.actor && item.actor.uuid === (ctx.actor ?? ctx.origin?.actor)?.uuid ? [slugOf(null, item), item, true] : null;
+  return options.includes(`action:${item.slug ?? game.pf2e.system.sluggify(item.name)}`) ? [slugOf(null, item), item] : null;
+}
+
 function check(ctx) {
-  const slug = actionOf(ctx?.options instanceof Set ? [...ctx.options] : ctx?.options);
-  if (!slug || isOtherItem(slug, ctx) || Date.now() < fromText) return null;
-  const f = gather(slug, ctx);
-  const v = f && violation(slug, f);
+  const [slug, item, card] = subjectOf(ctx) ?? [];
+  if ((!slug && !item) || Date.now() < fromText) return null;
+  const f = gather(slug, ctx, item);
+  const v = f && violated(slug, item, f, card);
   return v && { ...v, name: f.name, target: f.target ?? "", trait: v.trait ? game.i18n.localize(`PF2E.Trait${v.trait[0].toUpperCase()}${v.trait.slice(1)}`) : "" };
 }
 
-/** То же без броска и предупреждения (шансы при наведении): src, tgt — TokenDocument. */
-export function violationFor(slug, actor, src, tgt) {
-  if (!ACTS[slug] || modeOf("limits") === "off") return null;
-  const f = gather(slug, { actor, token: src, target: { token: tgt, actor: tgt?.actor } });
-  return f && violation(slug, f);
+/** То же без броска и предупреждения (шансы при наведении): src, tgt — TokenDocument; item — способность со своей проверкой в тексте. */
+export function violationFor(slug, actor, src, tgt, item = null) {
+  if ((!ACTS[slug] && !item) || modeOf("limits") === "off") return null;
+  const f = gather(slug, { actor, token: src, target: { token: tgt, actor: tgt?.actor } }, item);
+  return f && violated(slug, item, f);
 }
 
 /** Любое действие с проверкой (не только из ACTS) недееспособному; спасброски и инициатива — не действия, атаки — melee-reach. */

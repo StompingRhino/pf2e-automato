@@ -43,6 +43,9 @@ export function parseRangeText(value) {
   return n > 0 ? { max: n } : null;
 }
 
+/** Черта, расширяющая дальность другой способности: slug -> [slug черты, футы]. Единственная в источнике (Loud Singer: «range of your Goblin Song is increased to 60 feet»). */
+const WIDER = { "goblin-song": ["loud-singer", 60] };
+
 /** Дальность предмета в футах: заклинание — с учётом метамагии (и запасным разбором system.range.value для перевода), черта/действие — onUse.range правила (в т.ч. оверлей rules/ranges.json); null — не проверять. */
 export function itemRange(item, opts) {
   if (item?.type === "spell") {
@@ -60,7 +63,8 @@ export function itemRange(item, opts) {
     return maxRange(range, touch, opts);
   }
   if (item?.type !== "feat" && item?.type !== "action") return null;
-  return tableRange(source?.(item) ?? null, item.actor?.level);
+  const ft = tableRange(source?.(item) ?? null, item.actor?.level), [feat, wide] = WIDER[item.slug] ?? [];
+  return ft && feat && item.actor?.items?.some((i) => i.slug === feat) ? Math.max(ft, wide) : ft;
 }
 
 /** Для целей снимка: добавляет `far:{d,r}` тем, кто вне дальности (токен заклинателя -> токен цели).

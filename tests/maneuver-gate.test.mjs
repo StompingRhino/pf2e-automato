@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 globalThis.game ??= {};
-const { wrap, violation, actionOf, isOtherItem, reliefFor, unchecked, onTextClick, freeHands, ACTS, RELIEF } = await import("../scripts/builtin/maneuver-gate.mjs");
+const { wrap, violation, violationFor, actionOf, isOtherItem, reliefFor, unchecked, onTextClick, freeHands, ACTS, RELIEF } = await import("../scripts/builtin/maneuver-gate.mjs");
 
 const F = (o = {}) => ({ hands: 1, strikes: [], base: 5, holding: false, size: 2, tSize: 2, dist: 5, relief: { size: 0, hand: false }, ...o });
 const sword = { traits: ["agile"], reach: 5 }, trip = (reach = 5) => ({ traits: ["trip"], reach });
@@ -64,6 +64,22 @@ test("Деморализация и Остроумная фраза — 30 фт"
   assert.equal(violation("bon-mot", F({ dist: 35 }))?.key, "range30");
 });
 
+test("способности с проверкой в тексте: рядом, схвачена, своя дальность; цель неизвестна — не блок", () => {
+  assert.deepEqual(violation("freeze-it", F({ dist: 10 })), { key: "adjacent", d: 10, r: 5 });
+  assert.equal(violation("freeze-it", F({ dist: 10, base: 10 }))?.key, "adjacent");   // длинные руки «рядом» не меняют
+  assert.equal(violation("freeze-it", F()), null);
+  assert.deepEqual(violation("portal-throw", F({ hasTarget: true })), { key: "held" });
+  assert.equal(violation("portal-throw", F({ hasTarget: true, holding: true })), null);
+  assert.equal(violation("portal-throw", F()), null);
+  assert.equal(violation("sabotage", F({ hands: 0 }))?.key, "noHand");
+  assert.equal(violation("lassoing-lash", F({ tSize: 4, hands: 0 }))?.key, "size");
+  const titan = { relief: reliefFor("lassoing-lash", ["titan-wrestler"], { skills: { athletics: { rank: 2 } } }) };   // Special: «If you have the Titan Wrestler feat…»
+  assert.deepEqual([4, 5].map((tSize) => violation("lassoing-lash", F({ tSize, ...titan }))?.key), [undefined, "size"]);
+  const cheat = { hands: 0, relief: reliefFor("dirty-trick", ["cheaters-always-prosper"]), strikes: [{ traits: ["reach"], reach: 10 }] };
+  assert.deepEqual([5, 10, 15].map((dist) => violation("dirty-trick", F({ ...cheat, dist }))?.key), [undefined, undefined, "reach"]);   // приём оружием — на его досягаемость
+  assert.equal(violation("unknown-act", F({ dist: 99 })), null);
+});
+
 test("actionOf: только одиночный slug из группы", () => {
   assert.equal(actionOf(["check:statistic:athletics", "action:trip"]), "trip");
   assert.equal(actionOf(["action:escape"]), null);
@@ -105,6 +121,39 @@ async function run(ctx, { alt = false, mode = "auto" } = {}) {
 test("wrap: нет руки — броска нет и предупреждение", async () => {
   const x = await run(fake());
   assert.equal(x.r, null); assert.equal(x.called, 0); assert.match(x.warns[0], /noHandTrait/);
+});
+test("дальность из таблицы (ranges.json): бросок по ссылке способности; с карточки модуля и чужая ссылка — не проверяются", async () => {
+  const { setRangeSource } = await import("../scripts/range.mjs");
+  setRangeSource((i) => (i.slug === "battle-prayer" ? { ft: 30 } : null));
+  const scene = {}, tok = (d) => ({ object: { scene, actor: { id: "a" }, distanceTo: () => d } });
+  const item = { type: "feat", slug: "battle-prayer", name: "Боевая молитва", _source: { system: { description: { value: "@Check[religion|against:will]" } } } };
+  const ctx = (d, more = {}) => { const c = fake(); return { ...c, item, options: new Set(["action:battle-prayer"]), token: tok(d), target: { actor: c.target.actor, token: tok(d) }, ...more }; };
+  globalThis.canvas = { scene, grid: { isSquare: true }, tokens: { controlled: [] } };
+  try {
+    const far = await run(ctx(35));
+    assert.equal(far.called, 0); assert.match(far.warns[0], /range30.*Боевая молитва/);
+    assert.equal((await run(ctx(30))).called, 1);
+    assert.equal((await run(ctx(35), { alt: true })).called, 1);
+    assert.equal((await run(ctx(35, { options: new Set(["action:battle-prayer", "pf2e-automato:decided"]) }))).called, 1);
+    assert.equal((await run(ctx(35, { options: new Set(["action:cost:1"]) }))).called, 1);
+    const c = ctx(35);
+    assert.deepEqual(violationFor("battle-prayer", c.actor, tok(35), { ...tok(35), actor: c.target.actor }, item), { key: "range30", d: 35, r: 30 });
+  } finally { setRangeSource(null); delete globalThis.canvas; }
+});
+test("кнопка проверки на карточке модуля: требования те же, дальность из таблицы — нет; спасбросок цели не трогаем", async () => {
+  const { setRangeSource } = await import("../scripts/range.mjs");
+  const scene = {}, tok = (d) => ({ object: { scene, actor: { id: "a" }, distanceTo: () => d } }), options = new Set(["pf2e-automato:msg1:tok1"]);
+  const ctx = (slug, d, more = {}) => { const c = fake(); c.actor.uuid = "Actor.a"; return { ...c, type: "skill-check", options, token: tok(d), target: { actor: c.target.actor, token: tok(d) }, item: { type: "feat", slug, name: slug, actor: { uuid: "Actor.a" } /* pf2e бросает от копии актёра */, _source: { system: { description: { value: "@Check[religion|against:will]" } } } }, ...more }; };
+  setRangeSource(() => ({ ft: 30 }));
+  globalThis.canvas = { scene, grid: { isSquare: true }, tokens: { controlled: [] } };
+  try {
+    for (const [slug, d, key] of [["sabotage", 5, /noHand/], ["freeze-it", 10, /adjacent/], ["do-you-know-who-i-am", 35, /range30/], ["explosive-death-drop", 5, /held/]]) {
+      const x = await run(ctx(slug, d)); assert.equal(x.called, 0, slug); assert.match(x.warns[0], key);
+    }
+    assert.equal((await run(ctx("battle-prayer", 35))).called, 1);
+    assert.equal((await run(ctx("freeze-it", 10, { type: "saving-throw" }))).called, 1);
+    assert.equal((await run(ctx("freeze-it", 10, { actor: { ...fake().actor, uuid: "Actor.b" } }))).called, 1);   // бросает не владелец способности
+  } finally { setRangeSource(null); delete globalThis.canvas; }
 });
 test("wrap: Alt, limits off, чужой предмет, spell-attack, свой бросок модуля — бросок идёт", async () => {
   assert.equal((await run(fake(), { alt: true })).called, 1);

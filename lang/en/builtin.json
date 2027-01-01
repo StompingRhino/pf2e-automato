@@ -140,6 +140,8 @@
         "noHandTrait": "{name}: you need a free hand. Free a hand or wield a weapon with the {trait} trait. Alt-click to bypass.",
         "size": "{name}: \"{target}\" is more than one size larger than you. Pick a smaller target. Alt-click to bypass.",
         "reach": "{name}: \"{target}\" is out of reach ({d} ft, your reach {r} ft). Move closer. Alt-click to bypass.",
+        "adjacent": "{name}: \"{target}\" is not adjacent ({d} ft). Move next to it. Alt-click to bypass.",
+        "held": "{name}: \"{target}\" is not grabbed. Grab the target first. Alt-click to bypass.",
         "range30": "{name}: \"{target}\" is farther than {r} ft ({d} ft). Move closer. Alt-click to bypass."
       },
       "hold": { "blocked": "\"{cond}\" can't be {how} while the affliction \"{affliction}\" lasts. Cure the affliction first. Alt-click is the GM's override.", "how": { "remove": "removed", "reduce": "reduced" } },
