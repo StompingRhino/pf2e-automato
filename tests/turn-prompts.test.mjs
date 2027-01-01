@@ -108,6 +108,9 @@ const env = (over = {}) => ({
 });
 const tasks = (m, user = me, e = env()) => tasksOf(m, user, e);
 
+/** Ведущий: владеет всеми, игрока-владельца у актёра в сети нет, смотрит бой c1. */
+const gmEnv = (over = {}) => env({ isActorOwner: () => true, online: () => false, currentCombat: () => "c1", ...over });
+
 const KINDS = {
   retch: (a) => { sick(a); return retchMsg(a); },
   escape: (a) => { grab(a); return escapeMsg(a); },
@@ -200,13 +203,14 @@ function card() {
   return { root, box };
 }
 
-test("рендер: старый скрыт у игрока и ведущего; новейший у игрока — во вкладке, у ведущего без изменений; вне хода кнопки на месте", () => {
+test("рендер: старый скрыт у игрока и ведущего; новейший у игрока — во вкладке, у ведущего при игроке в сети без изменений; вне хода кнопки на месте", () => {
   const a = setup(); sick(a);
   const old = retchMsg(a), fresh = retchMsg(a);
   for (const user of [me, gm]) {
     game.user = user;
     const o = card(), f = card();
-    onRender(old, o.root, env()); onRender(fresh, f.root, env());
+    const e = gmEnv({ online: () => true });
+    onRender(old, o.root, user === gm ? e : env()); onRender(fresh, f.root, user === gm ? e : env());
     assert.equal(o.box.hidden, true);
     assert.deepEqual([f.box.hidden, f.box.moved], [false, user === me]);
   }
@@ -593,4 +597,69 @@ test("манёвр призванного приспешника (вне тре�
     turnOf(mkActor("other"));
     assert.deepEqual(kinds(m, me, real), []);
   } finally { globalThis.fromUuidSync = sync; }
+});
+
+/* ---------- ведущий: необязательные действия NPC ---------- */
+
+const ALL = { ...KINDS, reshape: (a) => reshapeMsg(a), follow: (a) => followMsg(a), rage: (a) => rageMsg(a) };
+
+test("ведущий: все шесть видов — его задачи с кнопками; игрок в сети, чужой ход, другой бой — нет", () => {
+  for (const [kind, make] of Object.entries(ALL)) {
+    const a = setup(), m = make(a), got = tasks(m, gm, gmEnv());
+    assert.deepEqual(got.map((t) => t.kind), [kind]);
+    assert.ok(got[0].buttons.length > 0, kind);
+    assert.deepEqual(tasks(m, gm, gmEnv({ online: () => true })), [], `${kind}: игрок в сети`);
+    assert.deepEqual(tasks(m, gm, gmEnv({ currentCombat: () => "c2" })), [], `${kind}: смотрит другой бой`);
+    assert.deepEqual(tasks(m, me).map((t) => t.kind), [kind], `${kind}: у игрока как было`);
+    if (kind === "rage") continue;   // окно от инициативы, свой ход не нужен
+    turnOf(mkActor("b"));
+    assert.deepEqual(tasks(m, gm, gmEnv()), [], `${kind}: чужой ход`);
+  }
+});
+
+test("ведущий: СЛ неизвестна — ссылка на карточку, кнопка остаётся на ней; игроку задачи нет", () => {
+  for (const make of [(a) => { sick(a); return retchMsg(a, {}, null); }, (a) => { grab(a); return escapeMsg(a, "g1", {}, null); }]) {
+    const a = setup(), m = make(a), [t] = tasks(m, gm, gmEnv());
+    assert.deepEqual([t.log, t.buttons, t.field], [m.id, [], true]);
+    assert.deepEqual(tasks(m), []);
+    game.user = gm;
+    try { const c = card(); onRender(m, c.root, gmEnv()); assert.equal(c.box.moved, false); } finally { game.user = me; }
+  }
+});
+
+test("ведущий: кнопки уходят с карточки; сбой возвращает; оглушён, окаменел, использовано — задачи нет; два шёпота — одна", async () => {
+  let a = setup(); sick(a); retchMsg(a);
+  let m = retchMsg(a);
+  assert.equal(collectTasks(feed, gm, gmEnv()).optional.length, 1);
+  game.user = gm;
+  try { const c = card(); onRender(m, c.root, gmEnv()); assert.equal(c.box.moved, true); } finally { game.user = me; }
+  for (const s of ["stunned", "petrified"]) { a.states.add(s); assert.deepEqual(tasks(m, gm, gmEnv()), [], s); a.states.delete(s); }
+  broken.add(m.id);
+  assert.deepEqual(tasks(m, gm, gmEnv()), []);
+  a = setup(); m = followMsg(a, { used: true });
+  assert.deepEqual(tasks(m, gm, gmEnv()), []);
+});
+
+test("ведущий: карточка перерисована, когда кнопка ушла во вкладку и когда вернулась (игрок вошёл)", () => {
+  const a = setup(), m = (sick(a), retchMsg(a)), drawn = [], was = { settings: game.settings, chat: ui.chat };
+  game.user = gm; game.combat = combat;
+  game.settings = { get: (_m, k) => (k === "turnSince" ? 100 : true) };
+  globalThis.fromUuidSync = (u) => docs.get(u) ?? null;
+  ui.chat = { element: { querySelector: () => ({}) }, updateMessage: (x) => drawn.push(x.id) };
+  try {
+    const t = context().optional;
+    assert.deepEqual([t.map((x) => x.kind), drawn], [["retch"], [m.id]]);
+    context();
+    assert.equal(drawn.length, 1, "без изменений не перерисовываем");
+    me.active = true;
+    assert.deepEqual([context().optional, drawn], [[], [m.id, m.id]]);
+  } finally {
+    delete me.active; delete game.combat; game.user = me;
+    game.settings = was.settings; ui.chat = was.chat; globalThis.fromUuidSync = () => null;
+  }
+});
+
+test("шаблон: id записи журнала — this.log (голый log у Handlebars — помощник)", async () => {
+  const { readFileSync } = await import("node:fs");
+  assert.doesNotMatch(readFileSync(new URL("../templates/turn-tab.hbs", import.meta.url), "utf8"), /\{\{log\}\}/);
 });

@@ -380,12 +380,12 @@ const PROMPTS = {
   retch(h, actor, env) {
     const c = actor.getCondition?.("sickened");
     const list = actor.itemTypes?.condition?.filter((x) => x.slug === "sickened").map((x) => ({ value: x.value ?? 1, locked: !!x.isLocked, floor: floorOf(actor, "sickened", x.id) ?? 0 })) ?? [];
-    if (env.mode("sickened") === "off" || h.dc == null || !c || !retchPossible(list)) return null;
+    if (env.mode("sickened") === "off" || !c || !retchPossible(list)) return null;
     return { title: c.name, glyph: "A", value: c.value, buttons: [{ arg: "retch", label: env.t("turn.retch") }] };
   },
   escape(h, actor, env, content) {
     const item = h.items?.map((u) => actor.items.get(u.split(".").pop())).find(Boolean);
-    if (h.dc == null || !item) return null;
+    if (!item) return null;
     const stats = [...content.matchAll(/data-af-escape="(\w+)"/g)].map((m) => m[1]);
     return {
       title: escapeLabel(item, env.itemDoc?.(item.flags?.[MOD]?.meta?.origin)), glyph: "A",
@@ -428,9 +428,13 @@ function promptTask(message, user, env) {
   const actor = env.actorDoc?.(p.actor);
   // Вспыльчивость — от инициативы до первого своего хода, остальное — только в свой ход
   if (!actor || (p.kind !== "rage" && !env.inOwnTurn(actor)) || cantAct(actor, { mind: p.kind === "sustain" || p.kind === "reshape" }) || superseded(message, user, env.feed())) return [];
+  // СЛ неизвестна — поле для неё есть только на карточке: игроку задачи нет, ведущему — ссылка на карточку
+  const field = (p.kind === "retch" || p.kind === "escape") && p.data.dc == null;
+  if (field && !user.isGM) return [];
   const content = String(message.content ?? "");
   const found = PROMPTS[p.kind](p.data, actor, env, content, message);
   if (!found) return [];
+  if (field) Object.assign(found, { field, log: message.id, buttons: [] });
   let line = /<div class="paf-note">([\s\S]*?)<\/div>/.exec(content)?.[1] ?? "";   // текст — тот, что видит этот игрок: СЛ из флага не берём (метаигра)
   if (found.value != null) line = line.replace(/(<span class="paf-value">)\d+/, `$1${found.value}`);   // значение могло упасть после шёпота
   return [{
@@ -438,6 +442,14 @@ function promptTask(message, user, env) {
     at: message.timestamp ?? 0,
     actorUuid: p.actor, actorName: actor.name, line
   }];
+}
+
+/** Необязательное действие нажимает ведущий: игрока-владельца в сети нет. Бой — только просматриваемый: в брошенном ход не сменится, и строка висела бы вечно. */
+function gmPrompt(message, env) {
+  const p = promptOf(message);
+  if (!p || env.online?.(p.actor)) return false;
+  const combat = p.kind === "rage" ? p.data.combat : env.pos(env.actorDoc(p.actor))?.combat;
+  return !!combat && combat === env.currentCombat?.();
 }
 
 // ---- свой ход: Удар и Стихийный взрыв ----
@@ -640,14 +652,14 @@ export function damagedAttack(feed, message, attackOf) {
 
 /**
  * Один разбор сообщения за проход: { tasks, card (модель карточки спасброска для «Другие») }.
- * У ведущего задач нет; ошибка в модели — тоже нет: кнопка остаётся на карточке.
+ * У ведущего — только необязательные действия NPC и героев без игрока в сети; ошибка в модели — тоже нет: кнопка остаётся на карточке.
  */
 export function analyze(message, user, env = null) {
   const none = { tasks: [], card: null };
   try {
-    if (!user || user.isGM || !(message?.flags?.[MOD] || isAttack(message) || isStepCard(message))) return none;
+    if (!user || (user.isGM && !promptOf(message)) || !(message?.flags?.[MOD] || isAttack(message) || isStepCard(message))) return none;
     env ??= turnEnv();
-    if (!env.turnSince) return none;
+    if (!env.turnSince || (user.isGM && !gmPrompt(message, env))) return none;
     if (isAttack(message)) return { ...none, tasks: strikeTasks(message, user, env) };
     if (promptOf(message)) return { ...none, tasks: promptTask(message, user, env) };
     const card = saveCard(message, user, env);

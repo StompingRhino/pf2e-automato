@@ -85,7 +85,7 @@
           {{#if glyph}}<span class="action-glyph" aria-hidden="true">{{glyph}}</span>{{/if}}
         </div>
         <div class="paf-turn-meta">{{{line}}}</div>
-        {{#if log}}<button type="button" data-turn="log" data-id="{{log}}">{{localize "PF2E_AUTOMATO.turn.tab.show"}}</button>{{/if}}
+        {{#if log}}<button type="button" data-turn="log" data-id="{{this.log}}">{{localize "PF2E_AUTOMATO.turn.tab.show"}}</button>{{/if}}
         {{#each buttons}}<button type="button" {{#if cls}}class="{{cls}}"{{/if}} data-turn="prompt" data-id="{{../id}}" data-arg="{{arg}}" {{#if ../off}}disabled{{/if}}>{{label}}</button>{{/each}}
       {{/each}}
     </section>

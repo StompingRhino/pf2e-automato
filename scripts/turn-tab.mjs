@@ -21,6 +21,7 @@ const started = new Set();   // бои, начало которых уже бы�
 let picked = null, last = null;   // выбор из «Потом»; строка итога последней отрисовки (для переброса по ней)
 let pressing = null, marking = null;   // атака, чей «Урон» нажат из вкладки; запись её отметки damaged
 let shown = new Set();   // задачи последней отрисовки
+let moved = new Set();   // у ведущего: шёпоты, чьи кнопки сейчас во вкладке
 
 /** Вкладка на экране: открыта в раскрытой панели или вынесена в окно. */
 function toggleOn() {
@@ -43,8 +44,15 @@ function badge() {
 export function context() {
   if (game.user.isGM) {
     const table = tableModel(game.messages.contents, game.user, turnEnv(), picked);
-    shown = new Set(table.badge);
-    return { table };
+    shown = new Set(table.badge);   // необязательное никого не держит — в число не входит
+    const { now, later, optional: own = [] } = collectTasks(game.messages.contents, game.user);
+    const optional = [...own, now, ...later].filter(Boolean);   // Вспыльчивость у игрока стоит в «Сейчас», здесь — в общей группе
+    for (const t of optional) t.off = busy.has(t.id);
+    // кнопки уходят с карточки и возвращаются без изменения самого сообщения
+    const was = moved;
+    moved = new Set(optional.filter((t) => !t.field).map((t) => t.messageId));
+    for (const id of new Set([...was, ...moved])) if (was.has(id) !== moved.has(id)) { const m = game.messages.get(id); if (m) redraw(m); }
+    return { table, optional };
   }
   const env = turnEnv(), { now, later, optional = [], others, named } = collectTasks(game.messages.contents, game.user, env, picked);
   const all = now ? [now, ...later] : [];
@@ -257,12 +265,17 @@ export function onRender(message, html, env = null) {
     if (buttons.length) settleButtons(buttons, "expired");
     return;
   }
-  if (game.user.isGM) return;
-  markStale();
+  if (game.user.isGM && !promptOf(message)) return;
+  if (!game.user.isGM) markStale();
   const tasks = tasksOf(message, game.user, env);
-  if (tasks[0]?.type === "hint" || tasks[0]?.type === "prompt") {
+  if (tasks[0]?.type === "hint" || (tasks[0]?.type === "prompt" && !tasks[0].field)) {
     const box = root.querySelector(".paf-card-actions");
     if (box) { box.classList.add("paf-turn-moved"); box.after(movedLink()); }
+  }
+  if (game.user.isGM) {
+    if (tasks.length) muted.add(message.id);
+    if (muted.has(message.id)) root.classList.add("paf-turn-task");
+    return;
   }
   if (isAttack(message) || isStrikeCard(message)) {
     env ??= turnEnv();
@@ -390,9 +403,9 @@ export function ready() {
   markStale();
   const refresh = foundry.utils.debounce(() => ui[TAB]?.render(), 100);
   if (game.user.isGM) {
-    // вкладка ведущего только читает: любое изменение карточек, боя, игроков и настроек модуля — перерисовать
+    // вкладка ведущего выводится из состояния: любое изменение карточек, боя, игроков и настроек модуля — перерисовать
     for (const h of ["createChatMessage", "updateChatMessage", "deleteChatMessage", "updateCombat", "deleteCombat", "userConnected", "updateActor", "createItem", "updateItem", "deleteItem", "createToken", "deleteToken",
-      "createCombatant", "updateCombatant", "deleteCombatant"]) Hooks.on(h, refresh);
+      "createCombatant", "updateCombatant", "deleteCombatant", "renderCombatTracker"]) Hooks.on(h, refresh);   // последний — сменился просматриваемый бой
     Hooks.on("updateSetting", (s) => { if (s.key?.startsWith(`${MOD}.`)) refresh(); });
     ui[TAB]?.render();
     return;
