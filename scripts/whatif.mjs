@@ -388,12 +388,7 @@ export async function aim(actor, spell, opts, cast, fallback) {
   // эманация с дальностью исходит не от заклинателя (прислужник, точка прыжка): её место выбирают курсором
   const fromSelf = spell.system.area.type === "emanation" && !spell.system.range?.value;
   let note = null;
-  const onKey = (ev) => {   // иначе Esc достанется открытому листу: core закрывает окна раньше, чем отменяет размещение
-    if (ev.key !== "Escape") return;
-    ev.preventDefault(); ev.stopPropagation();
-    canvas.regions._cancelPlacement();
-  };
-  const release = () => { document.removeEventListener("keydown", onKey, true); if (note) ui.notifications.remove?.(note); note = null; };
+  const release = () => { if (note) ui.notifications.remove?.(note); note = null; };
   const start = (ctx) => {
     if (fromSelf) {
       extra.hold = () => {   // и потом: токен может переехать, пока целятся
@@ -403,6 +398,7 @@ export async function aim(actor, spell, opts, cast, fallback) {
       extra.hold();
       ctx.onMove = () => false;
     }
+    ctx.preSkip = () => { canvas.regions._cancelPlacement(); return false; };   // правая кнопка — отмена сразу; у pf2e первое нажатие лишь возвращает конус и линию к точке
     const confirm = ctx.preConfirm;   // дальность — до траты; preConfirm pf2e (конус, линия) сохраняем
     ctx.preConfirm = (a) => {
       if (confirm?.(a) === false) return false;
@@ -430,7 +426,6 @@ export async function aim(actor, spell, opts, cast, fallback) {
   }
   if (canvas.regions._placementContext) {
     document.activeElement?.blur?.();   // пробел/ввод не должны нажать «Сотворить» ещё раз
-    document.addEventListener("keydown", onKey, true);
     // поворот вторым щелчком pf2e включает только на квадратной сетке
     const type = spell.system.area.type, turn = (type === "cone" || type === "line") && canvas.grid?.isSquare;
     note = ui.notifications.info(L(turn ? "whatif.aimTurn" : "whatif.aim"), { permanent: true });

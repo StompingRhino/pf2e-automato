@@ -7,7 +7,7 @@ import { wrapCast, unchecked } from "../scripts/builtin/impulse-gate.mjs";
 const hooks = new Map();   // имя -> Set(fn)
 const fire = (name, ...a) => { for (const fn of [...(hooks.get(name) ?? [])]) fn(...a); };
 const hookCount = () => [...hooks.values()].reduce((n, s) => n + s.size, 0);
-const keys = new Set(), warns = [], notes = [], texts = [], world = new Map();
+const warns = [], notes = [], texts = [], world = new Map();
 let alt = false, ctx = null, resolvePlace = null, toolbelt = false;
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
@@ -16,7 +16,7 @@ globalThis.Hooks = {
   off: (name, fn) => hooks.get(name)?.delete(fn)
 };
 globalThis.ui = { notifications: { warn: (m) => warns.push(m), info: (m) => notes.push(m), remove() {} } };
-globalThis.document = { addEventListener: (_n, fn) => keys.add(fn), removeEventListener: (_n, fn) => keys.delete(fn) };
+globalThis.document = {};
 globalThis.fromUuidSync = (uuid) => world.get(uuid) ?? null;
 const modules = new Map();
 globalThis.game = {
@@ -110,7 +110,6 @@ test("отмена: сотворения нет, регион не создаё�
   await p;
   assert.equal(calls.length, 0);
   assert.equal(hookCount(), 0);
-  assert.equal(keys.size, 0);
 });
 
 test("клик: трата и карточка, карточка едет на регион, createOptions помечены, подписки сняты", async () => {
@@ -192,27 +191,24 @@ test("pf2e не дошёл до placeRegion — сотворение стары�
   assert.equal(calls.length, 1);
 });
 
-test("второе «Сотворить» при прицеливании: первое отменяется само, Esc и отметки остаются только у второго", async () => {
+test("второе «Сотворить» при прицеливании: первое отменяется само, отметки остаются только у второго", async () => {
   const first = [], second = [];
   canvas.regions._placementContext = null;
   const p1 = wrapCast.call(entry, casting(first), mkSpell());
   const p2 = wrapCast.call(entry, casting(second), mkSpell());
   await p1;
-  assert.equal(keys.size, 1);
   assert.equal((await click()).ok, true);
   await p2;
-  assert.deepEqual([first.length, second.length, keys.size, hookCount()], [0, 1, 0, 0]);
+  assert.deepEqual([first.length, second.length, hookCount()], [0, 1, 0]);
 });
 
-test("Esc отменяет прицеливание и не доходит до окон; другие клавиши не трогает", async () => {
+test("правая кнопка отменяет сразу — и конус после выбора точки (у pf2e первое нажатие лишь возвращает к ней)", async () => {
   const calls = [];
   const p = run(mkSpell(), casting(calls));
-  const ev = (key) => { const e = { key, stopped: false, preventDefault() {}, stopPropagation() { this.stopped = true; } }; for (const fn of [...keys]) fn(e); return e; };
-  assert.equal(ev("a").stopped, false);
-  assert.ok(canvas.regions._placementContext);
-  assert.equal(ev("Escape").stopped, true);
+  assert.equal(ctx.preSkip({}), false, "ядро дальше не идёт");
+  assert.equal(canvas.regions._placementContext, null);
   await p;
-  assert.deepEqual([calls.length, keys.size], [0, 0]);
+  assert.deepEqual([calls.length, hookCount()], [0, 0]);
 });
 
 test("Toolbelt: ждём карточку, только если он оборачивает cast; одна карточка — одному сотворению", async () => {
