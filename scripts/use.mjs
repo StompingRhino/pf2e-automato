@@ -13,7 +13,7 @@ import * as actions from "./actions.mjs";
 import { itemRange, markFar, inRange, TENTACLES } from "./range.mjs";
 import { recentShape, spentOptions, optionOf } from "./builtin/spellshape.mjs";
 import { moveOrder, areaPoint } from "./move.mjs";
-import { asksActions, pf2eVariants, pickedVariant, spellOf, variantActions } from "./builtin/variable-cast.mjs";
+import { asksActions, pf2eVariants, pickedVariant, spellOf, stampChoice, variantActions } from "./builtin/variable-cast.mjs";
 import { isHeld, isCounterGate, replayers } from "./hold.mjs";
 import * as sustain from "./sustain.mjs";
 import { whisper, esc } from "./builtin/lib.mjs";
@@ -115,6 +115,7 @@ export const hasSnapshot = (message) => !!message.flags?.[MOD]?.use;
 function onPreCreateMessage(message, data, options, userId) {
   if (userId !== game.user.id) return;
   if (hasSnapshot(message)) return;
+  const row = stampChoice(message);   // вариант выбран до траты: число действий — до снимка, иначе он ждал бы окна
   const kind = useKindOf(message);
   if (!kind) return;
   const origin = message.flags.pf2e.origin;
@@ -130,6 +131,10 @@ function onPreCreateMessage(message, data, options, userId) {
   const sp = message.speaker ?? {};
   const tokenDoc = speakerToken(sp);
   const actor = origin.actor ?? tokenDoc?.actor?.uuid ?? (sp.actor ? game.actors.get(sp.actor)?.uuid : null);
+  // у выбранного варианта область есть или нет не так, как у правила (Heal за 1–2 действия) — то же, что делает variantChosen по кнопке карточки
+  const ruled = row && resolved.rule.onUse?.targets;
+  const to = ruled === "area" && !item?.system?.area ? "selected" : ruled === "selected" && row.area ? "area" : null;
+  if (to) resolved.rule = { ...resolved.rule, onUse: { ...resolved.rule.onUse, targets: to } };
   const targets = liveTargets(resolved.rule.onUse, sp, item, origin.rollOptions, message.flags?.["pf2e-vision"]?.flatFailed);
   const chDc = resolved.rule.onUse?.challenge?.dc;
   let dc = (message.flags?.[MOD]?.activation ?? message.flags?.[MOD]?.cast)?.dc ?? chDc?.value ?? null;   // СЛ активации (cast.mjs) приоритетнее СЛ правила заклинания
@@ -138,7 +143,7 @@ function onPreCreateMessage(message, data, options, userId) {
   }
   const yielded = compat.shouldYield(resolved.rule, { slug: resolved.slug, sourceUuid: resolved.sourceUuid }) ? "pf2e-automations" : null;
   const snapshot = buildSnapshot({
-    range: rangeOf(resolved.rule.onUse, item, origin.rollOptions, item?.actor ?? tokenDoc?.actor),
+    range: to === "selected" ? itemRange(item, [...(origin.rollOptions ?? []), ...casterOptions(item?.actor)]) : rangeOf(resolved.rule.onUse, item, origin.rollOptions, item?.actor ?? tokenDoc?.actor),
     kind, resolved, consume: isConsume(message), yielded, dc, targets, now: Date.now(),
     needsTarget: needsTarget(item, resolved.rule.onUse, { linked: !!linked, source: resolved.source }),
     // варианты pf2e: ждать кнопку варианта и при mode.actions=off — окна нет, от варианта зависят цели

@@ -16,8 +16,8 @@ import { modeOf } from "../settings.mjs";
 import { combatOf, recipients, whisper, paHas } from "./lib.mjs";
 import { slugOf, limitEntry, freqEntry, resolveRule } from "../rules.mjs";
 import { strikeLinked } from "../strike-link.mjs";
-import { canAim, aim, dropWait } from "../whatif.mjs";
-import { actionChoices } from "./variable-cast.mjs";
+import { canAim, inItem, aim, dropWait } from "../whatif.mjs";
+import { actionChoices, castRows, pickRow, setChoice } from "./variable-cast.mjs";
 import { targetsCreature } from "./lib.mjs";
 export { targetsCreature };
 import { usesLeft, withUse, tracksFor, clock } from "../cast.mjs";
@@ -541,34 +541,81 @@ export async function onDelete(message) {
 // SpellcastingEntry#cast: слот/фокус списывает consume ДО карточки (pf2e.mjs:53700) — блокируем раньше, иначе заклинание потрачено зря.
 // Свиток/жезл/самоцвет с пропуском уже проверен в wrapConsume (до списания предмета); повтор отказал бы после окна Trick Magic Item, когда Alt отпущен.
 // Без пропуска (PF2e Toolbelt зовёт castEmbeddedSpell() мимо consume) — обычная проверка.
+const heldRow = new Map();   // uuid заклинания из предмета -> {item, row}: выбрано в wrapConsume, а творит pf2e сам — embeddedSpell
+/** Окно вариантов до траты — только при «окно само»; «кнопкой на карточке» и «выключено» идут прежним порядком. */
+const choiceRows = (spell, rank, opts) => (modeOf("actions") === "auto" && opts?.message !== false && !spell.appliedOverlays?.size ? castRows(spell, rank) : null);
+/** Заклинание выбранной строки; null — варианта больше нет. */
+const rowItem = (spell, row, rank) => {
+  const item = row.overlayId ? (spell.original ?? spell).loadVariant({ overlayIds: [row.overlayId], castRank: rank }) : spell;
+  if (!item) ui.notifications.warn(L("builtin.cast.noVariant", { name: spell.name }));
+  // свиток, жезл: pf2e кладёт в карточку toObject() творимого и по нему снова ищет вариант — у варианта списка вариантов нет, ChatMessage#item падает
+  else if (item !== spell && item.parentItem) item.toObject = (...a) => (spell.original ?? spell).toObject(...a);
+  return item ?? null;
+};
+
 export async function wrapCast(orig, spell, ...rest) {
   const actor = this.actor;
   if (!(spell.parentItem?.type === "consumable" && passes.get(key(actor, spell)) > Date.now()) && blocked(actor, spell)) return;
-  const cast = async () => {
+  const cast = async (item = spell, row = null) => {
     grantPass(actor, spell);   // решение принято (в т. ч. Alt): preCreate его не пересматривает
-    try { return await orig(spell, ...rest); } finally { passes.delete(key(actor, spell)); }
+    setChoice(spell, row);   // без выбора — снимает след сорванного сотворения
+    try { return await orig(item, ...rest); } finally { passes.delete(key(actor, spell)); }
   };
   dropWait(spell);   // новое сотворение: прежнее ожидание (PF2e Toolbelt) его карточку не забирает
   // область до траты ячейки (whatif.mjs): Alt при нажатии и свои запуски модуля (unchecked) — без прицеливания
-  if (altHeld() || skips.get(key(actor, spell)) || actionChoices(spell.system?.time?.value) || !canAim(actor, spell, rest[0])) return cast();
-  // пока целились, могло потратиться действие за раунд и т. п. — запреты проверяются ещё раз; пропуск (15 с) выдаётся только после клика
-  return aim(actor, spell, rest[0] ?? {}, async () => { if (blocked(actor, spell)) return false; await cast(); }, cast);
+  // заклинание из предмета прицеливается до consume (wrapConsume); мимо consume (PF2e Toolbelt) — старый порядок
+  const held = heldRow.get(spell.uuid);
+  if (spell.parentItem && held) { heldRow.delete(spell.uuid); return cast(held.item, held.row); }
+  if (spell.parentItem || altHeld() || skips.get(key(actor, spell))) return cast();
+  // пока целились или выбирали, могло потратиться действие за раунд и т. п. — запреты проверяются ещё раз; пропуск (15 с) выдаётся только после клика
+  const aimed = (item, row) => aim(actor, item, rest[0] ?? {}, async () => { if (blocked(actor, spell)) return false; await cast(item, row); }, () => cast(item, row));
+  // вариант и число действий — тоже до траты (variable-cast.mjs)
+  const rank = spell.computeCastRank?.(rest[0]?.rank ?? spell.rank) ?? spell.rank;
+  const rows = choiceRows(spell, rank, rest[0]);
+  if (!rows) return actionChoices(spell.system?.time?.value) || !canAim(actor, spell, rest[0]) ? cast() : aimed(spell);
+  const row = await pickRow(actor, spell, rows, rank);
+  if (!row || blocked(actor, spell)) return;
+  const item = rowItem(spell, row, rank);
+  if (!item) return;
+  return canAim(actor, item, { ...rest[0], chosen: true }) ? aimed(item, row) : cast(item, row);
 }
 
 // ConsumablePF2e#consume зовёт castEmbeddedSpell() без await и списывает предмет, что бы ни вышло (pf2e.mjs:51380) — отказ только до consume.
 export async function wrapConsume(orig, ...rest) {
   const actor = this.actor, cast = ["scroll", "spell-gem", "wand"].includes(this.category) && !!this.system.spell;
-  if (actor && !altHeld() && modeOf("limits") !== "off" && cantActBlocked(actor, this.slug, traitsOf(this))) return;
+  const cantAct = () => !altHeld() && modeOf("limits") !== "off" && cantActBlocked(actor, this.slug, traitsOf(this));
+  if (actor && cantAct()) return;
   if (actor && cast) {
     const spell = this.embeddedSpell;
     if (spell) {
       if (blocked(actor, spell, this.name)) return;
-      // Trick Magic Item: окно навыка дольше любого срока, а cast внутри ждут — пропуск держим до конца consume
-      if (!actor.spellcasting?.canCastConsumable(this)) {
-        grantPass(actor, spell, Infinity);
-        try { return await orig(...rest); } finally { passes.delete(key(actor, spell)); }
-      }
-      grantPass(actor, spell);
+      const castable = actor.spellcasting?.canCastConsumable(this);
+      const go = async (item, row) => {
+        if (row) heldRow.set(spell.uuid, { item, row });
+        try { return await spend(); } finally { heldRow.delete(spell.uuid); }   // провал Trick Magic Item и отказ pf2e
+      };
+      const spend = async () => {
+        // Trick Magic Item: окно навыка дольше любого срока, а cast внутри ждут — пропуск держим до конца consume
+        if (!castable) {
+          grantPass(actor, spell, Infinity);
+          try { return await orig(...rest); } finally { passes.delete(key(actor, spell)); }
+        }
+        grantPass(actor, spell);
+        return orig(...rest);
+      };
+      // вариант и область — до траты предмета (variable-cast.mjs, whatif.mjs); ни сотворителя, ни Trick Magic Item — pf2e сам откажет
+      if (altHeld() || skips.get(key(actor, spell)) || skips.get(key(actor, this)) || !(castable || actor.itemTypes?.feat?.some((f) => f.slug === "trick-magic-item"))) return go();
+      // пока выбирали, предмет могли потратить или забрать, а действие — израсходовать
+      const refused = () => !actor.items.has(this.id) || cantAct() || blocked(actor, spell, this.name);
+      // Trick Magic Item творит через свою запись, и выбранный вариант до неё не дошёл бы — там прежний порядок, выбор на карточке
+      const rows = castable && choiceRows(spell, spell.rank), row = rows && await pickRow(actor, spell, rows, spell.rank);
+      if (rows && (!row || refused())) return;
+      const item = row ? rowItem(spell, row, spell.rank) : spell;
+      if (!item) return;
+      if ((!row && actionChoices(spell.system?.time?.value)) || !canAim(actor, item, { chosen: !!row })) return go(item, row);
+      const { entry, spell: mine } = inItem(actor, this);   // с записью-сотворителем: от неё СЛ и шансы
+      const shown = row ? rowItem(mine, row, spell.rank) : mine;
+      return aim(actor, shown, {}, async () => { if (refused()) return false; await go(item, row); }, () => go(item, row), { wait: castable, noOdds: !entry });
     }
   } else if (actor && targetBlocked(actor, this)) return;
   return orig(...rest);

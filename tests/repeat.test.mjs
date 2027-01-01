@@ -130,6 +130,27 @@ test("repeat: круг сотворения доживает до карточк
   delete globalThis.Hooks;
 });
 
+test("repeat: заклинание свитка по uuid не находится — круг из карточки, на карточку повтора идёт снимок для «недееспособности»", async () => {
+  const h = hooks(), author = mkActor("Actor.author"), victim = mkActor("Actor.scroll");
+  mkToken("t1", victim); created.length = 0;
+  const data = { name: "Paralyze", system: { traits: { value: ["incapacitation"] } } };
+  const rule = validate(chRule(step())).rule, m = mkMsg(useOf(rule));
+  m.flags.pf2e = { origin: { uuid: "Item.spell", castRank: 7 } };
+  m.item = { uuid: "Item.spell", type: "spell", rank: 7, system: data.system, toObject: () => data };
+  await applyOps(m, "t1", rule.onUse.challenge.byDegree.failure, { scope: "challenge", degree: 1, originActor: author });
+  const { castRank, spell } = victim.items[0].flags[MOD].meta.repeat;
+  assert.deepEqual([castRank, spell], [7, data]);
+  victim.items[0].system.rules = [];
+  await h["pf2e.endTurn"][0](...cb(victim, 7)); await tick();
+  const host = created.at(-1);
+  assert.deepEqual(host.flags[MOD].use.item.spell, data);
+  CONFIG.PF2E.Item = { documentClasses: { spell: class { constructor(d) { Object.assign(this, d, { type: "spell", rank: 1 }); } loadVariant({ castRank }) { return { type: "spell", rank: castRank }; } } } };
+  try {
+    const { rolledItem } = await import("../scripts/saves.mjs");
+    assert.equal((await rolledItem(host)).rank, 7);
+  } finally { delete CONFIG.PF2E.Item; created.length = 0; delete globalThis.Hooks; }
+});
+
 test("repeat: СЛ — снимок из результата цели, если use.dc пуст; нет СЛ вовсе — отказ", async () => {
   const victim = mkActor("Actor.victim"); mkToken("t1", victim);
   const rule = validate(chRule(step())).rule, st = rule.onUse.challenge.byDegree.failure;

@@ -74,3 +74,19 @@ test("asksActions: только сотворение переменного за
   assert.equal(v.asksActions({ type: "feat", rollOptions: [CAST] }, "1 to 3"), false);
   assert.equal(v.asksActions(undefined, "1 to 3"), false);
 });
+
+test("окно до траты: кому оно нужно и какие строки (вариант меняет область; область и переменное время)", () => {
+  const spell = (time, area, overlays) => ({ name: "S", slug: "s", _source: { system: { time: { value: time }, area, overlays, level: { value: 3 } } }, system: {} });
+  const o = (time, area) => ({ system: { ...(time && { time: { value: time } }), ...(area && { area }), damage: {} } });
+  const acts = (s) => v.castRows(s, 3)?.map((r) => [r.actions, r.overlayId]);
+  const burst = { type: "burst", value: 10 };
+  assert.deepEqual(acts(spell("1 to 3", null, { a: o("1"), b: o("2"), c: o("3", burst) })), [[1, "a"], [2, "b"], [3, "c"]]);   // Излечение
+  assert.deepEqual(acts(spell("1 to 3", burst)), [[1, null], [2, null], [3, null]]);   // Ibex's Harvest
+  assert.equal(v.castRows(spell("2", burst, { a: o("3", burst) }), 3), null);   // Spiritual Torrent: у основы нет своего варианта — прежний порядок
+  assert.deepEqual(acts(spell("2", burst, { a: o("2"), b: o("3", burst) })), [[2, "a"], [3, "b"]]);   // Howling Blizzard
+  assert.deepEqual(acts(spell("2", burst, { a: o(), b: o() })), [[null, "a"], [null, "b"]]);   // варианты урона: числа действий нет
+  assert.deepEqual(acts(spell("2 to 2 rounds", burst, { a: o("2 to 3"), b: o("2 rounds") })), [[null, "a"], [null, "b"]]);
+  assert.equal(v.castRows(spell("1 to 3", null, { a: o("1"), b: o("2") }), 3), null);   // без областей — как было
+  assert.equal(v.castRows(spell("2", burst), 3), null);
+  assert.equal(v.castRows(spell("1 to 3", null), 3), null);
+});

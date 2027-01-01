@@ -3,7 +3,10 @@ import { L, MOD } from "./util.mjs";
 import * as checkHook from "./builtin/check-hook.mjs";
 import { farFor } from "./builtin/melee-reach.mjs";
 import { farFrom, itemRange } from "./range.mjs";
-import { canAim, chance, layer, markOf, modeFor, onUseOf, prober } from "./whatif.mjs";
+import { actionRef, blastRef, loadMacros, macroRef, textRef } from "./whatif-checks.mjs";
+import { canAim, chance, flatOf, inItem, layer, levelOf, markOf, modeFor, onUseOf, prober, unseenBy } from "./whatif.mjs";
+import { CARD_STEPS } from "./turn-model.mjs";
+import { EXTERNAL } from "./compat.mjs";
 
 const DELAY = 150, WATCH = 250;   // мс: курсор задержался; сверка с тем, что под курсором сейчас
 const USAGE = { melee: "isMelee", ranged: "isRanged", thrown: "isThrown" };
@@ -25,13 +28,53 @@ const spellRef = (actor, entry, id, castRank) => ({
   spell() { const s = actor.spellcasting?.collections?.get(entry)?.get(id); return s ? withCheck(s, castRank || s.rank) : null; }
 });
 
-/** Заклинание или Удар под курсором; null — не они или актёр чужой. */
+const ATTACK_BUTTON = "button[data-action^='strike-attack'], button[data-action='strike'], button[data-action^='spell-attack']";
+
+/** Кнопка атаки на карточке чата (лог, окно, всплывающая) или шаг атаки заклинанием во вкладке «Ход»; кнопки урона сюда не входят. */
+function cardSource(el) {
+  const step = el?.closest?.(`button[data-turn='step'][data-arg^='${CARD_STEPS.indexOf(EXTERNAL.selectors.spellAttack)}:']`);
+  const button = step ?? el?.closest?.(ATTACK_BUTTON);
+  const id = step ? step.dataset.id.split(":")[0] : button?.closest("[data-message-id]")?.dataset.messageId;
+  const message = id && game.messages.get(id);
+  if (!message) return null;
+  const action = step ? "spell-attack" : button.dataset.action;
+  // номер атаки в серии: шаг вкладки «i:n», кнопки strike-attack, strike-attack2, spell-attack-3, у свёрнутой карточки — data-variant-index
+  const n = step ? Number(step.dataset.arg.split(":")[1]) : action === "strike" ? Number(button.dataset.variantIndex) : (Number(action.match(/\d$/)?.[0]) || 1) - 1;
+  if (action === "strike") {
+    const { itemUuid, attackSlug } = button.closest("[data-attack-slug]")?.dataset ?? {}, actor = itemUuid && fromUuidSync(itemUuid)?.actor;
+    return actor?.isOwner ? strikeRef(actor, `card|${id}|${attackSlug}`, n, (all) => all.find((s) => s.slug === attackSlug && s.item.uuid === itemUuid)) : null;
+  }
+  const actor = message.actor;
+  if (!actor?.isOwner) return null;
+  if (action.startsWith("strike")) return strikeRef(actor, `card|${id}`, n, () => message._attack);   // тот же Удар, что бросит кнопка pf2e
+  return {
+    actor, n, key: `${actor.uuid}|card|${id}|${n}`,
+    penalty: n ? Number(button.textContent.replace("−", "-").match(/-\d+/)?.[0] ?? -5 * n) : 0,   // подпись кнопки pf2e уже с учётом agile
+    spell() { const i = message.item; return i?.type === "consumable" ? i.embeddedSpell : i?.type === "spell" ? i : null; }
+  };
+}
+
+/** Действие или черта на листе: действие pf2e по slug, иначе проверка из описания. */
+const ownRef = (actor, item) => actionRef(actor, item.slug) ?? textRef(actor, item);
+
+/** Свиток, жезл, самоцвет — кнопка указывает на предмет; без записи-сотворителя (Trick Magic Item) шансов не узнать. */
+const itemRef = (actor, id) => (actor.items?.get(id)?.system?.spell && (game.user.isGM || actor.items.get(id).isIdentified !== false) ? {   // неопознанный предмет своим заклинанием не выдаём (как badge.mjs)
+  actor, key: `${actor.uuid}|item|${id}`,
+  spell() { const held = inItem(actor, actor.items.get(id)); return held?.entry ? withCheck(held.spell, held.spell.rank) : null; }
+} : null);
+
+/** Заклинание, предмет с заклинанием или Удар под курсором; null — не они или актёр чужой. */
 export function sourceOf(el) {
   const button = el?.closest?.("#token-action-hud button[data-action-id]");
   if (button) {   // value TAH: strike|<предмет>><slug>><0..2|damage|critical>><usage>, spell|<запись>><круг или cantrips>><заклинание>
     const [kind, raw = ""] = String(button.value).split("|"), actor = game.tokenActionHud?.hudManager?.actor;
-    if (!actor?.isOwner || (kind !== "strike" && kind !== "spell")) return null;
+    if (!actor?.isOwner) return null;
+    if (kind === "item") return itemRef(actor, decodeURIComponent(raw));
+    if (kind === "action" || kind === "feat") { const owned = actor.items?.get(decodeURIComponent(raw)); return owned ? ownRef(actor, owned) : null; }
+    if (kind === "compendiumMacro") return raw === "pf2e.action-macros" ? macroRef(actor, String(button.value).split("|")[2]) : null;
+    if (kind !== "strike" && kind !== "spell" && kind !== "elementalBlast") return null;
     const [a, b, c, usage] = decodeURIComponent(raw).split(">");
+    if (kind === "elementalBlast") return /^\d$/.test(c) && (usage === "melee" || usage === "ranged") ? blastRef(actor, b, null, usage === "melee", Number(c)) : null;   // <предмет>><стихия>><0..2|damage|critical>><melee|ranged>
     if (kind === "spell") return spellRef(actor, a, c, Number(b));
     if (!/^\d$/.test(c)) return null;
     return strikeRef(actor, `${a}|${b}|${usage}`, Number(c), (all) => {
@@ -39,23 +82,34 @@ export function sourceOf(el) {
       return main?.altUsages?.length && is && !main.item[is] ? main.altUsages.find((s) => s.item[is]) : main;   // выбор как у TAH
     });
   }
-  const row = el?.closest?.("[data-strike][data-action-index], li[data-item-id][data-entry-id][data-cast-rank]");
+  const card = cardSource(el);
+  if (card) return card;
+  const row = el?.closest?.("[data-strike][data-action-index], li[data-item-id][data-entry-id][data-cast-rank], li[data-element][data-damage-type], li[data-item-id]");
   const actor = row && ui.windows[row.closest(".app[data-appid]")?.dataset.appid]?.actor;
   if (!actor?.isOwner) return null;
-  const { entryId, itemId, castRank, actionIndex } = row.dataset;
-  if (entryId) return spellRef(actor, entryId, itemId, Number(castRank));
+  const { entryId, itemId, castRank, actionIndex, element, damageType } = row.dataset;
+  if (element) {   // взрыв: только сами кнопки атаки — строка не говорит, ближний он или дальний
+    const b = el.closest("[data-action=roll-attack]")?.dataset;
+    return b ? blastRef(actor, element, damageType, b.melee === "true", Number(b.mapIncreases ?? 0)) : null;
+  }
+  if (entryId) return castRank === undefined ? null : spellRef(actor, entryId, itemId, Number(castRank));
+  if (actionIndex === undefined) {   // строка предмета: действие или черта (узнаётся по slug), свиток или жезл
+    const owned = actor.items?.get(itemId);
+    return owned?.type === "action" || owned?.type === "feat" ? ownRef(actor, owned) : itemRef(actor, itemId);
+  }
   if (el.closest("[data-action=strike-damage], [data-action=strike-critical]")) return null;
   const { altUsage: alt, variantIndex = 0 } = el.closest("[data-action=strike-attack]")?.dataset ?? {};   // строка мимо кнопок — первая атака
   const { item, slug } = actor.system.actions?.[actionIndex] ?? {};
   return strikeRef(actor, `${actionIndex}|${item?.id}|${slug}|${alt}`, Number(variantIndex), (all) => (alt === undefined ? all[actionIndex] : all[actionIndex]?.altUsages?.at(Number(alt))));
 }
 
-let casterOptions = () => [];   // use.mjs тянет весь конвейер — подгружается при установке
+let casterOptions = () => [], maneuversOf = () => [];   // use.mjs и maneuver.mjs тянут весь конвейер — подгружаются при установке
 
 /** Токен атакующего — тот же, что возьмёт pf2e (RollContext). */
 const sourceToken = (actor) => { const all = actor.getActiveTokens(true, true); return all.find((t) => t.object?.controlled) ?? all[0]; };
 
 function farOf(ref, src, doc, spell) {
+  if (ref.own) return ref.own.far(doc);
   if (!src?.object) return null;
   const strike = ref.strike?.();
   if (strike?.item.isRanged) return farFrom(src.object.distanceTo(doc.object), strike.item.range?.max ?? 10);   // порог pf2e; за ним Удара нет на любой сетке
@@ -65,22 +119,36 @@ function farOf(ref, src, doc, spell) {
   return farFrom(src.object.distanceTo(doc.object, { reach: max }), max);
 }
 
+/** Игроку не показываем и того, кого не обнаруживает его персонаж по pf2e-vision (состояния уже отсёк markOf). */
+const unseen = (d, actor) => !game.user.isGM && !d.isOwner && !d.actor.hasPlayerOwner && levelOf(actor, sourceToken(actor), d) === "undetected";
+
 /** Цели: враги, которых этот пользователь видит. */
 const foes = (ref) => [...game.user.targets].map((t) => t.document)
-  .filter((d) => d.actor && d.object && (!ref.spell || d.actor.isOfType("creature", "hazard")) && markOf(d, game.user.isGM, ref.actor) === "hit");   // по другим целям pf2e посчитал бы атаку заклинанием от первой подходящей
+  .filter((d) => d.actor && d.object && (!ref.spell || d.actor.isOfType("creature", "hazard")) && (!ref.own || d.actor.isOfType(...ref.own.targets)) && markOf(d, game.user.isGM, ref.actor) === "hit" && !unseen(d, ref.actor));   // по другим целям pf2e посчитал бы атаку заклинанием от первой подходящей
 
 async function rollerOf(ref) {
   const spell = ref.spell?.(), src = sourceToken(ref.actor);
-  if (spell && !spell.isAttack) return prober({ item: spell, onUse: onUseOf(spell), origin: spell.uuid, caster: { token: src?.uuid, actor: ref.actor.uuid } });
+  // чистая проверка — у всего нацеленного; области её не бросают
+  const flat = (found, doc) => found && !spell?.system.area ? { ...found, flat: flatOf(ref.actor, src, doc, !spell || spell.isAttack) } : found;
+  if (ref.own) return async (doc) => { const mode = modeFor(doc.actor), found = mode === "mark" ? null : await ref.own.odds(doc, mode); return ref.own.aimed ? flat(found, doc) : found; };
+  if (spell && !spell.isAttack) {
+    const save = await prober({ item: spell, onUse: onUseOf(spell), origin: spell.uuid, caster: { token: src?.uuid, actor: ref.actor.uuid } });
+    return save && (async (doc) => flat(await save(doc), doc));
+  }
+  const maneuvers = spell ? maneuversOf(spell) : [];   // манёвр атакой заклинания: бросает действие против защиты, а не атака по КБ
+  if (maneuvers.length) {
+    const own = maneuvers.length === 1 ? actionRef(ref.actor, maneuvers[0])?.own : null;   // из нескольких выбирают на карточке, СЛ у них разные
+    return async (doc) => (own && modeFor(doc.actor) !== "mark" ? flat(await own.spell(doc, modeFor(doc.actor)), doc) : null);
+  }
   return async (doc) => {
     const mode = modeFor(doc.actor), strike = ref.strike?.();
     if (mode === "mark" || !(spell ?? strike)) return null;
     if (strike?.item.isRanged && farOf(ref, src, doc)) return null;   // pf2e отказал бы с предупреждением
     // createMessage: false обязателен: pf2e-vision иначе бросит чистую проверку
     const found = await chance((mark) => (spell
-      ? spell.rollAttack(null, 1, { target: doc.actor, extraRollOptions: [mark], skipDialog: true, createMessage: false })
-      : strike.variants[ref.n].roll({ target: doc.object, options: [mark], consumeAmmo: false, createMessage: false })), mode);
-    return found && { ...found, attack: true, penalty: strike?.variants[ref.n].penalty ?? 0 };
+      ? spell.rollAttack(null, (ref.n ?? 0) + 1, { target: doc.actor, extraRollOptions: [mark], skipDialog: true, createMessage: false })
+      : strike.variants[ref.n].roll({ target: doc.object, options: [mark], consumeAmmo: false, createMessage: false })), mode, unseenBy(src, doc));
+    return found && flat({ ...found, attack: true, penalty: strike?.variants[ref.n].penalty ?? ref.penalty ?? 0 }, doc);
   };
 }
 
@@ -100,7 +168,7 @@ function leave() {
 function start(ref, mine) {
   if (!canvas?.ready || canvas.regions?._placementContext) return;
   const spell = ref.spell?.();
-  if (ref.spell ? !spell || spell.system.ritual || (!spell.isAttack && canAim(ref.actor, spell)) : !ref.strike()) return;   // у прицеливания шансы покажет выбор места
+  if (ref.own ? !ref.own.ready() : ref.spell ? !spell || spell.system.ritual || (!spell.isAttack && canAim(ref.actor, spell)) : !ref.strike()) return;   // у прицеливания шансы покажет выбор места
   mine.plates = layer({
     actor: ref.actor,
     marks: () => {
@@ -136,5 +204,7 @@ export async function install() {
   document.addEventListener("pointerdown", () => { muted = now?.key ?? muted; leave(); }, true);
   document.documentElement.addEventListener("pointerleave", () => enter(null));
   Hooks.on("canvasTearDown", leave);
+  loadMacros();
   ({ casterOptions } = await import("./use.mjs"));
+  ({ maneuversOf } = await import("./builtin/maneuver.mjs"));
 }

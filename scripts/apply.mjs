@@ -724,7 +724,11 @@ export async function applyOps(message, tokenKey, steps, ctx = {}) {
   const originToken = ctx.originToken ?? (use.token ? await fromUuid(use.token) : null);
   // актёр токена: у несвязанного токена это синтетический актёр, и pf2e сверяет автора срока с combatant.actor именно с ним
   const selfActor = ctx.originActor ?? originToken?.actor ?? actorOf(await fromUuid(use.actor));
-  const originItem = ctx.originItem ?? (use.item?.uuid ? await fromUuid(use.item.uuid) : null) ?? ((message.flags?.[MOD]?.activation ?? message.flags?.[MOD]?.cast) ? message.item : null);   // эфемерное заклинание активации по uuid не найти
+  const found = ctx.originItem ?? (use.item?.uuid ? await fromUuid(use.item.uuid) : null);
+  // по uuid не найти эфемерное заклинание активации и заклинание свитка или жезла
+  const originItem = found ?? (await import("./saves.mjs")).heldSpell(message, use) ?? ((message.flags?.[MOD]?.activation ?? message.flags?.[MOD]?.cast) ? message.item : null);
+  // такого заклинания не найдёт и карточка повтора: носитель берёт его снимок
+  const lost = !found && originItem?.type === "spell" ? originItem.toObject?.() : null;
   // карточка Воли удержанной атаки (state.event = `<атака>:<носитель>:<i>`): автор меток — защищённый, владелец носителя, а не бросающий нападающий
   const carrierUuid = String(use.state?.event ?? "").split(":")[1];
   const guardUuid = carrierUuid ? (await fromUuid(carrierUuid).catch(() => null))?.actor?.uuid ?? null : null;
@@ -892,7 +896,7 @@ export async function applyOps(message, tokenKey, steps, ctx = {}) {
       continue;
     }
     if (step.affliction || step.stageDelta) {   // недуг: наложение и сдвиг стадии (affliction-run.mjs); носитель — свой эффект с meta.affliction
-      const r = await afflictionStep(actor, step, { message, meta, scope, use, tokenKey, degree: ctx.degree, selfActor, originToken, originItem, traits, castRank: ectx.castRank });
+      const r = await afflictionStep(actor, step, { message, meta, scope, use, tokenKey, degree: ctx.degree, selfActor, originToken, originItem, traits, castRank: ectx.castRank, spell: lost });
       if (r.op !== "skipped") ops.push({ op: r.op, ...(r.item && { item: r.item.uuid }), ...(r.data && { actor: actor.uuid, data: r.data }), ...(r.prev != null && { prev: r.prev }), ...(r.made?.length && { made: r.made }) });
       continue;
     }
@@ -913,7 +917,7 @@ export async function applyOps(message, tokenKey, steps, ctx = {}) {
       const ch = scope === "challenge" ? use.rule?.onUse?.challenge ?? use.rule?.onUse?.check : null;
       const dc = step.repeat.dc ?? (scope === "challenge" ? use.dc ?? use.state?.challenge?.results?.[tokenKey]?.dc ?? await (await import("./saves.mjs")).resolveDC(use) : null);
       if (dc == null) { notify("apply.repeatNoDC", { name: actor.name }); continue; }
-      meta.repeat = { ...repeatMeta(step.repeat, ch, dc), ...(ectx.castRank != null && { castRank: ectx.castRank }) };
+      meta.repeat = { ...repeatMeta(step.repeat, ch, dc), ...(ectx.castRank != null && { castRank: ectx.castRank }), ...(lost && { spell: lost }) };
       const taken = actor.items.some((it) => sameCarrier(meta, metaOf(it)))
         || (step.condition ? actor.itemTypes.condition.some((c) => c.slug === sluggify(step.condition.slug) && !c.isLocked && !c.grantedBy) : step.effect.mods ? false : hasEffect(actor, step.effect.uuid, selfActor?.uuid));
       if (taken) { notify("apply.repeatTaken", { name: actor.name }); continue; }

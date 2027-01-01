@@ -30,7 +30,7 @@ function capture(mark, check, context) {
     const options = new Set(context.options);
     if (typeof context.mapIncreases === "number") options.add(`map:increases:${context.mapIncreases}`);
     check.calculateTotal?.(options);
-    caught.set(mark, { mod: check.totalModifier, dc: context.dc?.value, adjustments: context.dosAdjustments ?? [], rollTwice: context.rollTwice, substitutions: context.substitutions ?? [], options });
+    caught.set(mark, { mod: check.totalModifier, dc: context.dc?.value, slug: context.dc?.slug, target: context.target?.actor, adjustments: context.dosAdjustments ?? [], rollTwice: context.rollTwice, substitutions: context.substitutions ?? [], options });
   } catch (e) { console.warn(`${MOD} | check-hook probe`, e); }
 }
 

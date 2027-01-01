@@ -20,12 +20,20 @@ export const useOf = (message) => message?.flags?.[MOD]?.use ?? null;
 export const challengeOf = (use) => use?.rule?.onUse?.challenge ?? use?.rule?.onUse?.check ?? null;
 export const safeUuid = async (uuid) => { try { return uuid ? await fromUuid(uuid) : null; } catch { return null; } };
 /**
- * Предмет карточки для броска, заклинание — в круге сотворения: по кругу pf2e считает «недееспособность» (уровень эффекта = 2 × круг).
- * Свиток и палочка по uuid не находятся, их заклинание знает только message.item.
+ * Заклинание свитка, жезла, самоцвета: по uuid не находится. Его знает карточка сотворения (message.item),
+ * карточки повторного спасброска и недуга — только снимок use.item.spell (свиток к тому времени потрачен).
  */
-export async function rolledItem(message, use = useOf(message)) {
+export function heldSpell(message, use = useOf(message)) {
   const uuid = use?.item?.uuid, own = message?.item;
-  const item = own?.type === "spell" && message.flags?.pf2e?.origin?.uuid === uuid ? own : await safeUuid(uuid);
+  if (own?.type === "spell" && message.flags?.pf2e?.origin?.uuid === uuid) return own;
+  const data = use?.item?.spell, Spell = globalThis.CONFIG?.PF2E?.Item?.documentClasses?.spell;
+  if (!data || !Spell) return null;
+  const by = globalThis.fromUuidSync?.(use.actor);
+  return new Spell(foundry.utils.deepClone(data), { parent: by?.actor ?? by ?? null });
+}
+/** Предмет карточки для броска, заклинание — в круге сотворения: по кругу pf2e считает «недееспособность» (уровень эффекта = 2 × круг). */
+export async function rolledItem(message, use = useOf(message)) {
+  const item = heldSpell(message, use) ?? await safeUuid(use?.item?.uuid);
   if (item?.type !== "spell" || use?.state?.counter) return item;   // у контрзаклинания на карточке круг чужого заклинания
   const rank = useRank(message, item);
   return rank === item.rank ? item : item.loadVariant?.({ castRank: rank }) ?? item;

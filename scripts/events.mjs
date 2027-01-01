@@ -484,10 +484,11 @@ async function execEntry(ev, owner, { item, rule }, { i, entry }, sink, free) {
  * Карточка испытания «другой участник бросает challenge против владельца» (общая для onEvent и повтора спасброска). owner может быть null
  * (автор удалён): говорящий — name, актёр снимка строкой кладёт build. build(rule) -> снимок use; targets и state.event ставим здесь. -> id карточки | null
  */
-export async function hostChallenge({ owner, other, otherToken = null, challenge, check = null, dc = null, castMessage = null, crowd = null, vars = {}, key, name, build, text = "events.host", castRank = null, counter = null, rowName = null }) {
+export async function hostChallenge({ owner, other, otherToken = null, challenge, check = null, dc = null, castMessage = null, crowd = null, vars = {}, key, name, build, text = "events.host", castRank = null, spell = null, counter = null, rowName = null }) {
   const t = otherToken ?? tokenOf(other);
   if (!t) return null;
   const use = build(hostRule({ challenge, check }, name));
+  if (spell) use.item.spell = spell;   // свиток/жезл: saves.heldSpell
   use.targets = [{ key: t.id, uuid: t.uuid, name: rowName ?? t.name, pc: !!other.hasPlayerOwner }];   // rowName — подпись строки (контрзаклинание: проверка владельца идёт против заклинателя, ключ и права остаются за токеном владельца)
   use.state.event = key;   // карточка испытания: события на её бросках не запускаем (цепочки нет)
   if (crowd) use.state.linger = crowd;   // кого учли в СЛ (для разбора: ГМ видит в флагах)
@@ -523,7 +524,7 @@ export async function runRepeats(on, evId, actor) {
         item: { uuid: m.origin ?? item.uuid, name, type: origin?.type ?? item.type, sourceId: src },
         actor: owner?.uuid ?? m.by ?? null, token: (owner && tokenOf(owner)?.uuid) || null, dc: rp.dc, now: Date.now(), targets: []
       });
-      await hostChallenge({ owner, other: actor, challenge: repeatChallenge(rp, m.key), key, name, build, text: "events.repeat", castRank: rp.castRank ?? null });
+      await hostChallenge({ owner, other: actor, challenge: repeatChallenge(rp, m.key), key, name, build, text: "events.repeat", castRank: rp.castRank ?? null, spell: rp.spell });
     } catch (e) { console.error(`${MOD} | repeat ${item.name}`, e); }
   }
 }

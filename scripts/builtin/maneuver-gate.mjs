@@ -125,6 +125,13 @@ function check(ctx) {
   return v && { ...v, name: f.name, target: f.target ?? "", trait: v.trait ? game.i18n.localize(`PF2E.Trait${v.trait[0].toUpperCase()}${v.trait.slice(1)}`) : "" };
 }
 
+/** То же без броска и предупреждения (шансы при наведении): src, tgt — TokenDocument. */
+export function violationFor(slug, actor, src, tgt) {
+  if (!ACTS[slug] || modeOf("limits") === "off") return null;
+  const f = gather(slug, { actor, token: src, target: { token: tgt, actor: tgt?.actor } });
+  return f && violation(slug, f);
+}
+
 /** Любое действие с проверкой (не только из ACTS) недееспособному; спасброски и инициатива — не действия, атаки — melee-reach. */
 function incapable(ctx) {
   if (!["skill-check", "perception-check"].includes(ctx?.type) || fromCard(ctx.options)) return false;

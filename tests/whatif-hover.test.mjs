@@ -66,7 +66,7 @@ const node = (tag, { id = "", cls = "", data = {}, value } = {}, parent = null) 
   const el = { tag, id, cls: cls.split(" "), dataset: data, value, parent };
   const one = (n, sel) => {
     const [, t] = sel.match(/^([a-z]*)/), attrs = new Map(Object.entries(n.dataset).map(([k, v]) => [kebab(k), String(v)]));
-    return (!t || t === n.tag) && [...sel.matchAll(/#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:=([\w-]+))?\]/g)].every(([, i, c, at, v]) => (i ? n.id === i : c ? n.cls.includes(c) : attrs.has(at) && (v === undefined || attrs.get(at) === v)));
+    return (!t || t === n.tag) && [...sel.matchAll(/#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:(\^?)='?([\w:-]+)'?)?\]/g)].every(([, i, c, at, pre, v]) => (i ? n.id === i : c ? n.cls.includes(c) : attrs.has(at) && (v === undefined || (pre ? attrs.get(at).startsWith(v) : attrs.get(at) === v))));
   };
   const matches = (n, sel) => {
     const parts = sel.trim().split(/\s+/);
@@ -353,4 +353,131 @@ test("частые изменения: последние цели тоже сч
   assert.deepEqual([...new Set(seen.map(([, d]) => d))], [25]);
   l.end();
   assert.equal(hookCount(), base);
+});
+
+test("кнопки атаки в чате и во вкладке «Ход»: Удар, заклинание, штраф; урон и чужая карточка молчат", async () => {
+  const card = (id) => node("li", { cls: "chat-message", data: { messageId: id } });
+  const button = (id, data, textContent = "") => Object.assign(node("button", { data }, card(id)), { textContent });
+  const msgs = { s: { actor: hero.actor, _attack: axe }, p: { actor: hero.actor, item: ray }, f: { actor: mkToken("x", 5).actor, item: ray } };
+  game.messages.get = (id) => msgs[id] ?? null;
+  const { sourceOf } = hover;
+  for (const [action, n] of [["strike-attack", 0], ["strike-attack2", 1], ["strike-attack3", 2]]) {
+    const ref = sourceOf(button("s", { action }));
+    assert.equal(ref.strike(), axe, action);
+    assert.equal(ref.n, n);
+  }
+  const second = sourceOf(button("p", { action: "spell-attack-2" }, "ШМА -4"));
+  assert.deepEqual([second.spell(), second.n, second.penalty], [ray, 1, -4]);
+  assert.equal(sourceOf(button("p", { action: "spell-attack" })).penalty, 0);
+  const step = node("button", { data: { turn: "step", id: "p:card", arg: "4:2" } });
+  step.textContent = "−10";
+  assert.deepEqual([sourceOf(step).n, sourceOf(step).penalty], [2, -10]);
+  for (const el of [button("s", { action: "strike-damage" }), button("p", { action: "spell-damage" }), button("f", { action: "spell-attack" }), button("no", { action: "spell-attack" }),
+    node("button", { data: { turn: "step", id: "p:card", arg: "5:0" } })]) assert.equal(sourceOf(el), null);
+  await show(button("p", { action: "spell-attack-3" }, "-10"), [mkToken("a", 5)]);
+  assert.deepEqual(rolls.map((r) => r.n), [3]);
+  assert.ok(texts.some((t) => t.startsWith('attackMap {"n":-10}')), texts.join());
+  await rest();
+  game.messages.get = () => null;
+});
+
+test("сокрытая и скрытая цель: строка под полосой — точно с долей, без чисел словами; у заклинания по области её нет", async () => {
+  const has = (slug) => ({ hasCondition: (...s) => s.includes(slug) });
+  await show(AXE(0), [mkToken("a", 5, "opposition", has("hidden"))]);
+  assert.ok(texts.some((t) => t.startsWith("flatVague")) && !texts.some((t) => t.startsWith("flatExact")), texts.join());
+  await rest();
+  mode = "exact";
+  await show(AXE(0), [mkToken("a", 5, "opposition", has("concealed"))]);
+  assert.ok(texts.some((t) => t.startsWith("flatExact") && t.includes('"p":20')), texts.join());
+  await rest();
+  await show(AXE(0), [mkToken("a", 5)]);
+  assert.ok(!texts.some((t) => t.startsWith("flat")));
+  await rest();
+  mode = "vague";
+  const { flatOf } = await import("../scripts/whatif.mjs");
+  const foe = mkToken("a", 5, "opposition", has("hidden")), me = (...o) => ({ getRollOptions: () => o });
+  assert.deepEqual(flatOf(me(), hero, foe), { level: "hidden", dc: 11 });
+  assert.deepEqual(flatOf(me("feature:keen-eyes"), hero, foe), { level: "hidden", dc: 9 });
+  assert.deepEqual(flatOf(me("feat:blind-fight"), hero, foe), { level: "hidden", dc: 5 });
+  // состояния самого атакующего и невидимость цели; другое точное чувство или «Видеть невидимое» их снимает
+  const who = (slug, senses = []) => ({ hasCondition: (...s) => s.includes(slug), system: { perception: { senses } } }), plain = mkToken("a", 5);
+  assert.deepEqual(flatOf(who("dazzled"), hero, plain), { level: "concealed", dc: 5 });
+  assert.deepEqual(flatOf(who("blinded"), hero, plain), { level: "hidden", dc: 11 });
+  assert.equal(flatOf(who("blinded", [{ type: "tremorsense", acuity: "precise" }]), hero, plain), null);
+  const ghost = mkToken("a", 5, "opposition", has("invisible"));
+  assert.deepEqual(flatOf(who(""), hero, ghost), { level: "hidden", dc: 11 });
+  assert.equal(flatOf(who("", [{ type: "see-invisibility", acuity: "precise" }]), hero, ghost), null);
+  assert.deepEqual(flatOf({ items: [{ slug: "keen-eyes" }] }, hero, foe), { level: "hidden", dc: 9 }, "черта NPC — предмет");
+  // pf2e-vision в бою: уровень пары из матрицы заменяет hidden цели; сокрытие от эффекта остаётся
+  let level = "observed";
+  const combat = {};
+  game.modules.set("pf2e-vision", { active: true, api: { store: { combatOf: () => combat, getLevel: () => level } } });
+  const get = game.settings.get;
+  const set = { "flat.enabled": true, "flat.who": "all", "flat.spells": true, "offguard.attack": true };
+  game.settings.get = (m, k) => (m === "pf2e-vision" ? set[k] ?? 7 : get(m, k));
+  assert.equal(flatOf(me(), hero, foe), null);
+  assert.deepEqual(flatOf(me(), hero, mkToken("c", 5, "opposition", has("concealed"))), { level: "concealed", dc: 7 });
+  level = "concealed";
+  assert.deepEqual(flatOf(me(), hero, mkToken("c", 5)), { level: "concealed", dc: 7 });
+  assert.equal(flatOf(me(), hero, mkToken("c", 5), true)?.dc, 7);
+  set["flat.who"] = "npc";
+  assert.deepEqual(flatOf(me(), hero, mkToken("c", 5)), { level: "concealed", dc: 7 });
+  assert.equal(flatOf({ hasPlayerOwner: true }, hero, mkToken("c", 5)), null);
+  set["flat.who"] = "all"; set["flat.spells"] = false;
+  assert.equal(flatOf(me(), hero, mkToken("c", 5), false), null);
+  set["flat.enabled"] = false;
+  assert.equal(flatOf(me(), hero, mkToken("c", 5)), null);
+  // скрытый от цели атакующий бьёт по застигнутой врасплох — как бросит pf2e-vision
+  const { unseenBy, chance } = await import("../scripts/whatif.mjs");
+  level = "hidden";
+  assert.equal(unseenBy(hero, mkToken("c", 5)), true);
+  assert.equal(unseenBy(hero, mkToken("c", 5, "opposition", { getRollOptions: () => ["feat:blind-fight"] })), false);
+  const target = { _source: { items: [] }, clone: ({ items }) => ({ getStatistic: () => ({ dc: { value: 20 - 2 * items.length } }) }) };
+  game.pf2e.ConditionManager = { getCondition: () => ({ toObject: () => ({}) }) };
+  const throwAt = (o = []) => (mark) => game.pf2e.Check.roll({ totalModifier: 9 }, { options: new Set([mark, ...o]), dc: { value: 20, slug: "armor" }, target: { actor: target } });
+  const [flatFooted, normal, already] = [await chance(throwAt(), "exact", true), await chance(throwAt(), "exact"), await chance(throwAt(["target:condition:off-guard"]), "exact", true)];
+  assert.notDeepEqual(flatFooted, normal);
+  assert.deepEqual(already, normal, "второй раз не вычитаем");
+  level = "undetected";   // настройка чистых проверок выключена, а необнаруженного игроку всё равно не показываем
+  await show(AXE(0), [mkToken("u", 5)]);
+  assert.equal(rolls.length, 0, "игроку необнаруженного не показываем");
+  await rest();
+  game.settings.get = get;
+  game.modules.delete("pf2e-vision");
+});
+
+test("источник: взрыв (TAH и кнопки листа) и строка действия; строка взрыва мимо кнопок — ничего", () => {
+  const { sourceOf } = hover;
+  game.pf2e.actions = new Map([["grapple", { difficultyClass: "fortitude", statistic: "athletics" }]]);
+  hero.actor.items = new Map([["g", { type: "action", slug: "grapple" }], ["x", { type: "weapon", slug: "grapple" }]]);
+  assert.equal(sourceOf(tah(`elementalBlast|${enc("i>fire>2>ranged")}`)).key, "A.hero|blast|fire|null|false|2");
+  const li = node("li", { data: { element: "air", damageType: "slashing", itemId: "i" } }, app);
+  assert.equal(sourceOf(node("button", { data: { action: "roll-attack", melee: "true", mapIncreases: "1" } }, li)).key, "A.hero|blast|air|slashing|true|1");
+  assert.equal(sourceOf(node("h4", {}, li)), null);
+  assert.equal(sourceOf(node("h4", {}, node("li", { data: { itemId: "g" } }, app))).key, "A.hero|action|grapple|");
+  assert.equal(sourceOf(node("h4", {}, node("li", { data: { itemId: "x" } }, app))), null);
+  delete game.pf2e.actions;
+});
+
+test("свиток и жезл: строка инвентаря и кнопка TAH; без записи-сотворителя и у прочих предметов — ничего", () => {
+  const { sourceOf } = hover, spell = { rank: 2, system: {}, loadVariant: ({ castRank }) => ({ rank: castRank, system: { defense: { save: {} } } }) };
+  const scroll = { type: "consumable", system: { spell: {} }, embeddedSpell: spell };
+  const before = hero.actor.spellcasting;
+  hero.actor.items = new Map([["sc", scroll], ["pot", { type: "consumable", system: {} }]]);
+  const entries = [{ id: "e", statistic: { dc: { value: 20 } }, canCast: () => true }];
+  hero.actor.spellcasting = Object.assign([...entries], { collections: before.collections });
+  const row = (itemId) => node("h4", {}, node("li", { data: { itemId } }, app));
+  try {
+    for (const el of [row("sc"), tah("item|sc")]) assert.equal(sourceOf(el).spell().rank, 2);
+    assert.equal(sourceOf(row("pot")), null);
+    scroll.isIdentified = false;
+    assert.equal(sourceOf(row("sc")), null, "неопознанный свиток игроку не раскрываем");
+    game.user.isGM = true;
+    assert.ok(sourceOf(row("sc")));
+    game.user.isGM = false;
+    delete scroll.isIdentified;
+    assert.equal(sourceOf(tah("item|pot")), null);
+    hero.actor.spellcasting = Object.assign([], { collections: before.collections });
+    assert.equal(sourceOf(row("sc")).spell(), null);
+  } finally { hero.actor.spellcasting = before; delete hero.actor.items; }
 });

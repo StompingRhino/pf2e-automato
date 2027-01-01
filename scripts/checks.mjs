@@ -2,7 +2,7 @@
 // Чистые функции (defenseDc, hasImmunity, ...) не трогают Foundry — tests/checks.test.mjs.
 import { MOD, L, DEGREES, flagPath, degreeFromTotal, isActiveGM, afterDice } from "./util.mjs";
 import { S } from "./settings.mjs";
-import { useOf, safeUuid, rolledItem, marker, isPcActor, challengeOf, challengeTargets, recordResult, markTried, rollHeld } from "./saves.mjs";
+import { useOf, safeUuid, rolledItem, heldSpell, marker, isPcActor, challengeOf, challengeTargets, recordResult, markTried, rollHeld } from "./saves.mjs";
 import { applyEffect } from "./apply.mjs";
 import { isHeld, isCounterGate } from "./hold.mjs";
 import { effectSource, addEffect, ask } from "./builtin/lib.mjs";
@@ -232,7 +232,7 @@ export async function applyImmunity(message, tokenKey, token, imm, degree) {
   const key = `${message.id}:${tokenKey}:imm`;
   let item;
   if (imm.uuid) {
-    const originItem = (use.item?.uuid ? await safeUuid(use.item.uuid) : null) ?? ((message.flags?.[MOD]?.activation ?? message.flags?.[MOD]?.cast) ? message.item : null);
+    const originItem = (use.item?.uuid ? await safeUuid(use.item.uuid) : null) ?? heldSpell(message, use) ?? ((message.flags?.[MOD]?.activation ?? message.flags?.[MOD]?.cast) ? message.item : null);
     const r = await applyEffect(tActor, { uuid: imm.uuid }, { key, source: "challenge", message: message.id, origin: use.item?.uuid ?? null, by: author.uuid },
       { originActor: author, originToken: use.token ? await safeUuid(use.token) : null, originItem, target: token });
     item = r.item;

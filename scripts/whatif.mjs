@@ -42,7 +42,15 @@ export function harmful(item, onUse) {
 /** Заклинание одних лечит, других ранит (Излечение, Касание пустоты): есть ли у него или его вариантов лечение. */
 function heals(item) {
   const own = item?.original ?? item;
-  return [item, own, ...Object.values(own?._source?.system?.overlays ?? {})].some((x) => Object.values(x?.system?.damage ?? {}).some((d) => [...(d?.kinds ?? [])].includes("healing")));
+  // черта healing — у тех, кто лечит только текстом (Life's Fresh Bloom); решает всё равно spares/when по цели
+  return !!item?.system?.traits?.value?.includes("healing") || [item, own, ...Object.values(own?._source?.system?.overlays ?? {})].some((x) => Object.values(x?.system?.damage ?? {}).some((d) => [...(d?.kinds ?? [])].includes("healing")));
+}
+/** Лечит ли эту цель — только однозначное: жизненная энергия живого, пустотная — того, кого лечит пустота. */
+function restores(item, actor) {
+  const energy = [...(item?.system?.traits?.value ?? []), ...Object.values(item?.system?.damage ?? {}).map((d) => d?.type)];
+  if (!actor.isOfType?.("creature") || actor.modeOfBeing === "construct") return false;
+  const negative = !!actor.attributes?.hp?.negativeHealing;
+  return energy.includes("vitality") ? !negative : energy.includes("void") && negative;
 }
 /** Эту цель оно не ранит: урон только жизненной или пустотной энергией, а цели он не вредит. */
 function spares(item, actor) {
@@ -61,6 +69,53 @@ function farOf(doc, token) {
   if (token && raw.flags?.pf2e?.origin) raw.flags.pf2e.origin.token = token;
   const far = farFor?.(raw, doc.parent);
   return far ? { ...far, at: raw.shapes.find((s) => s.type === "circle") } : null;
+}
+
+/* ---------- сокрытые и скрытые цели ---------- */
+
+const SIGHT = ["darkvision", "greater-darkvision", "low-light-vision", "infrared-vision", "see-invisibility", "truesight"];
+/** Пара в одном бою с pf2e-vision: видимость ведёт его матрица -> (кого, кто) => уровень; иначе null. */
+function matrixOf(a, b) {
+  const vision = game.modules.get("pf2e-vision"), store = vision?.active ? vision.api?.store : null, combat = a && b && store?.combatOf(a);
+  return combat && combat === store.combatOf(b) ? (whom, who) => store.getLevel(whom.id, who.id, whom.parent) : null;
+}
+const visionSet = (key) => game.settings.get("pf2e-vision", key);
+const hasFeat = (actor, slug) => (actor?.getRollOptions?.() ?? []).some((o) => o === `feat:${slug}` || o === `feature:${slug}`);
+
+/** Как actor (токен src) видит doc: "undetected" | "hidden" | "concealed" | null. Без матрицы — по состояниям обоих. */
+export function levelOf(actor, src, doc) {
+  const seen = matrixOf(src, doc)?.(doc, src), on = (a, ...slugs) => !!a?.hasCondition?.(...slugs), target = doc.actor;
+  const senses = actor?.system?.perception?.senses ?? [], precise = senses.some((s) => s.acuity === "precise" && !SIGHT.includes(s.type));   // другое точное чувство заменяет зрение
+  if (seen ? ["undetected", "unnoticed"].includes(seen) : on(target, "undetected", "unnoticed")) return "undetected";
+  if (seen ? seen === "hidden" : on(target, "hidden") || (!precise && (on(actor, "blinded")
+    || (on(target, "invisible") && !senses.some((s) => ["see-invisibility", "truesight"].includes(s.type)))))) return "hidden";
+  // сокрытие от эффекта (Размытие) действует на всех, ослепление — на всё, что видит сам атакующий; матрица их не ведёт
+  return seen === "concealed" || on(target, "concealed") || (!precise && on(actor, "dazzled")) ? "concealed" : null;
+}
+
+/**
+ * Чистая проверка, без которой нацеленное на doc сорвётся (PF2e: Удары, заклинания и эффекты с целью; не области) -> {level, dc} | null.
+ * Сам бросок pf2e-vision проба не видит (createMessage: false), поэтому дважды не считается; в бою с ним уважаем его настройки.
+ */
+export function flatOf(actor, src, doc, attack = true) {
+  const level = levelOf(actor, src, doc), ruled = !!matrixOf(src, doc);
+  if (!level) return null;
+  if (ruled) {
+    const who = visionSet("flat.who");
+    if (!visionSet("flat.enabled") || (!attack && !visionSet("flat.spells")) || (who !== "all" && (who === "pc") !== !!actor?.hasPlayerOwner)) return null;
+  }
+  let dc = game.modules.get("pf2e-vision")?.active ? Number(visionSet(`flat.dc.${level}`)) : level === "concealed" ? 5 : 11;
+  // черты, меняющие эту проверку: Острые глаза и Бой вслепую. У NPC они — предметы; pf2e-vision их у NPC не учитывает, в его бою не учитываем и мы
+  const owns = (slug) => hasFeat(actor, slug) || (!ruled && !!actor?.items?.some?.((i) => i.slug === slug));
+  if (owns("keen-eyes")) dc = Math.min(dc, { concealed: 3, hidden: 9 }[level] ?? dc);
+  if (owns("blind-fight")) { if (level === "concealed") return null; if (level === "hidden") dc = Math.min(dc, 5); }
+  return { level, dc };
+}
+
+/** Атакующий скрыт от цели: pf2e-vision бросит атаку по застигнутой врасплох (его rolls.mjs; проба туда не доходит). */
+export function unseenBy(src, doc) {
+  const level = matrixOf(src, doc)?.(src, doc);
+  return ["hidden", "undetected", "unnoticed"].includes(level) && !!visionSet("offguard.attack") && !(level === "hidden" && hasFeat(doc.actor, "blind-fight"));
 }
 
 /* ---------- отметки на холсте ---------- */
@@ -89,14 +144,16 @@ function plate(text, x, y, red) {
 function oddsPlate(v) {
   const name = (d) => game.i18n.localize(`PF2E.Check.Result.Degree.${v.attack ? "Attack" : "Check"}.${DEGREES[d]}`);
   const [a, b] = v.words.map(name);
-  const who = textOf(!v.attack ? L("whatif.save") : v.penalty ? L("whatif.attackMap", { n: v.penalty }) : L("whatif.attack"), 11, MUTED, "400");
+  const who = textOf(v.check ? L("whatif.check") : !v.attack ? L("whatif.save") : v.penalty ? L("whatif.attackMap", { n: v.penalty }) : L("whatif.attack"), 11, MUTED, "400");
   const main = textOf(b ? L("whatif.either", { a, b: b.toLocaleLowerCase() }) : L("whatif.likely", { a: a.toLocaleLowerCase() }), 13, INK);
   const nums = (v.percents ?? []).map((n, d) => n && textOf(n, 12, DEGREE_COLORS[d])).filter(Boolean);
   const ends = v.percents ? [] : (v.attack ? ["whatif.critMiss", "whatif.critHit"] : ["turn.tab.deg.criticalFailure", "turn.tab.deg.criticalSuccess"]).map((d) => textOf(L(d), 10, MUTED, "400"));   // без чисел полосу поясняют её концы
   const row = nums.reduce((sum, t) => sum + t.width + 8, -8);
   const span = Math.max(BAR, ends.reduce((sum, t) => sum + t.width + 10, -10));
-  const w = Math.max(span, who.width, main.width, row) + 12;
-  const h = who.height + main.height + 10 + ((nums[0] ?? ends[0])?.height ?? 0) + 8;
+  // степени выше — для пройденной проверки; сорвётся ли до броска, говорит эта строка
+  const flat = v.flat && textOf(L(v.percents ? "whatif.flatExact" : "whatif.flatVague", { name: game.i18n.localize(`PF2E.condition.${v.flat.level}.name`), p: (v.flat.dc - 1) * 5 }), 11, INK, "400");
+  const w = Math.max(span, who.width, main.width, row, flat?.width ?? 0) + 12;
+  const h = who.height + main.height + 10 + ((nums[0] ?? ends[0])?.height ?? 0) + 8 + (flat?.height ?? 0);
   const bg = new PIXI.Graphics().lineStyle(1, EDGE).beginFill(SHEET, 0.95).drawRoundedRect(-w / 2, -h, w, h, 4).endFill().lineStyle(0);
   let y = -h + 3;
   who.position.set(-who.width / 2, y); y += who.height;
@@ -106,8 +163,9 @@ function oddsPlate(v) {
   let x = -row / 2;
   for (const t of nums) { t.position.set(x, y); x += t.width + 8; }
   if (ends.length) { ends[0].position.set(-span / 2, y); ends[1].position.set(span / 2 - ends[1].width, y); }
+  if (flat) flat.position.set(-flat.width / 2, y + ((nums[0] ?? ends[0])?.height ?? 0));
   const box = new PIXI.Container();
-  box.addChild(bg, who, main, ...nums, ...ends);
+  box.addChild(bg, who, main, ...nums, ...ends, ...(flat ? [flat] : []));
   box.w = w; box.h = h;
   return box;
 }
@@ -125,9 +183,13 @@ function seat(box, o, lift, taken) {
 /** Каким видеть бросок по этому актёру: ведущему и по персонажам игроков — точно, остальное решает настройка ведущего. */
 export const modeFor = (actor) => (game.user.isGM || actor.hasPlayerOwner ? "exact" : S.get("whatif.odds"));
 
-/** Вид плашки по холостому броску: roll(mark) зовёт pf2e. */
-export async function chance(roll, mode) {
+/** Вид плашки по холостому броску: roll(mark) зовёт pf2e. offGuard — цель врасплох, о чём pf2e ещё не знает (unseenBy). */
+export async function chance(roll, mode, offGuard = false) {
   const { odds, view } = await import("./odds-model.mjs"), data = await checkHook.probe(roll);
+  if (offGuard && data?.target && !data.options.has("target:condition:off-guard")) {
+    const clone = data.target.clone({ items: [...data.target._source.items, game.pf2e.ConditionManager.getCondition("off-guard").toObject()] }, { keepId: true });
+    data.dc = clone.getStatistic(data.slug)?.dc.value ?? data.dc;
+  }
   return data && Number.isFinite(data.mod) && Number.isFinite(data.dc) ? view(odds(data), mode === "exact") : null;
 }
 
@@ -261,31 +323,37 @@ export function layer({ marks, far, roller, actor }) {
 }
 
 /** Отметки одного размещения области. token — uuid токена автора. */
-function session(data, token, hold, item) {
+function session(data, token, hold, item, noOdds) {
   const pf = data.flags.pf2e, message = pf.messageId ? game.messages.get(pf.messageId) : null, use = message?.flags?.[MOD]?.use;
-  const onUse = use ? use.rule?.onUse : pf.origin?.uuid ? onUseOf({ origin: pf.origin }) : undefined;
+  // заклинание свитка или жезла по uuid не находится: при прицеливании предмет передан, на карточке — message.item
+  const source = item ?? lookup(pf.origin?.uuid) ?? message?.item;
+  const onUse = use ? use.rule?.onUse : item ? onUseOf(item) : pf.origin?.uuid ? onUseOf({ origin: pf.origin }) : undefined;
   const caster = { token: token ?? use?.token, actor: use?.actor ?? pf.origin?.actor };
   const actor = lookup(caster.token)?.actor ?? lookup(caster.actor);
-  const bad = harmful(lookup(pf.origin?.uuid), onUse);
-  const source = item ?? lookup(pf.origin?.uuid) ?? message?.item;
+  const bad = harmful(source, onUse);
   let doc = null;
+  // кого не ранит — тем же признаком, что прячет полосу спасброска (prober)
+  const spared = (a) => heals(source) && (onUse?.challenge?.when ? !challengeApplies(onUse.challenge, a, actor?.uuid) : spares(source, a));
   const plates = layer({
     actor,
     marks: () => {
       hold?.();
       return areaTokens(doc, onUse, caster).map((t) => {
-        const kind = t.object && markOf(t, game.user.isGM, actor), red = kind === "ally" && bad;   // красное — только у вредящей области
-        return kind && { t, label: L(red ? "whatif.ally" : "whatif.hit"), red, ring: true, soft: !red };
+        const kind = t.object && markOf(t, game.user.isGM, actor), safe = !!kind && bad && spared(t.actor);
+        const red = kind === "ally" && bad && !safe;   // красное — только у вредящей области и тех, кому она вредит
+        // «Лечит» по чужому выдаёт вид существа — не больше, чем полоса: в режиме «только отметка» и без сотворителя (noOdds) её нет
+        const healed = safe && modeFor(t.actor) !== "mark" && (!noOdds || modeFor(t.actor) === "exact") && restores(source, t.actor);
+        return kind && { t, label: L(red ? "whatif.ally" : healed ? "whatif.heals" : "whatif.hit"), red, ring: true, soft: !red };
       }).filter(Boolean);
     },
     far: () => farOf(doc, caster.token),
-    roller: source?.actor?.isOwner ? () => prober({ item: source, message, use, onUse, origin: pf.origin?.uuid, caster }) : null
+    roller: !noOdds && source?.actor?.isOwner ? () => prober({ item: source, message, use, onUse, origin: pf.origin?.uuid, caster }) : null
   });
   return { update(document) { doc = document; plates.draw(); }, end: plates.end };
 }
 
 let next = null;   // опции ближайшего размещения (прицеливание): placeTemplate pf2e своих не принимает
-let farFor = null, installed = false;
+let farFor = null, challengeApplies = null, installed = false;
 
 /** Обёртка RegionLayer#placeRegion: туда сходятся кнопка карточки, @Template, placeAreaButton и прицеливание. */
 export function placeWrapped(orig, data, options = {}) {
@@ -301,7 +369,7 @@ export function placeWrapped(orig, data, options = {}) {
   const placed = orig(data, opts);
   const doc = canvas.regions._placementContext?.preview?.document;
   if (!doc) return placed;
-  try { extra?.start?.(canvas.regions._placementContext); marks = session(data, extra?.token, extra?.hold, extra?.item); } catch (e) { console.warn(`${MOD} | whatif`, e); return placed; }
+  try { extra?.start?.(canvas.regions._placementContext); marks = session(data, extra?.token, extra?.hold, extra?.item, extra?.noOdds); } catch (e) { console.warn(`${MOD} | whatif`, e); return placed; }
   marks.update(doc);   // сразу, не дожидаясь первого движения мыши
   return Promise.resolve(placed).finally(() => marks.end());
 }
@@ -313,6 +381,7 @@ export async function install() {
   checkHook.install();   // пробе шансов нужна обёртка Check.roll, даже если запреты-подписчики выключены
   try {
     ({ areaFarFor: farFor } = await import("./zone.mjs"));   // лениво: zone тянет весь конвейер
+    ({ challengeApplies } = await import("./saves.mjs"));
     if (game.modules.get("lib-wrapper")?.active && globalThis.libWrapper) {
       libWrapper.register(MOD, "CONFIG.Canvas.layers.regions.layerClass.prototype.placeRegion", function (wrapped, ...a) { return placeWrapped(wrapped, ...a); }, "WRAPPER");
     } else {
@@ -331,14 +400,26 @@ export async function install() {
 /** Можно ли прицелиться этим заклинанием до сотворения; нет — старый порядок (карточка, потом область). */
 export function canAim(actor, spell, opts) {
   const s = spell?.system;
-  if (!installed || !s?.area?.value || s.ritual || opts?.message === false || spell.parentItem) return false;
+  if (!installed || !s?.area?.value || s.ritual || opts?.message === false) return false;
   if (!globalThis.canvas?.ready || !canvas.scene || !actor?.getActiveTokens?.(true, true).length) return false;
   if ((game.paused && !game.user.isGM) || !game.user.can("REGION_CREATE")) return false;
   if (s.traits?.value?.includes("aura")) return false;   // область ауры ставит модуль (use.mjs placeAura)
-  if (Object.keys((spell.original ?? spell).system.overlays ?? {}).length) return false;   // вариант меняет область: выбирается на карточке
+  if (!opts?.chosen && Object.keys((spell.original ?? spell).system.overlays ?? {}).length) return false;   // вариант меняет область: сначала выбирают его (chosen)
   // целиться незачем, если на задетых ничего не делается (Сигнализация и т. п.): не заставляем ставить ненужную область
   const onUse = onUseOf(spell);
   return harmful(spell, onUse) || !!onUse?.apply?.some((a) => a.to === "target");
+}
+
+/**
+ * Заклинание в свитке, жезле, самоцвете — с записью, которую возьмёт pf2e (ConsumablePF2e#castEmbeddedSpell): по ней СЛ и атака.
+ * entry нет (Trick Magic Item: навык выбирают после) — чисел не узнать. null — заклинания внутри нет.
+ */
+export function inItem(actor, item) {
+  const spell = item?.embeddedSpell;
+  if (!spell) return null;
+  const entry = [...(actor.spellcasting ?? [])].filter((e) => e.statistic && e.canCast?.(spell, { origin: item }))
+    .sort((a, b) => b.statistic.dc.value - a.statistic.dc.value)[0];
+  return { entry, spell: (entry && spell.loadVariant?.({ castRank: spell.rank, entryId: entry.id })) ?? spell };
 }
 
 const CARD_MS = 5000;
@@ -350,15 +431,15 @@ const unawaited = () => {
   try { return !!game.modules.get("pf2e-toolbelt")?.active && !!game.settings.get("pf2e-toolbelt", "actionable.spell"); } catch { return false; }
 };
 
-/** Карточка этого сотворения. false от cast — отказ. */
-async function cardOf(spell, cast) {
+/** Карточка этого сотворения. false от cast — отказ; wait — cast не ждёт сотворения (ConsumablePF2e#consume). */
+async function cardOf(spell, cast, wait) {
   let card = null, seen, timer;
   const got = new Promise((r) => { seen = r; });
   const hook = Hooks.on("createChatMessage", (m) => { if (!card && m.isAuthor && !m.isRoll && m.flags?.pf2e?.origin?.uuid === spell.uuid) { card = m; seen(); } });
   const drop = () => { Hooks.off("createChatMessage", hook); seen(); };
   try {
     if ((await cast()) === false) return null;
-    if (!card && unawaited()) {
+    if (!card && (wait || unawaited())) {
       waiting.set(spell.uuid, drop);   // только здесь: сотворение, которое ещё пишет карточку, снимать нельзя
       await Promise.race([got, new Promise((r) => { timer = setTimeout(r, CARD_MS); })]);
     }
@@ -380,8 +461,9 @@ const onToken = (doc, shape, token) => {
 /**
  * Шаблон за курсором → клик: cast() (трата и карточка) и регион на выбранном месте; отмена — ничего.
  * cast() -> false, если запрет сработал повторно. fallback — сотворить без прицеливания, если размещение перехватить не удалось.
+ * item — для заклинания из предмета: {wait — карточку ждать после cast, noOdds — СЛ заранее неизвестна}.
  */
-export async function aim(actor, spell, opts, cast, fallback) {
+export async function aim(actor, spell, opts, cast, fallback, item = {}) {
   const variant = spell.loadVariant?.({ castRank: spell.computeCastRank(opts.rank ?? spell.rank) }) ?? spell;
   // тот же выбор, что у pf2e в toMessage (speaker.token) — он же потом use.token карточки
   const token = actor.getActiveTokens(false, true).at(0);
@@ -406,12 +488,12 @@ export async function aim(actor, spell, opts, cast, fallback) {
       if (far) { ui.notifications.warn(L("zone.areaFar", far)); return false; }
     };
   };
-  const extra = next = { used: false, token: token.uuid, item: variant, start, options: {
+  const extra = next = { used: false, token: token.uuid, item: variant, noOdds: item.noOdds, start, options: {
     createOptions: { pf2eAutomato: true },   // дальность уже проверена при клике (use.mjs onPreCreateRegion)
     preCommit: async ([doc]) => {   // ядро ждёт после клика и до создания региона
       release();
       if (fromSelf) onToken(doc, doc.shapes[0], token);   // токен мог переехать, пока целились
-      const card = await cardOf(spell, cast);
+      const card = await cardOf(spell, cast, item.wait);
       if (!card) return false;
       doc.updateSource({ "flags.pf2e.messageId": card.id });
       return true;

@@ -154,7 +154,7 @@ function carrierSource(actor, def, stage, m, c) {
   const token = actor.getActiveTokens?.(true, true)?.[0];
   const data = effectSource({
     name: def.name, img: c.originItem?.img ?? undefined, rules: [],
-    description: `<p>${esc(stagesText(def))}</p>${def.note && !noteGM() ? `<p>${esc(def.note)}</p>` : ""}${c.originItem?.uuid ? `<p>@UUID[${c.originItem.uuid}]</p>` : ""}`,
+    description: `<p>${esc(stagesText(def))}</p>${def.note && !noteGM() ? `<p>${esc(def.note)}</p>` : ""}${c.originItem?.uuid && !c.spell ? `<p>@UUID[${c.originItem.uuid}]</p>` : ""}`,
     duration: { value: -1, unit: "unlimited", expiry: null },
     origin: { actor: c.selfActor?.uuid, token: c.originToken?.uuid, item: c.originItem?.uuid }, target: { actor: actor.uuid, token: token?.uuid }
   });
@@ -186,6 +186,7 @@ export async function afflictionStep(actor, step, c) {
       if (immuneToTraits(actor.attributes?.immunities, [...c.traits, def.kind, ...(def.traits ?? [])])) { warn("apply.immune", { name: actor.name }); return { op: "skipped" }; }
       const m = startMeta(def, stage, { dc, now: now(), by: c.selfActor?.uuid ?? null, origin: c.originItem?.uuid ?? null, key: c.meta.key, iv: (await enter(def, actor, stage, c.originItem?.name)).sec });
       if (c.castRank != null) m.castRank = c.castRank;   // порог «недееспособности» следующих спасбросков
+      if (c.spell) m.spell = c.spell;
       const created = (await actor.createEmbeddedDocuments("Item", [carrierSource(actor, def, stage, m, c)]))[0];
       return created ? { op: "created", item: created, stage } : { op: "skipped" };   // pf2e мог выкинуть документ
     }
@@ -275,7 +276,7 @@ async function rollCard(item, m, evId) {
     return true;
   });
   if (!go) return;
-  const id = await hostChallenge({ owner, other: actor, challenge: afflictionChallenge({ ...m, stage: item.system.badge.value }), key, name: m.def.name, build, text: "events.affliction", castRank: m.castRank ?? null });
+  const id = await hostChallenge({ owner, other: actor, challenge: afflictionChallenge({ ...m, stage: item.system.badge.value }), key, name: m.def.name, build, text: "events.affliction", castRank: m.castRank ?? null, spell: m.spell });
   if (id) await queue(`actor:${actor.uuid}`, () => item.update({ [flagPath("meta", "affliction", "pending")]: { key, msg: id } }, DIRECT));
 }
 

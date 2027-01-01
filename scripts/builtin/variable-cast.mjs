@@ -145,7 +145,8 @@ export const spellOf = (message, origin = castOrigin(message)) => (origin?.uuid 
 /** preCreateChatMessage (только на вкладке, создающей сообщение): снимок целей каста; он же — метка «число действий ещё не выбрано». */
 export function snapTargets(message) {
   const origin = castOrigin(message);
-  if (origin?.type !== "spell" || !actionChoices(spellOf(message, origin)?.system?.time?.value)) return;
+  const own = message.flags?.[MOD];
+  if ((own?.castTargets && own.cast?.actions) || origin?.type !== "spell" || !actionChoices(spellOf(message, origin)?.system?.time?.value)) return;   // выбранное до траты уже записано
   const targets = useTargetOverride.get(message.item?.actor?.uuid) ?? game.user.targets ?? [];   // активация «на себя»
   message.updateSource({ [flagPath("castTargets")]: [...targets].map((t) => (t.document ?? t).uuid) });
 }
@@ -208,7 +209,7 @@ function reachNotes(sys, o, target, rank, base) {
 /** Чистая: строки окна -> [{actions, overlayId, note, info, needsTarget, area}]. info — пояснение из данных заклинания на круге rank. У вариантов pf2e — по варианту («2 or 3» — две строки), иначе по числу действий.
  *  Цель нужна варианту, цель которого — существо (не «камни» и не пустая: превращение на себя цели не просит) и который не накрывает всех областью.
  *  area: у варианта pf2e область без счёта целей — цели берутся из неё. */
-export function actionRows(spell, choices, rank = spell.rank) {
+export function actionRows(spell, choices, rank = spell.rank, all = false) {   // all — и варианты без времени (окно до траты)
   const sys = spell._source?.system ?? spell.system;
   const names = [spell.name, spell.flags?.babele?.originalName].filter(Boolean);
   const row = (actions, overlayId, o) => {
@@ -223,10 +224,45 @@ export function actionRows(spell, choices, rank = spell.rank) {
     ].filter(Boolean).join(", ");
     return { actions, overlayId, note: vs ? L(vs[1]) : raw, info, needsTarget, area: !!(overlayId && area && !counted) };
   };
-  if (!pf2eVariants(spell)) return choices.map((n) => row(n, null, null));
-  return Object.entries(sys.overlays).filter(([, o]) => o.system?.time?.value).sort(([, a], [, b]) => (a.sort ?? 0) - (b.sort ?? 0))
-    .flatMap(([id, o]) => (actionChoices(o.system.time.value) ?? [Number(o.system.time.value)]).map((n) => row(n, id, o)))
+  if (!all && !pf2eVariants(spell)) return choices.map((n) => row(n, null, null));
+  const single = (t) => (/^[123]$/.test(t) ? Number(t) : null);   // «2 rounds» и «2 to 3» — числом не назвать
+  // вариант без своего времени берёт время основы; у простых вариантов (тип урона, форма) числа действий не выбирают
+  const timeOf = (o) => o.system?.time?.value ?? (pf2eVariants(spell) || actionChoices(sys.time?.value) ? sys.time?.value : null);
+  return Object.entries(sys.overlays).filter(([, o]) => all || o.system?.time?.value).sort(([, a], [, b]) => (a.sort ?? 0) - (b.sort ?? 0))
+    .flatMap(([id, o]) => (actionChoices(timeOf(o)) ?? [single(timeOf(o))]).map((n) => row(n, id, o)))
     .sort((a, b) => a.actions - b.actions);
+}
+
+/* ---------- выбор до траты (wrapCast, impulse-gate.mjs) ---------- */
+
+/**
+ * Строки окна до траты или null — выбирать нечего. Группа: заклинания, у которых вариант с областью или меняет область,
+ * и заклинания с областью и переменным числом действий без вариантов.
+ */
+export function castRows(spell, rank) {
+  const src = spell.original ?? spell, sys = src._source?.system ?? src.system;
+  const overlays = Object.values(sys?.overlays ?? {}), time = sys?.time?.value, choices = actionChoices(time);
+  if (sys?.ritual || !(sys?.area || overlays.some((o) => o.system?.area)) || !(overlays.length || choices)) return null;
+  if (!overlays.length) return actionRows(src, choices, rank);
+  // основа — отдельный выбор без своего варианта (Spiritual Torrent: 2 действия — линия, 3 — вариант): карточка основы у pf2e
+  // показывает только кнопки вариантов, без урона и спасброска, поэтому здесь — прежний порядок
+  if (/^[123]$/.test(time) && overlays.every((o) => o.system?.time?.value && o.system.time.value !== time)) return null;
+  return actionRows(src, choices ?? [], rank, true);
+}
+
+const chosen = new Map();   // uuid заклинания -> строка, с которой сейчас сотворяют
+export const setChoice = (spell, row = null) => (row ? chosen.set(spell.uuid, row) : chosen.delete(spell.uuid));
+
+/** preCreateChatMessage (зовёт use.mjs ДО снимка): карточка рождается с числом действий — второго окна нет. -> строка выбора | null. */
+export function stampChoice(message) {
+  const origin = message.flags?.pf2e?.origin, row = chosen.get(origin?.uuid);
+  if (!row || !origin.rollOptions?.includes(CAST)) return null;
+  chosen.delete(origin.uuid);
+  if (row.actions) {
+    const targets = [...(useTargetOverride.get(message.item?.actor?.uuid) ?? game.user.targets ?? [])].map((t) => t.document ?? t);
+    message.updateSource(choicePatch(message, row, { actions: row.actions, targets }, origin.rollOptions));
+  }
+  return row;
 }
 
 /* ---------- окно и кнопка карточки ---------- */
@@ -237,7 +273,7 @@ const mayChoose = (message) => message.isAuthor || game.user.isGM || !!message.a
 
 /** Строка «Цели: …» под вопросом — то, что возьмёт choose(). */
 function targetsLine(message) {
-  const flags = message.flags?.[MOD];
+  const flags = message?.flags?.[MOD];
   let list = [...(game.user.targets ?? [])].map((t) => t.document ?? t);
   if (!list.length && flags?.activation) list = flags.use?.targets ?? [];
   return list.length ? L("builtin.cast.targets", { names: namesOf(list).join(", ") }) : L("builtin.cast.noTargets");
@@ -250,28 +286,54 @@ export function openWindow(message) {
   if (old) return void old.bringToFront?.();
   const self = message.flags?.[MOD]?.activation?.self;
   const rows = actionRows(p.spell, p.choices, p.origin.castRank ?? p.spell.rank);
-  const aimed = !self && rows.some((r) => r.needsTarget);
+  rowsWindow(id, p.spell.name, rows, !self && rows.some((r) => r.needsTarget), message,
+    (r) => choose(id, r).catch((e) => console.error(`${MOD} | builtin variable-cast choose`, e)));
+}
+
+/** Окно до траты: строка или null (закрыли — сотворения нет). Без нужной цели окно остаётся. */
+export function pickRow(actor, spell, rows, rank) {
+  const src = spell.original ?? spell, key = src.uuid, old = windows.get(key);
+  old?.close();   // нажали снова, возможно другим кругом или ячейкой: прежний выбор снимается
+  return new Promise((resolve) => {
+    let picked = null;
+    const app = rowsWindow(key, src.name, rows, rows.some((r) => r.needsTarget), null, async (row) => {
+      try {
+        const item = (row.overlayId && src.loadVariant?.({ overlayIds: [row.overlayId], castRank: rank })) || spell;
+        if (row.needsTarget) {
+          const { liveTargets } = await import("../use.mjs"), token = actor.getActiveTokens(false, true).at(0);
+          const targets = liveTargets({ apply: [{ to: "target" }] }, { scene: token?.parent?.id, token: token?.id }, item);
+          if (!targetOk(src.name, row, targets)) return;
+        }
+        picked = row;
+        app.close();
+      } catch (e) { console.error(`${MOD} | builtin variable-cast pick`, e); }
+    }, () => resolve(picked));
+  });
+}
+
+function rowsWindow(key, title, rows, aimed, message, onPick, onClose) {
   const app = new foundry.applications.api.DialogV2({
-    window: { title: p.spell.name, minimizable: false },
+    window: { title, minimizable: false },
     classes: ["paf-dialog", "paf-stack"],
     position: { width: 340 },
     modal: false,
     form: { closeOnSubmit: false },   // без цели окно остаётся
-    content: `<p>${L("builtin.cast.prompt", { name: esc(p.spell.name) })}</p>${aimed ? `<p class="paf-cast-targets">${esc(targetsLine(message))}</p>` : ""}`,
+    content: `<p>${L("builtin.cast.prompt", { name: esc(title) })}</p>${aimed ? `<p class="paf-cast-targets">${esc(targetsLine(message))}</p>` : ""}`,
     buttons: rows.map((r, i) => ({
-      action: `a${i}`, label: [[L(`builtin.cast.act.${r.actions}`), r.note].filter(Boolean).join(", "), r.info].filter(Boolean).join(" — "),
-      callback: () => choose(id, r).catch((e) => console.error(`${MOD} | builtin variable-cast choose`, e))
+      action: `a${i}`, label: [[r.actions && L(`builtin.cast.act.${r.actions}`), r.note].filter(Boolean).join(", ") || title, r.info].filter(Boolean).join(" — "),
+      callback: () => onPick(r)
     }))
   });
-  windows.set(id, app);
+  windows.set(key, app);
   const close = app.close.bind(app);
   const hook = !aimed ? null : globalThis.Hooks?.on("targetToken", (user) => {
     const line = user === game.user && app.element?.querySelector(".paf-cast-targets");
     if (line) line.textContent = targetsLine(message);
   });
   app.close = (opts) => {
-    if (windows.get(id) === app) windows.delete(id);
+    if (windows.get(key) === app) windows.delete(key);
     if (hook != null) Hooks.off("targetToken", hook);
+    onClose?.();
     return close(opts);
   };
   // окно не крадёт фокус (Enter из чата нажал бы кнопку) — как в reaction-hint
@@ -280,6 +342,15 @@ export function openWindow(message) {
     if (!prev || prev === document.body) document.activeElement?.blur?.();
     else if (prev.isConnected) prev.focus?.();
   });
+  return app;
+}
+
+/** Варианту нужна цель, а годной нет: предупредить; false — запрет (Alt обходит). */
+function targetOk(name, row, targets) {
+  if (!row.needsTarget || targets.some((t) => !t.far) || game.keyboard?.isModifierActive?.("Alt") || modeOf("target") === "off") return true;
+  const forbid = modeOf("target") !== "button";
+  ui.notifications.warn(L(forbid ? "builtin.cast.needTarget" : "builtin.limit.noTargetWarn", { name }));
+  return !forbid;
 }
 
 /** Нажатие строки окна: цели берутся сейчас (их можно было выбрать при открытом окне); распределение снарядов — до записи, отмена его ничего не пишет. */
@@ -293,11 +364,7 @@ async function choose(id, row) {
   // активация «на себя»: подмена целей действовала только при сотворении, а выделен в бою обычно враг; без правила снимка use нет
   if (flags?.activation?.self) targets = flags.use?.targets?.length ? flags.use.targets : (flags.castTargets ?? []).map((uuid) => ({ uuid }));
   else if (!targets.length && flags?.activation) targets = flags.use?.targets ?? [];
-  if (row.needsTarget && !targets.some((t) => !t.far) && !game.keyboard?.isModifierActive?.("Alt") && modeOf("target") !== "off") {
-    const forbid = modeOf("target") !== "button";
-    ui.notifications.warn(L(forbid ? "builtin.cast.needTarget" : "builtin.limit.noTargetWarn", { name: p.spell.name }));
-    if (forbid) return;
-  }
+  if (!targetOk(p.spell.name, row, targets)) return;
   let counts = null;
   if (MISSILE_SLUGS.has(p.spell.slug)) {
     const live = targets.filter((t) => !t.far);

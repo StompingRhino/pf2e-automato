@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as whatif from "../scripts/whatif.mjs";
-import { wrapCast, unchecked } from "../scripts/builtin/impulse-gate.mjs";
+import { wrapCast, wrapConsume, unchecked } from "../scripts/builtin/impulse-gate.mjs";
 
 const hooks = new Map();   // имя -> Set(fn)
 const fire = (name, ...a) => { for (const fn of [...(hooks.get(name) ?? [])]) fn(...a); };
@@ -508,4 +508,234 @@ test("шансы: ответ пробы после конца прицелива
     assert.equal(texts.length, before);
     assert.equal(rolled.length, 1);
   } finally { gate = null; }
+});
+
+test("лечащая область: кого не ранит — без красного и с «Лечит»; врагу игрока в режиме отметки — обычная", async () => {
+  const isOfType = (t) => t === "creature";
+  const living = { isOfType, modeOfBeing: "living", isAffectedBy: () => false, attributes: { hp: {} } };
+  const undead = { isOfType, modeOfBeing: "undead", isAffectedBy: () => true, attributes: { hp: { negativeHealing: true } } };
+  const friend = mkToken("f", mkActor("f", "party", { hasPlayerOwner: true, ...living }));
+  const dead = mkToken("d", mkActor("d", "party", { hasPlayerOwner: true, ...undead }));
+  const dhampir = mkToken("h", mkActor("h", "party", { hasPlayerOwner: true, ...living, attributes: { hp: { negativeHealing: true } } }));
+  const chest = mkToken("c", mkActor("c", "party", { hasPlayerOwner: true, ...living, isOfType: () => false }));
+  const heal = () => Object.assign(mkSpell(), { system: { ...mkSpell().system, damage: { a: { formula: "1d8", type: "vitality", kinds: ["damage", "healing"] } } } });
+  assert.deepEqual(await marksOf(heal(), [friend, dead, dhampir, chest]), ["heals", "ally", "hit", "hit"]);
+  // пустая отметка выдала бы вид врага там, где полосы нет вовсе
+  const foe = mkToken("e", mkActor("e", "opposition", living));
+  game.user.isGM = false;
+  const get = game.settings.get;
+  game.settings.get = () => "mark";
+  try { assert.deepEqual(await marksOf(heal(), [foe]), ["hit"]); }
+  finally { game.settings.get = get; game.user.isGM = true; }
+});
+
+/* ---------- вариант и число действий — до траты ---------- */
+
+test("варианты: окно до траты — закрыли, и нет ни сотворения, ни области; вариант без области творится сразу, с областью — сначала место", async () => {
+  const vc = await import("../scripts/builtin/variable-cast.mjs");
+  const dialogs = [], get = game.settings.get, api = foundry.applications;
+  game.settings.get = (mod, key) => (key === "mode.actions" || key === "mode.target" ? "auto" : get(mod, key));
+  foundry.applications = { api: { DialogV2: class {
+    constructor(o) { this.o = o; dialogs.push(this); }
+    render() { return Promise.resolve(); }
+    close() { return Promise.resolve(); }
+    bringToFront() { this.front = true; }
+  } } };
+  const spell = mkSpell({ area: null, target: { value: "" }, time: { value: "1 to 3" }, overlays: {
+    one: { sort: 1, system: { time: { value: "1" } } },
+    three: { sort: 3, system: { time: { value: "3" }, area: { type: "emanation", value: 30 } } }
+  } });
+  spell.loadVariant = ({ overlayIds }) => {
+    if (!overlayIds) return null;
+    const v = mkSpell({ area: spell.system.overlays[overlayIds[0]].system.area ?? null }, { type: "emanation" });
+    v.original = spell;
+    world.set(spell.uuid, v);
+    return v;
+  };
+  const got = [], orig = (stamp) => async (item) => {
+    got.push(item);
+    const m = { flags: { pf2e: { origin: { uuid: item.uuid, rollOptions: ["origin:action:slug:cast-a-spell", "origin:item:cast:actions:2"] } } }, updateSource(u) { stamp?.push(u); } };
+    vc.stampChoice(m);
+    emit();
+  };
+  const press = async (stamp) => { const p = run(spell, orig(stamp)); await tick(); return { p, d: dialogs.at(-1) }; };
+  try {
+    let { p, d } = await press();
+    assert.equal(d.o.buttons.length, 2);
+    // второе «Сотворить» при открытом окне (другой круг): прежнее снимается, творится с новыми параметрами
+    const ranks = [], again = wrapCast.call(entry, async (item, opts) => { ranks.push(opts.rank); emit(); }, spell, { rank: 3 });
+    await p;
+    await tick();
+    assert.equal(dialogs.length, 2);
+    await dialogs[1].o.buttons[0].callback();
+    await again;
+    assert.deepEqual([ranks, got.length], [[3], 0]);
+    ({ p, d } = await press());
+    d.close();
+    await p;
+    assert.deepEqual([got.length, ctx], [0, null]);
+
+    const stamp = [];
+    ({ p, d } = await press(stamp));
+    await d.o.buttons[0].callback();
+    await p;
+    assert.equal(ctx, null, "у варианта без области места не выбирают");
+    assert.equal(got[0].original, spell);
+    assert.equal(stamp[0]["flags.pf2e-automato.cast.actions"], 1);
+    assert.deepEqual(stamp[0]["flags.pf2e.origin.rollOptions"], ["origin:action:slug:cast-a-spell", "origin:item:cast:actions:1"]);
+
+    ({ p, d } = await press());
+    await d.o.buttons[1].callback();
+    await tick();
+    assert.ok(ctx, "область — до траты");
+    assert.equal(got.length, 1);
+    canvas.regions._cancelPlacement();   // правая кнопка
+    await p;
+    assert.equal(got.length, 1);
+
+    ({ p, d } = await press());
+    await d.o.buttons[1].callback();
+    await tick();
+    assert.equal((await click()).ok, true);
+    await p;
+    assert.equal(got[1].system.area.type, "emanation");
+
+    const before = dialogs.length;
+    alt = true;   // Alt — прежний порядок
+    await run(spell, orig());
+    alt = false;
+    await unchecked(actor, spell, () => run(spell, orig()));
+    assert.equal(dialogs.length, before);
+  } finally { game.settings.get = get; foundry.applications = api; alt = false; world.delete(spell.uuid); }
+});
+
+/* ---------- свитки, жезлы, самоцветы ---------- */
+
+/** Предмет с заклинанием: consume, как у pf2e, не ждёт сотворения (карточка приходит позже), а окно Trick Magic Item — ждёт. */
+const mkItem = ({ category = "scroll", castable = true, trick = false, passes = true, system = {} } = {}) => {
+  const spell = Object.assign(mkSpell(system), { parentItem: { type: "consumable" } });
+  const log = { spent: 0, casts: 0 };
+  const item = { id: "it", type: "consumable", category, name: "Свиток", slug: "scroll", system: { spell: {}, traits: { value: [] } }, embeddedSpell: spell, actor };
+  // без сотворителя (Trick Magic Item) pf2e сотворение ждёт — карточка готова до возврата
+  const cast = () => wrapCast.call(entry, async (made) => { log.casts++; item.made = made; if (castable) setTimeout(emit, 15); else emit(); }, spell);
+  const consume = () => wrapConsume.call(item, async () => {
+    if (castable) cast();
+    else if (passes) await cast();
+    else return;
+    log.spent++;
+  });
+  actor.spellcasting = { canCastConsumable: () => castable, [Symbol.iterator]: function* () {} };
+  actor.itemTypes.feat = trick ? [{ slug: "trick-magic-item" }] : [];
+  actor.items = new Map([["it", item]]);
+  return { item, spell, log, consume: () => { ctx = null; canvas.regions._placementContext = null; return consume(); } };
+};
+const cleanItem = () => { delete actor.spellcasting; delete actor.items; delete actor.itemTypes.feat; };
+
+test("предмет с заклинанием: отмена не тратит; щелчок — одна трата, одно сотворение, карточка на регионе", async () => {
+  for (const category of ["scroll", "wand", "spell-gem"]) {
+    const a = mkItem({ category });
+    let p = a.consume();
+    assert.ok(ctx, "шаблон за курсором");
+    canvas.regions._cancelPlacement();
+    await p;
+    assert.deepEqual(a.log, { spent: 0, casts: 0 });
+    p = a.consume();
+    const r = await click();
+    await p;
+    assert.deepEqual([r.ok, r.upd, a.log], [true, [{ "flags.pf2e.messageId": "m1" }], { spent: 1, casts: 1 }], category);
+    assert.equal(hookCount(), 0);
+  }
+  cleanItem();
+});
+
+test("предмет: исчез, пока целились, — щелчок ничего не творит; с вариантами — окно до траты, творится выбранное", async () => {
+  const a = mkItem();
+  let p = a.consume();
+  actor.items.clear();
+  assert.equal((await click()).ok, false);
+  await p;
+  assert.deepEqual(a.log, { spent: 0, casts: 0 });
+  const dialogs = [], get = game.settings.get, api = foundry.applications;
+  game.settings.get = (mod, key) => (key === "mode.actions" ? "auto" : get(mod, key));
+  foundry.applications = { api: { DialogV2: class { constructor(o) { this.o = o; dialogs.push(this); } render() { return Promise.resolve(); } close() { return Promise.resolve(); } } } };
+  try {
+    const b = mkItem({ system: { area: null, time: { value: "1 to 3" }, overlays: { one: { sort: 1, system: { time: { value: "1" } } }, three: { sort: 3, system: { time: { value: "3" }, area: { type: "burst", value: 20 } } } } } });
+    const variants = {};
+    b.spell.loadVariant = ({ overlayIds }) => overlayIds && (variants[overlayIds[0]] ??= Object.assign(mkSpell({ area: b.spell.system.overlays[overlayIds[0]].system.area ?? null }), { original: b.spell, parentItem: b.spell.parentItem }));
+    p = b.consume();
+    await tick();
+    dialogs.at(-1).close();
+    await p;
+    assert.equal(b.log.spent, 0, "закрыли окно — предмет цел");
+    p = b.consume();
+    await tick();
+    await dialogs.at(-1).o.buttons[0].callback();
+    await p;
+    assert.deepEqual([b.log.spent, b.log.casts, b.item.made === variants.one], [1, 1, true]);
+    b.spell.toObject = () => "основа";
+    assert.equal(b.item.made.toObject(), "основа", "в карточку — заклинание со списком вариантов");
+    p = b.consume();
+    await tick();
+    await dialogs.at(-1).o.buttons[1].callback();
+    await tick();
+    assert.ok(ctx, "сначала место");
+    assert.equal(b.log.spent, 1);
+    assert.equal((await click()).ok, true);
+    await p;
+    assert.deepEqual([b.log.spent, b.log.casts, b.item.made === variants.three], [2, 2, true]);
+    actor.spellcasting.canCastConsumable = () => false;
+    actor.itemTypes.feat = [{ slug: "trick-magic-item" }];
+    const n = dialogs.length;
+    await b.consume();
+    assert.deepEqual([b.log.spent, dialogs.length], [3, n], "Trick Magic Item — без окна вариантов");
+  } finally { game.settings.get = get; foundry.applications = api; cleanItem(); }
+});
+
+test("Trick Magic Item: окно после выбора места; провал — региона нет; без черты и сотворителя прицеливания нет", async () => {
+  const ok = mkItem({ castable: false, trick: true });
+  let p = ok.consume();
+  assert.equal(ok.log.casts, 0, "до щелчка ничего");
+  assert.equal((await click()).ok, true);
+  await p;
+  const fail = mkItem({ castable: false, trick: true, passes: false });
+  p = fail.consume();
+  assert.equal((await click()).ok, false);
+  await p;
+  assert.deepEqual(fail.log, { spent: 0, casts: 0 });
+  const none = mkItem({ castable: false });
+  await none.consume();
+  assert.equal(ctx, null);
+  cleanItem();
+});
+
+test("предмет: Alt и свои запуски — без прицеливания; мимо consume (Toolbelt) — старый путь; запрет при щелчке — без траты", async () => {
+  const a = mkItem();
+  alt = true;
+  await a.consume();
+  alt = false;
+  await unchecked(actor, a.item, () => a.consume());
+  assert.equal(ctx, null);
+  assert.equal(a.log.spent, 2);
+  ctx = null;
+  await wrapCast.call(entry, async () => {}, a.spell);
+  assert.equal(ctx, null);
+  const b = mkItem();
+  const p = b.consume(), get = game.settings.get;
+  game.settings.get = () => "auto";
+  actor.canAct = false;
+  actor.hasCondition = (c) => c === "unconscious";
+  try {
+    assert.equal((await click()).ok, false);
+    await p;
+    assert.deepEqual(b.log, { spent: 0, casts: 0 });
+  } finally { game.settings.get = get; delete actor.canAct; actor.hasCondition = () => false; cleanItem(); }
+});
+
+test("inItem: запись с большей СЛ, как у castEmbeddedSpell; нет подходящей — без СЛ", () => {
+  const spell = { rank: 3, loadVariant: ({ entryId }) => ({ entryId }) };
+  const e = (id, dc, can = true) => ({ id, statistic: { dc: { value: dc } }, canCast: () => can });
+  const item = { embeddedSpell: spell };
+  assert.equal(whatif.inItem({ spellcasting: [e("a", 20), e("b", 25), e("c", 30, false)] }, item).spell.entryId, "b");
+  assert.deepEqual(whatif.inItem({ spellcasting: [] }, item), { entry: undefined, spell });
+  assert.equal(whatif.inItem({}, { embeddedSpell: null }), null);
 });
