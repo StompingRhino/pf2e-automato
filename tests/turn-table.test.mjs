@@ -6,7 +6,8 @@ globalThis.foundry = { data: { regionBehaviors: { RegionBehaviorType: class {} }
 globalThis.CONFIG = { PF2E: {}, ui: {} };
 globalThis.fromUuidSync = () => null;
 globalThis.game = { user: { id: "gm", isGM: true }, i18n: { lang: "ru", localize: (k) => k, format: (k) => k }, messages: { get: () => null, contents: [] }, settings: { get: () => false }, users: [], modules: { get: () => null }, combats: [] };
-const { tableModel, tasksOf, turnEnv } = await import("../scripts/turn-model.mjs");
+const { tableModel, tasksOf, turnEnv, stale } = await import("../scripts/turn-model.mjs");
+await import("../scripts/reactions.mjs"); await import("../scripts/events.mjs");   // виды подсказок reaction и eventHint
 
 const MOD = "pf2e-automato";
 const gm = game.user;
@@ -20,7 +21,7 @@ const env = (over = {}) => {
     groups: () => [], toolbelt: false, activeGM: true, tokenName: (k) => `tok-${k}`, isOwner: () => true, isActorOwner: () => true,
     isPc: (k) => k.startsWith("pc"), isActorPc: (u) => u === "Actor.pc", actorOf: (k) => `Actor.${k}`, sourceName: () => "Меллик", uuidName: () => null,
     statLabel: (s) => s, conditionLabel: (s) => s, online: () => true, combatStarted: (id) => id === "on", tokenDoc: (k) => ({ id: k, flags: {} }),
-    rollHeld: () => false, immune: () => false, checkDc: () => 15, castInfo: () => ({}), ...over
+    rollHeld: () => false, immune: () => false, checkDc: () => 15, castInfo: () => ({}), seesAttacker: () => true, ...over
   };
   return e;
 };
@@ -141,13 +142,14 @@ test("настоящие turnEnv: в сети — только активный 
   const actor = { testUserPermission: (u, level) => level === "OWNER" && u.owner };
   const was = { users: game.users, combats: game.combats, from: globalThis.fromUuidSync };
   globalThis.fromUuidSync = (u) => (u === "Actor.a" ? actor : null);
-  game.combats = new Map([["on", { started: true }], ["off", { started: false }]]);
+  game.combats = new Map([["on", { started: true, _stats: { createdTime: 5 }, flags: { [MOD]: { startedAt: 9 } } }], ["off", { started: false, _stats: { createdTime: 5 } }]]);
   const online = (user) => { game.users = [user]; return turnEnv().online("Actor.a"); };
   assert.equal(online({ isGM: false, active: true, owner: true }), true);
   assert.equal(online({ isGM: true, active: true, owner: true }), false);
   assert.equal(online({ isGM: false, active: false, owner: true }), false);
   assert.equal(online({ isGM: false, active: true, owner: false }), false);
   assert.deepEqual(["on", "off", "gone"].map((id) => turnEnv().combatStarted(id)), [true, false, false]);
+  assert.deepEqual(["on", "off", "gone"].map((id) => turnEnv().combatSince(id)), [9, 5, 0], "начало боя, а не его создание");
   Object.assign(game, { users: was.users, combats: was.combats });
   globalThis.fromUuidSync = was.from;
 });
@@ -170,6 +172,74 @@ test("порядок и значок: новейшая карточка свер
 
 test("задач игрока у ведущего нет", () => {
   assert.deepEqual(tasksOf(card(), gm, env()), []);
+});
+
+/* ---------- подсказки об ответных действиях ---------- */
+
+const hint = (flag, h = {}, over = {}) => ({
+  id: `h${++n}`, timestamp: 900, author: gm, whisper: ["gm", "p"], content: "data-af-reaction",
+  flags: { [MOD]: { ...(flag === "strike" && { builtin: "reactive-strike" }), [flag]: { actor: "Actor.a", actorName: "Амири", itemName: "Приём", targetName: "Орк", token: "Scene.s.Token.t", message: "dmg", state: "pending", ...h } } }, ...over
+});
+const shield = (raised = true) => ({ attributes: { shield: { raised, hardness: 5 } } });
+const withUsers = (users, fn) => { game.users = users; try { return fn(); } finally { game.users = []; } };
+const row = (m, over) => { const c = only(m, over); return c && [c.title, c.step.replace("turn.tab.gm.hint.", ""), c.badge]; };
+
+test("подсказки всех видов: игрок в сети — решает он, не в значке; не в сети или не адресат — решает ведущий", () => {
+  const damage = { id: "dmg", flags: {} };
+  for (const flag of ["reaction", "strike", "eventHint", "shieldBlock", "damaged", "failed"]) {
+    const solved = { reaction: { used: true } }[flag] ?? { state: "skipped" };
+    const mk = (h, over) => hint(flag, { item: "Item.x", before: 2, after: 1, bonus: 2, attackerName: "Орк", popup: "?", ...h }, over);
+    withUsers([player], () => {
+      assert.deepEqual(row([damage, mk()]), ["Приём", 'player{"name":"Амири"}', false], flag);
+      assert.deepEqual(row([damage, mk({}, { whisper: ["gm"] })]), ["Приём", 'yours{"name":"Амири"}', true], flag);
+      assert.equal(row([damage, mk(solved)]), null, flag);
+      assert.equal(row([damage, mk({}, { whisper: ["p"] })]), null, `${flag}: ведущий не адресат`);
+      assert.equal(row([damage, mk({}, { timestamp: 50 })]), null, `${flag}: до turnSince`);
+      assert.deepEqual(tasksOf(mk(), gm, env()), [], "задачи игрока у ведущего нет");
+    });
+    withUsers([{ ...player, active: false }], () => assert.equal(row([damage, mk()])[2], true, flag));
+  }
+});
+
+test("подсказка: имя — токена, у прикрытия — держателя щита", () => {
+  assert.equal(row(hint("strike"), { actorDoc: () => ({ token: { name: "Гоблин 2" } }) })[1], 'yours{"name":"Гоблин 2"}');
+  assert.equal(row(hint("shieldBlock", { guard: "Actor.g", guardName: "Кепи", itemName: undefined, choices: [{ name: "Щит" }] }), { actorDoc: (u) => (u === "Actor.g" ? shield() : null) })[1], 'yours{"name":"Кепи"}');
+});
+
+test("решать нечего: урон нанесён (наша метка или строка Toolbelt), щит опущен", () => {
+  const dmg = (flags) => ({ id: "dmg", flags }), up = { actorDoc: () => shield() };
+  const ours = { [MOD]: { shieldBlock: { done: { t: true } } } }, toolbelt = { "pf2e-toolbelt": { targetHelper: { applied: { t: { 0: true } } } } };
+  for (const flag of ["shieldBlock", "damaged"]) {
+    assert.ok(row([dmg({}), hint(flag)], up), flag);
+    for (const f of [ours, toolbelt]) assert.equal(row([dmg(f), hint(flag)], up), null, flag);
+  }
+  assert.equal(row([dmg({}), hint("shieldBlock")], { actorDoc: () => shield(false) }), null);
+  assert.ok(row([dmg({}), hint("damaged")], { actorDoc: () => shield(false) }), "не Блок: щит ни при чём");
+});
+
+test("начало боя не возвращает подсказку старше него; свежая остаётся", () => {
+  const old = hint("damaged"), fight = (since) => ({ actorDoc: () => ({}), pos: () => ({ combat: "on" }), combatSince: () => since });
+  assert.ok(row(old, { pos: () => null }));
+  stale.add(old.id);   // была в логе до перезагрузки
+  assert.equal(row(old, { pos: () => null }), null);
+  assert.equal(row(old, fight(950)), null);
+  assert.ok(row(old, fight(800)), "создана уже в бою");
+  assert.ok(row(hint("damaged"), fight(950)), "свежая, бой начался сразу после неё");
+});
+
+test("порядок: ждущая игрока — после карточек, ждущая ведущего — по новизне; повторы Удара сворачиваются", () => {
+  const c = card({ at: 200 }), his = hint("damaged"), mine = hint("damaged", {}, { whisper: ["gm"], timestamp: 300 });
+  withUsers([player], () => {
+    const m = model([c, his, mine]);
+    assert.deepEqual([m.now.id, m.later.map((x) => x.id), m.badge], [mine.id, [c.id, his.id], [mine.id]]);
+    assert.equal(model([c, his, mine], {}, his.id).now.id, his.id);
+  });
+  const a = hint("strike", {}, { timestamp: 400 }), b = hint("strike", {}, { timestamp: 500 }), other = hint("strike", { actor: "Actor.b" }, { timestamp: 450 });
+  const m = model([a, b, other]);
+  assert.deepEqual([m.now.id, m.later.map((x) => x.id), m.badge], [b.id, [other.id], [b.id, other.id]]);
+  b.flags[MOD].strike.state = "skipped";
+  assert.deepEqual(model([a, b, other]).badge, [other.id], "пропущена последняя — прежние не всплывают");
+  assert.equal(model([hint("damaged"), hint("damaged")]).badge.length, 2, "разные решения не сворачиваются");
 });
 
 test("замер: 60 карточек", (t) => {

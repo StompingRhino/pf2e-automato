@@ -12,7 +12,7 @@ import { buildViewModel, defaultEnv, stepText, shownSteps, condText, effectName 
 import { textOfMods } from "./inline-effect.mjs";
 import { useRank, opposed, optionsOf } from "./apply.mjs";
 import { stageDelta } from "./affliction.mjs";
-import { hintIn, reactionWindowText, choicesOf, seenName, masked, esc } from "./reaction-hint.mjs";
+import { hintIn, reactionWindowText, choicesOf, seenName, masked, esc, skipDecides } from "./reaction-hint.mjs";
 import { isCounterGate, isHeld, isCancelled } from "./hold.mjs";
 import { cantAct, inOwnTurn, promptOf, superseded } from "./turn-prompts.mjs";
 import { retchPossible } from "./turn-conditions.mjs";
@@ -24,6 +24,7 @@ import { floorOf } from "./condition-hold.mjs";
 import { challengeSteps, resolveFormula } from "./rules.mjs";
 import { damageMultiplier } from "./saves.mjs";
 import { planBasicDamage, pickRows, linkOf } from "./builtin/basic-damage.mjs";
+import { alreadyApplied, raisedShield } from "./builtin/shield-block.mjs";
 import { derivedSelfOnly } from "./rules.mjs";
 
 const docOf = (uuid) => { try { return uuid ? fromUuidSync(uuid) : null; } catch { return null; } };
@@ -35,6 +36,7 @@ export const turnEnv = () => Object.assign(Object.create(defaultEnv()), {
   turnSince: S.get("turnSince"),
   hasCombat: (id) => !!game.combats?.get(id),
   combatStarted: (id) => !!game.combats?.get(id)?.started,
+  combatSince: (id) => { const c = game.combats?.get(id); return c?.flags?.[MOD]?.startedAt ?? c?._stats?.createdTime ?? 0; },   // начат до этой версии — по созданию
   // есть ли в сети игрок-владелец актёра
   online: (uuid) => { const d = docOf(uuid), a = d?.actor ?? d; return !!a && game.users.some((u) => !u.isGM && u.active && a.testUserPermission(u, "OWNER")); },
   currentCombat: () => game.combat?.id ?? null,
@@ -341,17 +343,26 @@ function hintView(x, message, user, env, text) {
 
 /** Вне боя хода нет, и подсказка не гаснет сама: как карточки и атаки вне боя — не переживает перезагрузку и следующее своё действие. */
 function momentPassed(message, uuid, env) {
-  if (env.pos?.(env.actorDoc?.(uuid))?.combat) return false;
+  const combat = env.pos?.(env.actorDoc?.(uuid))?.combat;
+  if (combat && (message.timestamp ?? 0) >= (env.combatSince?.(combat) ?? 0)) return false;   // подсказку старше боя начало боя не возвращает
   if (stale.has(message.id)) return true;
   const feed = env.feed?.() ?? [], i = feed.findIndex((m) => m.id === message.id);
   return i >= 0 && feed.slice(i + 1).some((m) => attacker(m) === uuid && (isAttack(m) || isStepCard(m)));
+}
+
+/** Решать уже нечего, хотя подсказка ждёт: урон по цели нанесён (в т. ч. строкой Toolbelt) или щит для Блока опущен. Кнопка на карточке ответит отказом. */
+function moot({ flag, h, actor }, env) {
+  if (flag !== "shieldBlock" && flag !== "damaged") return false;
+  if (alreadyApplied(env.message?.(h.message), String(h.token).split(".").pop())) return true;
+  const holder = flag === "shieldBlock" && env.actorDoc?.(actor);
+  return !!holder && !raisedShield(holder.attributes?.shield);
 }
 
 function hintTask(message, user, env) {
   const x = hintIn(message);
   if (x?.state !== "pending" || !String(message.content ?? "").includes("data-af-reaction")) return [];
   if ((message.timestamp ?? 0) < env.turnSince || !env.isActorOwner(x.actor, user)) return [];
-  if (momentPassed(message, x.actor, env)) return [];
+  if (momentPassed(message, x.actor, env) || moot(x, env)) return [];
   if (!x.spec.notAction?.(x.h) && cantAct(env.actorDoc?.(x.actor))) return [];   // кнопка на карточке предупредит и пропустит по Alt
   const text = reactionWindowText(message, user, env);
   if (text == null) return [];
@@ -910,16 +921,38 @@ function tableCard(message, user, env) {
   };
 }
 
-/** Вкладка ведущего -> { now (новейшая карточка с долгом или поднятая из «Ещё»), later, badge (id карточек, ждущих ведущего) }. */
+/** Подсказка об ответном действии — запись той же таблицы. Решает игрок, если она пришла ему и он в сети; иначе ведущий. */
+function tableHint(message, user, env) {
+  const [x] = hintTask(message, user, env);
+  if (!x) return null;
+  const badge = skipDecides(message, user), name = env.actorDoc?.(x.actorUuid)?.token?.name ?? x.actorName;
+  return {
+    id: message.id, messageId: message.id, at: x.at, title: x.title, step: env.t(`turn.tab.gm.hint.${badge ? "yours" : "player"}`, { name }), badge, rows: [], hint: true
+  };
+}
+
+/** Удар ответным действием у NPC не считают: каждый шаг мимо него — новая подсказка, прежние не гаснут. Живая — только последняя, и решённая тоже. */
+function strikeKey(message) {
+  const x = hintIn(message);
+  return x?.flag === "strike" ? `${x.actor}|${x.h.itemName}` : null;
+}
+
+/**
+ * Вкладка ведущего -> { now (новейшая запись или поднятая из «Ещё»), later, badge (id записей, ждущих ведущего) }.
+ * Подсказки, ждущие игрока, — после всех: нерешённая не должна закрывать то, что ждёт ведущего.
+ */
 export function tableModel(messages, user, env = null, picked = null) {
   env ??= turnEnv();
-  const cards = [];
+  let cards = [];
+  const strikes = new Map();   // ключ -> id последней подсказки
   for (const m of messages) {
-    try { const c = tableCard(m, user, env); if (c) cards.push(c); }
+    try { const c = tableCard(m, user, env) ?? tableHint(m, user, env), key = strikeKey(m); if (key) strikes.set(key, m.id); if (c) cards.push({ ...c, key }); }
     catch (e) { console.error(`${MOD} | turn table`, e); }
   }
+  const last = (c) => !!c.hint && !c.badge;
+  cards.sort((a, b) => last(a) - last(b) || b.at - a.at);
+  cards = cards.filter((c) => !c.key || strikes.get(c.key) === c.id);
   const badge = cards.filter((c) => c.badge).map((c) => c.id);
-  cards.sort((a, b) => b.at - a.at);
   const [now = null] = cards.splice(Math.max(0, cards.findIndex((c) => c.id === picked)), 1);
   return { now, later: cards, badge };
 }

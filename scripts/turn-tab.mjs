@@ -361,6 +361,8 @@ export function init(deps) {
   };
   for (const h of ["createChatMessage", "updateChatMessage", "deleteChatMessage"]) Hooks.on(h, held);
   Hooks.on("renderSidebar", () => { badge(); toggleOn(); });
+  // время начала боя — в то же обновление, что его начинает: бой могли создать задолго до этого
+  Hooks.on("combatStart", (_combat, data) => { data[`flags.${MOD}.startedAt`] = Date.now(); });
   for (const h of ["changeSidebarTab", "collapseSidebar", "renderTurnTab", "closeTurnTab"]) Hooks.on(h, () => setTimeout(toggleOn));   // после смены состояния
 }
 
@@ -389,7 +391,8 @@ export function ready() {
   const refresh = foundry.utils.debounce(() => ui[TAB]?.render(), 100);
   if (game.user.isGM) {
     // вкладка ведущего только читает: любое изменение карточек, боя, игроков и настроек модуля — перерисовать
-    for (const h of ["createChatMessage", "updateChatMessage", "deleteChatMessage", "updateCombat", "deleteCombat", "userConnected", "updateActor", "createItem", "deleteItem", "createToken", "deleteToken"]) Hooks.on(h, refresh);
+    for (const h of ["createChatMessage", "updateChatMessage", "deleteChatMessage", "updateCombat", "deleteCombat", "userConnected", "updateActor", "createItem", "updateItem", "deleteItem", "createToken", "deleteToken",
+      "createCombatant", "updateCombatant", "deleteCombatant"]) Hooks.on(h, refresh);
     Hooks.on("updateSetting", (s) => { if (s.key?.startsWith(`${MOD}.`)) refresh(); });
     ui[TAB]?.render();
     return;
@@ -405,6 +408,8 @@ export function ready() {
   // необязательные действия и ответные: состояние меняют предметы актёра (состояния, якорь), ОЗ и ход
   for (const h of ["createItem", "updateItem", "deleteItem"]) Hooks.on(h, (item) => { if (item.actor?.uuid) { rerenderPrompts(item.actor.uuid); refresh(); } });
   Hooks.on("updateActor", (a) => rerenderPrompts(a.uuid));
+  // урон отметили нанесённым: подсказка по нему уже не задача, а её держатель может быть не тем, кто получил урон
+  Hooks.on("updateChatMessage", (m) => { if (m.flags?.pf2e?.context?.type === "damage-roll") rerenderPrompts(); });
   const strikes = (m) => { if (["attack-roll", "damage-roll"].includes(m.flags?.pf2e?.context?.type)) rerenderStrikes(m.actor?.uuid); };
   for (const h of ["createChatMessage", "updateChatMessage", "deleteChatMessage"]) Hooks.on(h, strikes);
   // следующее действие гасит манёвр после Удара, карточка «Вспыльчивости» меняет её задачу
