@@ -3,7 +3,7 @@ import { L, MOD } from "./util.mjs";
 import * as checkHook from "./builtin/check-hook.mjs";
 import { farFor } from "./builtin/melee-reach.mjs";
 import { farFrom, itemRange } from "./range.mjs";
-import { actionRef, blastRef, loadMacros, macroRef, textRef } from "./whatif-checks.mjs";
+import { actionRef, blastRef, loadMacros, macroRef, noteWorkbench, textRef, workbenchRef } from "./whatif-checks.mjs";
 import { canAim, chance, flatOf, inItem, layer, levelOf, markOf, modeFor, onUseOf, prober, unseenBy } from "./whatif.mjs";
 import { CARD_STEPS } from "./turn-model.mjs";
 import { EXTERNAL } from "./compat.mjs";
@@ -82,6 +82,8 @@ export function sourceOf(el) {
       return main?.altUsages?.length && is && !main.item[is] ? main.altUsages.find((s) => s.item[is]) : main;   // выбор как у TAH
     });
   }
+  const wb = el?.closest?.(`#${EXTERNAL.workbenchActions} button[data-action]`);
+  if (wb) return workbenchRef(wb);
   const card = cardSource(el);
   if (card) return card;
   const row = el?.closest?.("[data-strike][data-action-index], li[data-item-id][data-entry-id][data-cast-rank], li[data-element][data-damage-type], li[data-item-id]");
@@ -204,6 +206,7 @@ export async function install() {
   document.addEventListener("pointerdown", () => { muted = now?.key ?? muted; leave(); }, true);
   document.documentElement.addEventListener("pointerleave", () => enter(null));
   Hooks.on("canvasTearDown", leave);
+  Hooks.on("renderApplicationV2", noteWorkbench);
   loadMacros();
   ({ casterOptions } = await import("./use.mjs"));
   ({ maneuversOf } = await import("./builtin/maneuver.mjs"));

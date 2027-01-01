@@ -454,9 +454,26 @@ test("источник: взрыв (TAH и кнопки листа) и стро�
   const li = node("li", { data: { element: "air", damageType: "slashing", itemId: "i" } }, app);
   assert.equal(sourceOf(node("button", { data: { action: "roll-attack", melee: "true", mapIncreases: "1" } }, li)).key, "A.hero|blast|air|slashing|true|1");
   assert.equal(sourceOf(node("h4", {}, li)), null);
-  assert.equal(sourceOf(node("h4", {}, node("li", { data: { itemId: "g" } }, app))).key, "A.hero|action|grapple|");
+  assert.equal(sourceOf(node("h4", {}, node("li", { data: { itemId: "g" } }, app))).key, "A.hero|action|grapple||0|");
   assert.equal(sourceOf(node("h4", {}, node("li", { data: { itemId: "x" } }, app))), null);
   delete game.pf2e.actions;
+});
+
+test("источник: кнопка окна Basic Action Macros — через открытое окно; «Отмена» и то же вне окна — ничего", async () => {
+  const { noteWorkbench } = await import("../scripts/whatif-checks.mjs"), id = "xdy-pf2e-workbench-BAM-app", { controlled } = canvas.tokens, { type, name } = hero.actor;
+  const grapple = { slug: "grapple", difficultyClass: "fortitude", statistic: "athletics" };
+  game.pf2e.actions = new Map([["grapple", grapple]]);
+  Object.assign(hero.actor, { type: "character", name: "Искрик" });
+  const win = { id, title: "Действия (Искрик)", _prepareContext: async () => ({ encounter: [{ idx: 0, action: { action: grapple } }] }) };
+  foundry.applications = { instances: new Map([[id, win]]) };
+  canvas.tokens.controlled = [{ actor: hero.actor }];
+  await noteWorkbench(win);
+  const button = (data, root) => node("i", {}, node("button", { data }, node("div", { id: root })));
+  assert.equal(hover.sourceOf(button({ action: "0", map: "-5" }, id)).key, "A.hero|action|grapple||1|");
+  assert.equal(hover.sourceOf(button({ action: "cancel" }, id)), null);
+  assert.equal(hover.sourceOf(button({ action: "0", map: "-5" }, "other")), null);
+  delete game.pf2e.actions; delete foundry.applications;
+  Object.assign(hero.actor, { type, name }); canvas.tokens.controlled = controlled;
 });
 
 test("свиток и жезл: строка инвентаря и кнопка TAH; без записи-сотворителя и у прочих предметов — ничего", () => {

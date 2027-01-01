@@ -12,6 +12,7 @@ const actions = new Map(), mkAction = (slug, difficultyClass, more = {}) => acti
   use: async (o) => { uses.push({ slug, ...o }); return (await game.pf2e.Check.roll({ totalModifier: 9 }, { options: new Set(o.rollOptions), dc: { value: 19 } })) == null ? [] : [{}]; }
 });
 mkAction("grapple", "fortitude"); mkAction("demoralize", "will", { statistic: "intimidation" });
+mkAction("make-an-impression", "will", { statistic: "diplomacy" });
 mkAction("escape", "athletics"); mkAction("climb", undefined); mkAction("aid", { value: 15 });
 mkAction("create-a-diversion", "perception", { variants: new Map([["trick", 1], ["gesture", 1]]) });
 
@@ -41,7 +42,7 @@ globalThis.canvas = { ready: true, scene: {}, grid: { isSquare: true }, tokens: 
 
 const checkHook = await import("../scripts/builtin/check-hook.mjs");
 checkHook.install();
-const { actionRef, blastRef, parseMacro, textCheck, textRef } = await import("../scripts/whatif-checks.mjs");
+const { actionRef, blastRef, noteWorkbench, parseMacro, textCheck, textRef, workbenchRef } = await import("../scripts/whatif-checks.mjs");
 
 const mkDoc = (actor, dist, size = "med") => ({ name: "враг", actor: { size, ...actor }, object: { dist, scene: canvas.scene } });
 const mkActor = (hands = 1) => {
@@ -120,4 +121,39 @@ test("проверка из описания (Грязный приём): нав
   assert.deepEqual([calls.length, calls[0].createMessage, calls[0].target === foe, calls[0].dc.slug], [1, false, true, "reflex"]);
   for (const o of ["item:trait:attack", "action:dirty-trick", "self:action:cost:1", "self:action:trait:attack", "target:action:slug:dirty-trick"]) assert.ok(calls[0].extraRollOptions.includes(o), o);
   assert.equal(textRef(actor, { ...item, _source: {} }), null);
+});
+
+test("окно Basic Action Macros: действие по номеру, штраф с кнопки — в бросок и в подпись; свой навык кнопки; варианты, обёртка и чужое", async () => {
+  const actor = { ...mkActor(), type: "character", name: "Искрик", isOwner: true }, diversion = actions.get("create-a-diversion");
+  const trick = { slug: "trick" }, was = diversion.variants;
+  diversion.variants = new Map([["trick", trick]]);
+  const enc = [actions.get("grapple"), { slug: "xdy-do_not_import-demoralize" }, actions.get("escape"), trick, undefined, () => {}].map((action, idx) => ({ idx, action: { action } }));
+  enc.push({ idx: 6, action: { action: actions.get("make-an-impression") } }, { idx: 7, action: { action: actions.get("make-an-impression"), options: { statistic: "performance" } } });
+  const app = { id: "xdy-pf2e-workbench-BAM-app", title: "Действия (Искрик)", _prepareContext: async () => ({ encounter: enc, exploration: [], downtime: [] }) };
+  const btn = (action, map) => ({ dataset: { action: String(action), ...(map != null && { map: String(map) }) } });
+  canvas.tokens.controlled = [{ actor }];
+  await noteWorkbench(app);
+  canvas.tokens.controlled = [];   // окно помнит, для кого открыто
+  await noteWorkbench(app);
+  for (const [map, sent, shown] of [[0, undefined, 0], [-5, 1, -5], [-10, 2, -10], [-4, 0.8, -4], [-8, 1.6, -8]]) {
+    uses.length = 0;
+    const found = await workbenchRef(btn(0, map), app).own.odds(mkDoc({}, 5), "exact");
+    assert.deepEqual([uses[0].multipleAttackPenalty, found.penalty, found.check], [sent, shown, true], String(map));
+  }
+  const [plain, perform] = [6, 7].map((n) => workbenchRef(btn(n), app));
+  assert.notEqual(plain.key, perform.key, "переход с кнопки на кнопку обновляет полосу");
+  for (const [ref, stat] of [[plain, undefined], [perform, "performance"]]) { uses.length = 0; await ref.own.odds(mkDoc({}, 5), "exact"); assert.equal(uses[0].statistic, stat); }
+  actor.getStatistic = (s) => (s === "performance" ? null : {});
+  assert.deepEqual([plain.own.ready(), perform.own.ready()], [true, false]);
+  assert.match(workbenchRef(btn(3), app).key, /\|create-a-diversion\|trick\|/);
+  for (const n of [1, 2, 4, 5, "cancel"]) assert.equal(workbenchRef(btn(n), app), null, String(n));
+  assert.equal(workbenchRef(btn(0), {}), null);
+  actor.isOwner = false;
+  assert.equal(workbenchRef(btn(0), app), null);
+  actor.isOwner = true;
+  canvas.tokens.controlled = [{ actor }];
+  const other = { ...app, title: "Действия (Марена)" }, broken = { ...app, _prepareContext: async () => { throw new Error("другая версия"); } }, { warn } = console;
+  console.warn = () => {};
+  try { for (const w of [other, broken]) { await noteWorkbench(w); assert.equal(workbenchRef(btn(0), w), null, w.title); } } finally { console.warn = warn; canvas.tokens.controlled = []; }
+  diversion.variants = was;
 });

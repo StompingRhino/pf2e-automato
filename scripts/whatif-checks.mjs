@@ -1,6 +1,7 @@
 // «А что, если?» при наведении: Стихийный взрыв и действия с проверкой против СЛ цели (Захват, Финт, Деморализация и т. п.).
 // Источник для whatif-hover: { actor, key, own: { targets, aimed — нужна чистая проверка по скрытой цели, ready(), far(doc), odds(doc, mode) } }.
 import { MOD } from "./util.mjs";
+import { EXTERNAL } from "./compat.mjs";
 import { farFor } from "./builtin/melee-reach.mjs";
 import { violationFor } from "./builtin/maneuver-gate.mjs";
 import { farFrom } from "./range.mjs";
@@ -67,22 +68,24 @@ export function blastRef(actor, element, damageType, melee, n) {
 /**
  * Группа — всё из game.pf2e.actions, где СЛ берётся у цели (difficultyClass — имя защиты или навыка).
  * escape: СЛ того, кто держит, а чей это захват, по наведению не узнать; у модуля свой сценарий (escape.mjs).
+ * map — multipleAttackPenalty действия pf2e, как его передаст кнопка: 1 и 2 — вторая и третья атака, 0.8 и 1.6 — то же быстрым.
+ * statistic — навык кнопки, если он не обычный для действия («Произвести впечатление» Выступлением).
  */
-export function actionRef(actor, slug, variant) {
+export function actionRef(actor, slug, variant, map = 0, statistic = undefined) {
   const action = game.pf2e?.actions?.get?.(slug);
   if (!action || slug === "escape" || typeof action.difficultyClass !== "string" || typeof action.statistic !== "string") return null;
   if (variant ? !action.variants?.has(variant) : action.variants?.size > 1) return null;   // pf2e без варианта не бросит
   const broken = (doc) => violationFor(slug, actor, firstToken(actor), doc);
-  async function roll(doc, mode, statistic) {
-    const found = await chance(async (mark) => (await action.use({ actors: [actor], target: doc.object, variant, statistic, rollOptions: [mark], message: { create: false } }))?.length || null, mode);
-    return found && { ...found, check: true };
+  async function roll(doc, mode, stat = statistic) {
+    const found = await chance(async (mark) => (await action.use({ actors: [actor], target: doc.object, variant, statistic: stat, rollOptions: [mark], ...(map && { multipleAttackPenalty: map }), message: { create: false } }))?.length || null, mode);
+    return found && { ...found, check: true, penalty: Math.round(Math.min(2, map) * -5) || 0 };
   }
   return {
-    actor, key: `${actor.uuid}|action|${slug}|${variant ?? ""}`,
+    actor, key: `${actor.uuid}|action|${slug}|${variant ?? ""}|${map}|${statistic ?? ""}`,
     own: {
       aimed: !!action.traits?.includes("attack") || ["demoralize", "feint"].includes(slug),   // остальные (Обмануть, Спрятаться, Красться) в существо не нацелены
       targets: ["creature"],   // pf2e целью действия берёт только существо
-      ready: () => !!actor.getStatistic?.(action.statistic),   // без навыка use() показал бы ошибку
+      ready: () => !!actor.getStatistic?.(statistic ?? action.statistic),   // без навыка use() показал бы ошибку
       far: (doc) => { const v = broken(doc); return v?.key === "reach" || v?.key === "range30" ? { d: Math.round(v.d), r: v.r } : null; },
       async odds(doc, mode) {
         if (!doc.object || broken(doc)) return null;   // требования не выполнены — броска не будет
@@ -151,3 +154,32 @@ export async function loadMacros() {
 }
 
 export const macroRef = (actor, id) => (macros.has(id) ? actionRef(actor, ...macros.get(id)) : null);
+
+/* ---------- окно Basic Action Macros (PF2e Workbench) ---------- */
+
+const windows = new WeakMap();   // окно -> { actor, actions: номер кнопки -> { action, options } }
+
+/** Кто действует, окно не сообщает: как и оно само, берём выделенный токен, иначе своего персонажа — в момент открытия. */
+export async function noteWorkbench(app) {
+  if (app?.id !== EXTERNAL.workbenchActions || windows.has(app)) return;
+  const actor = [...canvas.tokens.controlled.map((t) => t.actor), game.user.character].find((a) => ["character", "npc", "familiar"].includes(a?.type));
+  if (!actor || !String(app.title).includes(actor.name)) return;
+  const actions = new Map();
+  windows.set(app, { actor, actions });
+  try {
+    const c = await app._prepareContext({});
+    for (const x of [c.encounter, c.exploration, c.downtime].flat()) if (x) actions.set(x.idx, x.action);
+  } catch (e) { console.warn(`${MOD} | whatif workbench`, e); }
+}
+
+/**
+ * Кнопка этого окна: data-action — номер действия, data-map — штраф («-4»); в бросок он уходит делённым на -5.
+ * «Деморализация» здесь — макрос Workbench: навык, язык и бонусы выбирают в его диалоге уже после нажатия. Не угадываем — молчит.
+ */
+export function workbenchRef(button, app = foundry.applications.instances.get(EXTERNAL.workbenchActions)) {
+  const { actor, actions } = windows.get(app) ?? {}, { action, options } = actions?.get(Number(button.dataset.action)) ?? {};
+  if (!actor?.isOwner || !action?.slug) return null;
+  const map = -Number(button.dataset.map ?? 0) / 5 || 0;
+  const parent = [...game.pf2e.actions.values()].find((a) => a.variants?.size && [...a.variants.values()].includes(action));
+  return actionRef(actor, parent?.slug ?? action.slug, parent && action.slug, map, options?.statistic);
+}

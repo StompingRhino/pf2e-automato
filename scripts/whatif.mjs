@@ -144,7 +144,7 @@ function plate(text, x, y, red) {
 function oddsPlate(v) {
   const name = (d) => game.i18n.localize(`PF2E.Check.Result.Degree.${v.attack ? "Attack" : "Check"}.${DEGREES[d]}`);
   const [a, b] = v.words.map(name);
-  const who = textOf(v.check ? L("whatif.check") : !v.attack ? L("whatif.save") : v.penalty ? L("whatif.attackMap", { n: v.penalty }) : L("whatif.attack"), 11, MUTED, "400");
+  const who = textOf(v.check ? L(v.penalty ? "whatif.checkMap" : "whatif.check", { n: v.penalty }) : !v.attack ? L("whatif.save") : v.penalty ? L("whatif.attackMap", { n: v.penalty }) : L("whatif.attack"), 11, MUTED, "400");
   const main = textOf(b ? L("whatif.either", { a, b: b.toLocaleLowerCase() }) : L("whatif.likely", { a: a.toLocaleLowerCase() }), 13, INK);
   const nums = (v.percents ?? []).map((n, d) => n && textOf(n, 12, DEGREE_COLORS[d])).filter(Boolean);
   const ends = v.percents ? [] : (v.attack ? ["whatif.critMiss", "whatif.critHit"] : ["turn.tab.deg.criticalFailure", "turn.tab.deg.criticalSuccess"]).map((d) => textOf(L(d), 10, MUTED, "400"));   // без чисел полосу поясняют её концы

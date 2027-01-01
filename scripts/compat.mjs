@@ -110,6 +110,7 @@ export const EXTERNAL = {
   verified: { pf2e: "8.7", "pf2e-toolbelt": "3.61", "xdy-pf2e-workbench": "7.7", "pf2e-auto-action-tracker": "0.19", "fa-nexus": "0.6" },
   // FA Nexus (nexus-tokens.mjs): настройка папки скачанных токенов (scripts/settings.js) и её значение по умолчанию
   nexus: { dirSetting: "cloudDownloadDirTokens", dirDefault: "fa-nexus-tokens" },
+  workbenchActions: "xdy-pf2e-workbench-BAM-app",   // id окна Basic Action Macros: кнопки button[data-action=<номер>][data-map] (whatif-checks.mjs)
   selectors: {
     spellDamage: "button[data-action='spell-damage']",
     spellTemplate: "button[data-action='spell-template']",
@@ -156,7 +157,7 @@ export function externalProblems(ext, versions, templates = {}) {
 
 function externalPointsOf(ext, id) {
   const sel = id === "pf2e" ? Object.values(ext.selectors) : [];
-  const fl = id === "pf2e-toolbelt" ? [ext.flags.tbSkip, "flags.pf2e-toolbelt.targetHelper.applied.*", ".pf2e-toolbelt-target-buttons/-targetRows (styles/chat.css)"] : id === "xdy-pf2e-workbench" ? [`flags.${ext.flags.wbNoAutoDamage.scope}.${ext.flags.wbNoAutoDamage.key}`] : [];
+  const fl = id === "pf2e-toolbelt" ? [ext.flags.tbSkip, "flags.pf2e-toolbelt.targetHelper.applied.*", ".pf2e-toolbelt-target-buttons/-targetRows (styles/chat.css)"] : id === "xdy-pf2e-workbench" ? [`flags.${ext.flags.wbNoAutoDamage.scope}.${ext.flags.wbNoAutoDamage.key}`, `#${ext.workbenchActions}`] : [];
   return [...sel, ...fl].join(", ");
 }
 
