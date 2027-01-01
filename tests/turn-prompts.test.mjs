@@ -203,6 +203,27 @@ function card() {
   return { root, box };
 }
 
+test("whisperDC: СЛ скрыты — два шёпота, twin только у копии игроков; СЛ видны — один без twin", async () => {
+  const { whisperDC } = await import("../scripts/builtin/lib.mjs"), create = ChatMessage.create, was = game.pf2e.settings, sent = [];
+  ChatMessage.create = async (d) => { sent.push([d.whisper.join(), d.flags[MOD].twin ?? false]); return d; };
+  try {
+    for (const dcs of [false, true]) { game.pf2e.settings = { metagame: { dcs } }; await whisperDC({ uuid: "A.x", testUserPermission: (u) => u === me }, "turn.sickened", {}, 18, "retch", {}, ""); }
+    assert.deepEqual(sent, [["gm", false], ["p", true], ["gm,p", false]]);
+  } finally { ChatMessage.create = create; game.pf2e.settings = was; }
+});
+
+test("копия шёпота для игроков (СЛ скрыты): у ведущего без кнопок, у игрока — во вкладке", () => {
+  const a = setup(); sick(a);
+  const own = retchMsg(a, { whisper: ["gm"] }), m = retchMsg(a, { whisper: ["p"] });
+  m.flags[MOD].twin = true;
+  const seen = (user, e, m_ = m) => { game.user = user; const c = card(); let gone = false; c.box.remove = () => { gone = true; }; onRender(m_, c.root, e); return [gone, c.box.moved]; };
+  try {
+    assert.deepEqual(seen(gm, gmEnv({ online: () => false })), [true, false]);
+    assert.equal(seen(gm, gmEnv({ online: () => false }), own)[0], false);   // на своей карточке кнопки ведущего остаются
+    assert.deepEqual(seen(me, env()), [false, true]);
+  } finally { game.user = me; }
+});
+
 test("рендер: старый скрыт у игрока и ведущего; новейший у игрока — во вкладке, у ведущего при игроке в сети без изменений; вне хода кнопки на месте", () => {
   const a = setup(); sick(a);
   const old = retchMsg(a), fresh = retchMsg(a);

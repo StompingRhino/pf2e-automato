@@ -79,12 +79,12 @@ export function whisper(actor, text, tag, extra = {}, buttons = "", only = null)
   return ChatMessage.create({ content, whisper: [...ids], speaker: ChatMessage.getSpeaker?.({ actor }), flags: { [MOD]: { builtin: tag, ...extra } } });
 }
 
-/** Шёпот с СЛ: метаигра pf2e (metagame.dcs) выключена — ведущему текст `key` с СЛ, владельцам `key + "Hidden"` без неё (отдельные сообщения: шёпот общий, текст не скрыть). */
+/** Шёпот с СЛ: метаигра pf2e (metagame.dcs) выключена — ведущему текст `key` с СЛ, владельцам `key + "Hidden"` без неё (отдельные сообщения: шёпот общий, текст не скрыть). twin — копия: её видит и ведущий-автор, но кнопки у него только на своей (turn-tab.onRender). */
 export async function whisperDC(actor, key, vars, dc, tag, extra, buttons) {
   const text = (d) => L(key, { ...vars, dc: d ?? "?" });
   if (dc == null || game.pf2e?.settings?.metagame?.dcs) return whisper(actor, text(dc), tag, extra, buttons);
   await whisper(actor, text(dc), tag, extra, buttons, "gm");
-  await whisper(actor, L(`${key}Hidden`, vars), tag, extra, buttons, "players");
+  await whisper(actor, L(`${key}Hidden`, vars), tag, { ...extra, twin: true }, buttons, "players");
 }
 
 /** Токен-документ из токена канваса или документа. */

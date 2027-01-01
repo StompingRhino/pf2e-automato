@@ -259,6 +259,8 @@ export function movedLink() {
 export function onRender(message, html, env = null) {
   const root = html instanceof HTMLElement ? html : html?.[0];
   if (!root || !game.user) return;
+  // копия шёпота для игроков (whisperDC): у ведущего своя карточка с теми же кнопками — иначе два броска
+  if (game.user.isGM && message.flags?.[MOD]?.twin) return void root.querySelector(".paf-card-actions")?.remove();
   // прежний шёпот того же действия и напоминание о кончившемся Поддержании: кнопок нет (у всех, и у ведущего)
   if (promptOf(message) && (superseded(message, game.user, game.messages.contents) || sustainEnded(message, env ?? turnEnv()))) {
     const buttons = [...root.querySelectorAll(".paf-card-actions button")];
