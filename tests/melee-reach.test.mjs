@@ -36,3 +36,12 @@ test("outOfReach: строго дальше досягаемости; NaN/нет
   assert.equal(outOfReach(NaN, 5), null);
   assert.equal(outOfReach(10, undefined), null);
 });
+
+test("farFor: опасность досягаемостью не ограничена (getReach pf2e — всегда 0), существо с 0 футов — ограничено", async () => {
+  const { farFor } = await import("../scripts/builtin/melee-reach.mjs"), before = globalThis.canvas, scene = {};
+  globalThis.canvas = { grid: { isSquare: true }, scene };
+  const src = { scene, distanceTo: () => 5 }, tgt = { scene, name: "цель" }, being = (type) => ({ isOfType: (t) => t === type, getReach: () => 0 });
+  assert.equal(farFor(being("hazard"), {}, src, tgt), null);
+  assert.deepEqual(farFor(being("npc"), {}, src, tgt), { d: 5, r: 0, name: "цель" });
+  globalThis.canvas = before;
+});

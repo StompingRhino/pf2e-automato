@@ -26,6 +26,7 @@ export function pickSource(ctxToken, controlled, actorId) {
 /** {d, r, name} — Удар item актёра actor с токена src по токену tgt вне досягаемости; иначе null. */
 export function farFor(actor, item, src, tgt) {
   if (!src || !tgt || !globalThis.canvas?.grid?.isSquare || src.scene !== canvas.scene || tgt.scene !== canvas.scene) return null;
+  if (actor?.isOfType?.("hazard")) return null;   // досягаемость опасности pf2e не ведёт: getReach всегда 0
   // как pf2e isFlankingAttack: weapon передаётся и для действия (Стихийный взрыв)
   // ponytail: у атаки NPC (melee) досягаемость pf2e берёт только из признака reach-*; увеличенный NPC (CreatureSize) получит ложный блок — Alt
   const reach = actor?.getReach?.({ action: "attack", weapon: item });
