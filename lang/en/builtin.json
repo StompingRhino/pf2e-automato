@@ -13,7 +13,7 @@
         "damage": "Suffocation: damage"
       },
       "follow": {
-        "hint": "<p><b>{name}</b>: the Strike \"{strike}\" hit \"{target}\". The creature can spend an action on it: {act}.</p>",
+        "hint": "<p><b>{name}</b>: hit \"{target}\" (\"{strike}\"). Follow up with {act}?</p>",
         "act": { "grapple": "Grapple", "trip": "Trip", "shove": "Shove" }
       },
       "hunt": { "needTarget": "\"{name}\": target exactly one creature before using Hunt Prey.", "needTargets": "\"{name}\": target one or two creatures before using Hunt Prey." },
@@ -200,7 +200,7 @@
       },
       "damaged": {
         "hint": "<p><b>{actor}</b>: {target} is about to take damage. Use «{item}»?</p>",
-        "popup": "{actor}: {target} is about to take damage. Use \"{item}\"?", "popupSelf": "{actor} is about to take damage. Use \"{item}\"?", "hintSelf": "<p><b>{actor}</b> is about to take damage. Use \"{item}\"?</p>",
+        "popup": "{actor}: {target} will take damage. Use \"{item}\"?", "popupSelf": "{actor} will take damage. Use \"{item}\"?", "hintSelf": "<p><b>{actor}</b> is about to take damage. Use \"{item}\"?</p>",
         "waiting": "Damage is waiting for a reaction decision.",
         "gone": "Damage message, target or ability is gone.",
         "applied": "Damage from this message was already applied to this target.",
@@ -233,7 +233,7 @@
         "manipulate": "manipulate action",
         "move": "a move (leaving a square)",
         "ranged": "ranged attack",
-        "popup": "{actor}: Strike {target} with the \"{item}\" reaction?",
+        "popup": "{actor}: {target} is open to an attack. Use \"{item}\"?",
         "damage": "damage to ally \"{ally}\"",
         "cannot": "No permission for this actor, or the target is gone.",
         "moveStep": "a 5-foot shift (if it was a Step, no reaction)"

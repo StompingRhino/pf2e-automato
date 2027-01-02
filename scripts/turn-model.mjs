@@ -688,7 +688,7 @@ function othersOf(message, card, user, env) {
   return out;
 }
 
-/** optional — необязательные действия своего хода: отдельная группа, в «Сейчас» и «Потом» не идут.
+/** optional — необязательные действия своего хода: отдельная группа, в «Сейчас» и «Далее» не идут.
  * -> { now, later, optional, others, named (задачи у нескольких своих актёров — подписываем имя) }: сначала реакции (у них таймер), затем спасброски по времени, затем свой ход (новые раньше); picked — id, поднятый игроком из «Потом». */
 export function collectTasks(messages, user, env = null, picked = null) {
   env ??= turnEnv();
@@ -850,7 +850,7 @@ export function resultLine(message, key, env = null) {
   };
 }
 
-// ---- «Ход стола» ведущего: что ждут карточки ----
+// ---- «Ход» ведущего: что ждут карточки ----
 
 const WAITING = new Set(["held", "player", "setDC", "module", "yours"]);
 
@@ -908,7 +908,7 @@ function cardStep(message, env, card, rows) {
   const author_ = message.author, playerHere = !!author_ && !author_.isGM && !!author_.active;
   const derived = vm.derived.some((d) => d.canApply);
   const gm = !!ch?.rows.some((r) => r.canApply) || (derived && !(derivedSelfOnly(use) && playerHere));
-  if (gm || derived || vm.useApply?.canApply) return is("effects", gm || !playerHere);
+  if (gm || derived || vm.useApply?.canApply) return gm || !playerHere ? is("effects", true) : is("waitEffects", false, { name: author() });
   return null;
 }
 

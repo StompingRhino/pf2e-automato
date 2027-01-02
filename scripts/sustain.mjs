@@ -150,7 +150,7 @@ export async function prune(author, key) {
 function offer(author, anchor, item, key, quiet = false) {
   const buttons = cardButton(`data-af-sustain="support"`, L("sustain.support")) + cardButton(`data-af-sustain="dismiss"`, L("sustain.dismiss"), "paf-ghost");
   // автоякорь (фамильяр): ГМу не шумим на каждый наговор — одна строка только владельцам; без владельцев-игроков Поддержание засчитает разбор чата
-  return whisper(author, L(quiet ? "sustain.offerQuiet" : "sustain.offer", { name: esc(author.name), spell: esc(item?.name ?? "?") }), "sustain", { sustain: { actor: author.uuid, key, quiet: !!quiet } }, buttons, quiet ? (game.users.some((u) => !u.isGM && author.testUserPermission?.(u, "OWNER")) ? "players" : "gm") : null);   // нет владельца-игрока — то же короткое предложение ГМу
+  return whisper(author, L("sustain.offer", { name: esc(author.name), spell: esc(item?.name ?? "?") }), "sustain", { sustain: { actor: author.uuid, key, quiet: !!quiet } }, buttons, quiet ? (game.users.some((u) => !u.isGM && author.testUserPermission?.(u, "OWNER")) ? "players" : "gm") : null);   // нет владельца-игрока — то же короткое предложение ГМу
 }
 
 /** Чистая: якоря, о которых напомнить в начале хода — живые и ещё не поддержанные в этом раунде (сотворённые в этом раунде не напоминаем). */

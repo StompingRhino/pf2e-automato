@@ -218,7 +218,7 @@ test("«на цель» убрано только там, где цель — с
   assert.equal(tasksOf(put("c", { use: useOf() }), me, env())[0].notes[0].text, "prone");
 });
 
-test("вёрстка: значок держится за словом, отступ «Ждём» после правила строки", () => {
+test("вёрстка: значок держится за словом, отступ «Ожидание» после правила строки", () => {
   assert.match(readFileSync(new URL("../templates/turn-tab.hbs", import.meta.url), "utf8"), /\{\{now\.title\}\}&nbsp;<i /);
   const css = readFileSync(new URL("../styles/chat.css", import.meta.url), "utf8");
   assert.ok(css.indexOf(".paf-turn .paf-turn-foot {") > css.indexOf(".paf-turn .paf-turn-line {"));

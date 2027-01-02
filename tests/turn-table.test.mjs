@@ -1,4 +1,4 @@
-// «Ход стола» ведущего (этап 4а): состояния строк, шаги карточек, урон базового спасброска, значок, граница списка.
+// «Ход» ведущего (этап 4а): состояния строк, шаги карточек, урон базового спасброска, значок, граница списка.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -124,12 +124,13 @@ test("эффекты: canApply строки; useApply у игрока в сет�
   const onFail = { targets: "selected", challenge: challenge({ byDegree: { failure: [{ condition: { slug: "prone" } }] } }) };
   assert.deepEqual(step(card({ on: onFail, state: results({ npc: 1 }) })), ["effects", true]);
   const apply = (over) => card({ on: { targets: "selected", apply: [{ condition: { slug: "prone" }, to: "self" }] }, ...over });
-  assert.deepEqual(step(apply()), ["effects", false]);
+  assert.deepEqual(step(apply()), ["waitEffects", false]);
+  assert.match(only(apply()).step ?? only(apply()).note, /waitEffects.*Меллик/);
   assert.deepEqual(step(apply({ author: { ...player, active: false } })), ["effects", true]);
   assert.deepEqual(only(apply()).rows, []);
   assert.equal(only(apply({ state: { apply: { self: { ops: [] } } } })), null);
   const derived = (to, author = player) => card({ keys: [], on: { targets: "self", apply: [{ condition: { slug: "prone" }, to }] }, use: { confidence: "low" }, state: { derived: { pending: ["u0"] } }, author });
-  assert.deepEqual(step(derived("self")), ["effects", false], "игрок в сети нажмёт сам — строка без значка");
+  assert.deepEqual(step(derived("self")), ["waitEffects", false], "игрок в сети нажмёт сам — строка без значка");
   assert.deepEqual(step(derived("self", { ...player, active: false })), ["effects", true]);
   assert.deepEqual(step(derived("target")), ["effects", true]);
 });

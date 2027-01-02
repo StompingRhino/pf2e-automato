@@ -6,7 +6,7 @@
     "sustain": {
       "reshape": {
         "button": "Change choice",
-        "offer": "<p><b>{name}</b>: \"{spell}\" sustained - you can change the choice (once per Sustain).</p>",
+        "offer": "<p><b>{name}</b>: change the choice for \"{spell}\"?</p>",
         "prompt": "Choose a new option",
         "card": "<p><strong>{spell}</strong>: choice changed on Sustain.</p>",
         "done": "The choice is already changed.",
@@ -21,8 +21,7 @@
       },
       "name": "Sustaining: {name}",
       "desc": "The spell is being sustained: the Sustain action is needed each of the caster’s turns. Spell effects bound to the sustaining are removed when this effect goes away.",
-      "offer": "<p><b>{name}</b>: “{spell}” is sustained. Press “Sustain” once per turn; a missed turn or “Dismiss” ends the spell.</p>",
-      "offerQuiet": "<p><b>{name}</b>: \"{spell}\" can be sustained (the familiar ability fires on Sustain too).</p>",
+      "offer": "<p><b>{name}</b>: Sustain \"{spell}\"?</p>",
       "support": "Sustain",
       "dismiss": "Dismiss",
       "pulse": "<p><strong>{spell}</strong>: sustain pulse.</p>",

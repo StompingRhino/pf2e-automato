@@ -65,7 +65,7 @@ test("onCast: наговор — тихое предложение; якорь �
     assert.deepEqual(anchors(author)[0].flags[MOD].sustain.actors, ["Actor.t"]);
     const hexOnly = mkActor("Actor.h");
     await sustain.onCast(msg(hexOnly, spell(["hex"]), "H"));
-    assert.match(sent.at(-1).content, /offerQuiet/);
+    assert.equal(sent.at(-1).flags[MOD].sustain.quiet, true);
   } finally { teardown(); }
 });
 

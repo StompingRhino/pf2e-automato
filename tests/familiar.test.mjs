@@ -351,7 +351,8 @@ test("автоякорь hex с Поддержанием: ключ anchorKey(mes
   await sustain.remind({ actor: w.witch });   // начало следующего хода ведьмы
   const offers = created.filter(isOffer);
   assert.equal(offers.length, 1);   // владельца-игрока нет — короткое предложение ГМу, один раз
-  assert.match(offers[0].content, /sustain.offerQuiet/);
+  assert.match(offers[0].content, /sustain\.offer/);
+  assert.equal(offers[0].flags[MOD].sustain.quiet, true);
   game.users.push({ id: "p1", isGM: false }); w.witch.testUserPermission = () => true;   // есть игрок-владелец: предложение только ему
   world.combat = { id: "c1", round: 3 };
   await sustain.remind({ actor: w.witch });
